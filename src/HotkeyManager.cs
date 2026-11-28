@@ -1,0 +1,388 @@
+using System.Runtime.InteropServices;
+using Windows.System;
+
+namespace SteamEdgeHide;
+
+public enum HotkeyAction
+{
+    ToggleTray = 1,
+    ToggleSlide = 2,
+    TogglePause = 3,
+    ToggleBindWindow = 4,
+    TogglePinWindow = 5,
+    ToggleDeepHideTray = 6
+}
+
+public readonly record struct HotkeySpec(uint Modifiers, uint VirtualKey)
+{
+    public bool IsEmpty => VirtualKey == 0;
+
+    public override string ToString() => HotkeyManager.Format(Modifiers, VirtualKey);
+}
+
+public sealed class HotkeyManager : IDisposable
+{
+    private const string WindowClassName = "EdgeStudio_HotkeySink_Wnd";
+    private static bool s_classRegistered;
+    private static NativeMethods.WndProcDelegate? s_staticDefProc;
+
+    private readonly NativeMethods.WndProcDelegate _wndProcDelegate;
+    private IntPtr _hwnd;
+    private readonly HashSet<int> _registeredIds = [];
+
+    public event Action<HotkeyAction>? HotkeyPressed;
+    public event Action? SessionEnding;
+
+    public HotkeyManager()
+    {
+        _wndProcDelegate = WndProc;
+        IntPtr hInst = NativeMethods.GetModuleHandleW(null);
+
+        if (!s_classRegistered)
+        {
+            s_staticDefProc = NativeMethods.DefWindowProcW;
+            var wc = new NativeMethods.WNDCLASSEXW
+            {
+                cbSize = (uint)Marshal.SizeOf<NativeMethods.WNDCLASSEXW>(),
+                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(s_staticDefProc),
+                hInstance = hInst,
+                lpszClassName = WindowClassName
+            };
+            NativeMethods.RegisterClassExW(ref wc);
+            s_classRegistered = true;
+        }
+
+        _hwnd = NativeMethods.CreateWindowExW(
+            0, WindowClassName, "EdgeStudioHotkeySink", 0,
+            0, 0, 0, 0,
+            IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
+
+        if (_hwnd != IntPtr.Zero)
+        {
+            NativeMethods.SetWindowLongPtr(
+                _hwnd,
+                NativeMethods.GWLP_WNDPROC,
+                Marshal.GetFunctionPointerForDelegate(_wndProcDelegate));
+        }
+    }
+
+    private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (msg == NativeMethods.WM_HOTKEY)
+        {
+            int id = wParam.ToInt32();
+            if (Enum.IsDefined(typeof(HotkeyAction), id))
+            {
+                HotkeyPressed?.Invoke((HotkeyAction)id);
+                return IntPtr.Zero;
+            }
+        }
+        else if (msg is NativeMethods.WM_QUERYENDSESSION or NativeMethods.WM_ENDSESSION)
+        {
+            SessionEnding?.Invoke();
+        }
+
+        return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    public bool ApplyHotkeys(HotkeySettings settings, out List<string> errors)
+    {
+        errors = [];
+        UnregisterAll();
+
+        if (_hwnd == IntPtr.Zero)
+            return false;
+
+        var items = new (HotkeyAction Action, string Label, string Raw)[]
+        {
+            (HotkeyAction.ToggleTray, "显示/隐藏托盘图标", settings.ToggleTray),
+            (HotkeyAction.ToggleSlide, "手动呼出/收起窗口", settings.ToggleSlide),
+            (HotkeyAction.TogglePause, "暂停/恢复贴边隐藏", settings.TogglePause),
+            (HotkeyAction.ToggleBindWindow, "绑定/解绑鼠标指向窗口", settings.ToggleBindWindow),
+            (HotkeyAction.TogglePinWindow, "钉在最前端/取消置顶窗口", settings.TogglePinWindow),
+            (HotkeyAction.ToggleDeepHideTray, "隐藏/恢复选中托盘图标", settings.ToggleDeepHideTray)
+        };
+
+        var seenSpecs = new Dictionary<HotkeySpec, string>();
+
+        foreach (var (action, label, raw) in items)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+
+            if (!TryParse(raw, out var spec) || spec.IsEmpty)
+            {
+                errors.Add($"「{label}」快捷键格式无效：{raw}");
+                continue;
+            }
+
+            if (seenSpecs.TryGetValue(spec, out string? existingLabel))
+            {
+                errors.Add($"「{label}」与「{existingLabel}」使用了相同的快捷键 ({spec})");
+                continue;
+            }
+            seenSpecs[spec] = label;
+
+            int id = (int)action;
+            uint flags = spec.Modifiers | NativeMethods.MOD_NOREPEAT;
+            if (NativeMethods.RegisterHotKey(_hwnd, id, flags, spec.VirtualKey))
+            {
+                _registeredIds.Add(id);
+            }
+            else
+            {
+                errors.Add($"「{label}」({spec}) 注册失败，可能已被其他软件占用");
+            }
+        }
+
+        return errors.Count == 0;
+    }
+
+    public void UnregisterAll()
+    {
+        if (_hwnd != IntPtr.Zero)
+        {
+            foreach (int id in _registeredIds)
+            {
+                NativeMethods.UnregisterHotKey(_hwnd, id);
+            }
+        }
+        _registeredIds.Clear();
+    }
+
+    public static string NormalizeString(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return string.Empty;
+        return TryParse(text, out var spec) && !spec.IsEmpty ? spec.ToString() : string.Empty;
+    }
+
+    public static bool TryParse(string? text, out HotkeySpec spec)
+    {
+        spec = default;
+        if (string.IsNullOrWhiteSpace(text))
+            return true;
+
+        string trimmed = text.Trim();
+        if (trimmed.Equals("None", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        uint mods = 0;
+        uint mainVk = 0;
+
+        string[] tokens = trimmed.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (string token in tokens)
+        {
+            switch (token.ToUpperInvariant())
+            {
+                case "CTRL":
+                case "CONTROL":
+                    mods |= NativeMethods.MOD_CONTROL;
+                    continue;
+                case "ALT":
+                    mods |= NativeMethods.MOD_ALT;
+                    continue;
+                case "SHIFT":
+                    mods |= NativeMethods.MOD_SHIFT;
+                    continue;
+                case "WIN":
+                case "WINDOWS":
+                case "LWIN":
+                case "RWIN":
+                    mods |= NativeMethods.MOD_WIN;
+                    continue;
+            }
+
+            if (TryParseVkToken(token, out uint vk) && vk != 0)
+            {
+                mainVk = vk;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        if (mainVk == 0)
+            return false;
+
+        spec = new HotkeySpec(mods, mainVk);
+        return true;
+    }
+
+    private static bool TryParseVkToken(string token, out uint vk)
+    {
+        vk = 0;
+        if (token.Length == 1)
+        {
+            char c = char.ToUpperInvariant(token[0]);
+            if (c is >= 'A' and <= 'Z')
+            {
+                vk = c;
+                return true;
+            }
+            if (c is >= '0' and <= '9')
+            {
+                vk = c;
+                return true;
+            }
+            vk = c switch
+            {
+                '`' or '~' => 0xC0,
+                '-' or '_' => 0xBD,
+                '=' => 0xBB,
+                '[' or '{' => 0xDB,
+                ']' or '}' => 0xDD,
+                '\\' or '|' => 0xDC,
+                ';' or ':' => 0xBA,
+                '\'' or '"' => 0xDE,
+                ',' or '<' => 0xBC,
+                '.' or '>' => 0xBE,
+                '/' or '?' => 0xBF,
+                _ => 0u
+            };
+            if (vk != 0) return true;
+        }
+
+        string upper = token.ToUpperInvariant();
+        if (upper.Length is 2 or 3 && upper[0] == 'D' && char.IsDigit(upper[1]) && upper.Length == 2)
+        {
+            vk = upper[1];
+            return true;
+        }
+
+        vk = upper switch
+        {
+            "ESC" or "ESCAPE" => 0x1B,
+            "ENTER" or "RETURN" => 0x0D,
+            "TAB" => 0x09,
+            "SPACE" or "SPACEBAR" => 0x20,
+            "BACKSPACE" or "BACK" => 0x08,
+            "DEL" or "DELETE" => 0x2E,
+            "INS" or "INSERT" => 0x2D,
+            "HOME" => 0x24,
+            "END" => 0x23,
+            "PGUP" or "PAGEUP" or "PRIOR" => 0x21,
+            "PGDN" or "PAGEDOWN" or "NEXT" => 0x22,
+            "LEFT" => 0x25,
+            "UP" => 0x26,
+            "RIGHT" => 0x27,
+            "DOWN" => 0x28,
+            "PAUSE" => 0x13,
+            "CAPSLOCK" or "CAPITAL" => 0x14,
+            "OEMTILDE" => 0xC0,
+            "OEMMINUS" => 0xBD,
+            "OEMPLUS" => 0xBB,
+            "OEMOPENBRACKETS" or "OEM4" => 0xDB,
+            "OEMCLOSEBRACKETS" or "OEM6" => 0xDD,
+            "OEM5" or "OEMPIPE" => 0xDC,
+            "OEM1" or "OEMSEMICOLON" => 0xBA,
+            "OEM7" or "OEMQUOTES" => 0xDE,
+            "OEMCOMMA" => 0xBC,
+            "OEMPERIOD" => 0xBE,
+            "OEM2" or "OEMQUESTION" => 0xBF,
+            _ => 0u
+        };
+        if (vk != 0) return true;
+
+        if (upper.StartsWith('F') && int.TryParse(upper[1..], out int fNum) && fNum is >= 1 and <= 24)
+        {
+            vk = (uint)(0x70 + fNum - 1);
+            return true;
+        }
+
+        if (upper.StartsWith("NUMPAD") && int.TryParse(upper[6..], out int np) && np is >= 0 and <= 9)
+        {
+            vk = (uint)(0x60 + np);
+            return true;
+        }
+
+        if (Enum.TryParse<VirtualKey>(token, true, out var parsedVk))
+        {
+            uint candidate = (uint)parsedVk;
+            if (!IsModifierOnlyVk(candidate) && candidate > 0)
+            {
+                vk = candidate;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static bool IsModifierOnlyVk(uint vk) =>
+        vk is 0 or 0x10 or 0x11 or 0x12 or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5 or 0x5B or 0x5C;
+
+    public static string Format(uint modifiers, uint vk)
+    {
+        if (vk == 0 || IsModifierOnlyVk(vk))
+            return string.Empty;
+
+        var parts = new List<string>(5);
+        if ((modifiers & NativeMethods.MOD_CONTROL) != 0) parts.Add("Ctrl");
+        if ((modifiers & NativeMethods.MOD_ALT) != 0) parts.Add("Alt");
+        if ((modifiers & NativeMethods.MOD_SHIFT) != 0) parts.Add("Shift");
+        if ((modifiers & NativeMethods.MOD_WIN) != 0) parts.Add("Win");
+        parts.Add(FormatVkName(vk));
+        return string.Join("+", parts);
+    }
+
+    public static string FormatModifierPreview(uint modifiers)
+    {
+        var parts = new List<string>(5);
+        if ((modifiers & NativeMethods.MOD_CONTROL) != 0) parts.Add("Ctrl");
+        if ((modifiers & NativeMethods.MOD_ALT) != 0) parts.Add("Alt");
+        if ((modifiers & NativeMethods.MOD_SHIFT) != 0) parts.Add("Shift");
+        if ((modifiers & NativeMethods.MOD_WIN) != 0) parts.Add("Win");
+        return parts.Count > 0 ? string.Join("+", parts) + " + ..." : string.Empty;
+    }
+
+    public static string FormatVkName(uint vk)
+    {
+        if (vk is >= 'A' and <= 'Z') return ((char)vk).ToString();
+        if (vk is >= '0' and <= '9') return ((char)vk).ToString();
+        if (vk is >= 0x70 and <= 0x87) return $"F{vk - 0x70 + 1}";
+        if (vk is >= 0x60 and <= 0x69) return $"NumPad{vk - 0x60}";
+
+        return vk switch
+        {
+            0xC0 => "`",
+            0xBD => "-",
+            0xBB => "=",
+            0xDB => "[",
+            0xDD => "]",
+            0xDC => "\\",
+            0xBA => ";",
+            0xDE => "'",
+            0xBC => ",",
+            0xBE => ".",
+            0xBF => "/",
+            0x0D => "Enter",
+            0x1B => "Esc",
+            0x09 => "Tab",
+            0x20 => "Space",
+            0x08 => "Backspace",
+            0x2E => "Delete",
+            0x2D => "Insert",
+            0x24 => "Home",
+            0x23 => "End",
+            0x21 => "PageUp",
+            0x22 => "PageDown",
+            0x25 => "Left",
+            0x26 => "Up",
+            0x27 => "Right",
+            0x28 => "Down",
+            _ => ((VirtualKey)vk).ToString()
+        };
+    }
+
+    public void Dispose()
+    {
+        UnregisterAll();
+        if (_hwnd != IntPtr.Zero)
+        {
+            NativeMethods.DestroyWindow(_hwnd);
+            _hwnd = IntPtr.Zero;
+        }
+    }
+}

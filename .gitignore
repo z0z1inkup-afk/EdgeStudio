@@ -1,0 +1,16 @@
+# Build & Packaging Outputs
+/app/
+/release/
+/SteamEdgeHide.exe
+src/bin/
+src/obj/
+*.pdb
+*.user
+*.suo
+
+# Local Dev & Handoff Notes
+/HANDOFF.md
+err_*.txt
+
+# Per-Device Runtime Configuration (Never commit personal rules or hashes)
+config.json

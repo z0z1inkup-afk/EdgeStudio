@@ -1,0 +1,129 @@
+<ContentDialog
+    x:Class="SteamEdgeHide.HotkeyDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    FontFamily="{StaticResource EditorialFontFamily}"
+    Background="{StaticResource ModalGlassBrush}"
+    BorderBrush="{StaticResource HairlineBorderBrush}"
+    BorderThickness="1"
+    CornerRadius="16"
+    PrimaryButtonText="保存并生效"
+    SecondaryButtonText="恢复默认"
+    CloseButtonText="取消"
+    DefaultButton="Primary"
+    PrimaryButtonStyle="{StaticResource PrimaryInkButtonStyle}"
+    SecondaryButtonStyle="{StaticResource SecondarySoftButtonStyle}"
+    CloseButtonStyle="{StaticResource SecondarySoftButtonStyle}"
+    PrimaryButtonClick="OnPrimarySaveClick"
+    SecondaryButtonClick="OnSecondaryResetClick"
+    Closed="OnDialogClosed"
+    Language="zh-CN">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="540">
+        <StackPanel Width="480" Spacing="16" Padding="0,4,4,4">
+            <!-- Header -->
+            <StackPanel Spacing="4">
+                <TextBlock
+                    Text="快捷键设置"
+                    FontFamily="{StaticResource EditorialFontFamily}"
+                    FontSize="20"
+                    FontWeight="Bold"
+                    CharacterSpacing="-15"
+                    Foreground="{StaticResource InkPrimaryBrush}" />
+                <TextBlock
+                    Text="点击任一输入框后直接按下键盘组合键录入；按 Backspace / Delete 或点击清除可禁用"
+                    FontFamily="{StaticResource EditorialFontFamily}"
+                    FontSize="12"
+                    LineHeight="18"
+                    TextWrapping="Wrap"
+                    Foreground="{StaticResource InkMutedBrush}" />
+            </StackPanel>
+
+            <Border Height="1" Background="{StaticResource SoftDividerBrush}" />
+
+            <!-- Hotkey Rows (8pt grid spacing, pure Microsoft YaHei) -->
+            <StackPanel Spacing="12">
+                <!-- Row 1 -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="176" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="64" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="显示 / 隐藏托盘图标" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
+                    <TextBox x:Name="BoxTray" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button Grid.Column="2" Content="清除" Style="{StaticResource RowActionButtonStyle}" HorizontalAlignment="Stretch" Tag="Tray" Click="OnClearHotkeyClick" />
+                </Grid>
+
+                <!-- Row 2 -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="176" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="64" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="手动呼出 / 收起窗口" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
+                    <TextBox x:Name="BoxSlide" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button Grid.Column="2" Content="清除" Style="{StaticResource RowActionButtonStyle}" HorizontalAlignment="Stretch" Tag="Slide" Click="OnClearHotkeyClick" />
+                </Grid>
+
+                <!-- Row 3 -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="176" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="64" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="绑定 / 解绑指向窗口" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
+                    <TextBox x:Name="BoxBind" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button Grid.Column="2" Content="清除" Style="{StaticResource RowActionButtonStyle}" HorizontalAlignment="Stretch" Tag="Bind" Click="OnClearHotkeyClick" />
+                </Grid>
+
+                <!-- Row 4 -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="176" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="64" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="钉在最前端 / 取消置顶" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
+                    <TextBox x:Name="BoxPin" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button Grid.Column="2" Content="清除" Style="{StaticResource RowActionButtonStyle}" HorizontalAlignment="Stretch" Tag="Pin" Click="OnClearHotkeyClick" />
+                </Grid>
+
+                <!-- Row 5 -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="176" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="64" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="暂停 / 恢复贴边隐藏" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
+                    <TextBox x:Name="BoxPause" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button Grid.Column="2" Content="清除" Style="{StaticResource RowActionButtonStyle}" HorizontalAlignment="Stretch" Tag="Pause" Click="OnClearHotkeyClick" />
+                </Grid>
+
+                <!-- Row 6 -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="176" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="64" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="隐藏 / 恢复选中托盘图标" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
+                    <TextBox x:Name="BoxDeepHide" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button Grid.Column="2" Content="清除" Style="{StaticResource RowActionButtonStyle}" HorizontalAlignment="Stretch" Tag="DeepHide" Click="OnClearHotkeyClick" />
+                </Grid>
+            </StackPanel>
+
+            <TextBlock
+                x:Name="TxtConflictError"
+                Visibility="Collapsed"
+                FontFamily="{StaticResource EditorialFontFamily}"
+                TextWrapping="Wrap"
+                FontSize="12"
+                LineHeight="18"
+                Foreground="{StaticResource DangerTextBrush}" />
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

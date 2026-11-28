@@ -1,0 +1,916 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace SteamEdgeHide;
+
+public sealed record DesktopWindowCandidate(
+    IntPtr Hwnd,
+    uint Pid,
+    string ProcessName,
+    string? ExecutablePath,
+    string ClassName,
+    string Title,
+    int Width,
+    int Height);
+
+internal static class NativeMethods
+{
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    public delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    public delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    public static readonly IntPtr HWND_TOPMOST = new(-1);
+    public static readonly IntPtr HWND_NOTOPMOST = new(-2);
+
+    public const uint SWP_NOSIZE = 0x0001;
+    public const uint SWP_NOMOVE = 0x0002;
+    public const uint SWP_NOZORDER = 0x0004;
+    public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint SWP_FRAMECHANGED = 0x0020;
+    public const uint SWP_SHOWWINDOW = 0x0040;
+    public const uint SWP_NOSENDCHANGING = 0x0400;
+
+    public const int GWL_STYLE = -16;
+    public const int GWL_EXSTYLE = -20;
+    public const int WS_CAPTION = 0x00C00000;
+    public const int WS_SYSMENU = 0x00080000;
+    public const int WS_THICKFRAME = 0x00040000;
+    public const int WS_MINIMIZEBOX = 0x00020000;
+    public const int WS_MAXIMIZEBOX = 0x00010000;
+    public const int WS_MAXIMIZE = 0x01000000;
+    public const uint WS_POPUP = 0x80000000;
+    public const int WS_EX_TOPMOST = 0x00000008;
+    public const int WS_EX_TRANSPARENT = 0x00000020;
+    public const int WS_EX_TOOLWINDOW = 0x00000080;
+    public const int WS_EX_LAYERED = 0x00080000;
+    public const int WS_EX_NOACTIVATE = 0x08000000;
+
+    public const int WH_MOUSE_LL = 14;
+    public const int SM_CXDOUBLECLK = 36;
+    public const int SM_CYDOUBLECLK = 37;
+    public const uint LVM_GETSELECTEDCOUNT = 0x1032;
+    public const uint SMTO_ABORTIFHUNG = 0x0002;
+    public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    public const int DWMWA_CLOAKED = 14;
+    public const uint ULW_ALPHA = 0x00000002;
+    public const byte AC_SRC_OVER = 0x00;
+    public const byte AC_SRC_ALPHA = 0x01;
+
+    public const int VK_LBUTTON = 0x01;
+    public const int VK_RBUTTON = 0x02;
+    public const int VK_SHIFT = 0x10;
+    public const int VK_CONTROL = 0x11;
+    public const int VK_MENU = 0x12;
+    public const int VK_LWIN = 0x5B;
+    public const int VK_RWIN = 0x5C;
+
+    public const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+    public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    public const uint GA_ROOT = 2;
+
+    public const uint WM_DESTROY = 0x0002;
+    public const uint WM_SETICON = 0x0080;
+    public const uint IMAGE_ICON = 1;
+    public const uint LR_LOADFROMFILE = 0x00000010;
+    public const uint LR_DEFAULTSIZE = 0x00000040;
+    public const uint WM_COMMAND = 0x0111;
+    public const uint WM_HOTKEY = 0x0312;
+    public const uint WM_USER = 0x0400;
+    public const uint WM_APP = 0x8000;
+    public const uint WM_LBUTTONDOWN = 0x0201;
+    public const uint WM_LBUTTONUP = 0x0202;
+    public const uint WM_LBUTTONDBLCLK = 0x0203;
+    public const uint WM_RBUTTONUP = 0x0205;
+    public const uint WM_CONTEXTMENU = 0x007B;
+    public const uint WM_QUERYENDSESSION = 0x0011;
+    public const uint WM_ENDSESSION = 0x0016;
+    public const uint WM_GETMINMAXINFO = 0x0024;
+
+    public const uint MOD_ALT = 0x0001;
+    public const uint MOD_CONTROL = 0x0002;
+    public const uint MOD_SHIFT = 0x0004;
+    public const uint MOD_WIN = 0x0008;
+    public const uint MOD_NOREPEAT = 0x4000;
+
+    private static readonly HashSet<string> SystemIgnoredClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Progman",
+        "WorkerW",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "NotifyIconOverflowWindow",
+        "Windows.UI.Core.CoreWindow",
+        "XamlExplorerHostIslandWindow",
+        "EdgeStudio_PinBorder_Wnd",
+        "EdgeStudio_TrayHost_Wnd",
+        "EdgeStudio_HotkeySink_Wnd"
+    };
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SIZE
+    {
+        public int cx;
+        public int cy;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BLENDFUNCTION
+    {
+        public byte BlendOp;
+        public byte BlendFlags;
+        public byte SourceConstantAlpha;
+        public byte AlphaFormat;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSLLHOOKSTRUCT
+    {
+        public POINT pt;
+        public uint mouseData;
+        public uint flags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+
+        public int Width => Right - Left;
+        public int Height => Bottom - Top;
+
+        public bool Contains(POINT pt, int inflate = 0) =>
+            pt.X >= Left - inflate && pt.X <= Right + inflate &&
+            pt.Y >= Top - inflate && pt.Y <= Bottom + inflate;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    public struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct WNDCLASSEXW
+    {
+        public uint cbSize;
+        public uint style;
+        public IntPtr lpfnWndProc;
+        public int cbClsExtra;
+        public int cbWndExtra;
+        public IntPtr hInstance;
+        public IntPtr hIcon;
+        public IntPtr hCursor;
+        public IntPtr hbrBackground;
+        public string? lpszMenuName;
+        public string lpszClassName;
+        public IntPtr hIconSm;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct OPENFILENAMEW
+    {
+        public int lStructSize;
+        public IntPtr hwndOwner;
+        public IntPtr hInstance;
+        public string lpstrFilter;
+        public IntPtr lpstrCustomFilter;
+        public int nMaxCustFilter;
+        public int nFilterIndex;
+        public IntPtr lpstrFile;
+        public int nMaxFile;
+        public IntPtr lpstrFileTitle;
+        public int nMaxFileTitle;
+        public string? lpstrInitialDir;
+        public string lpstrTitle;
+        public int Flags;
+        public short nFileOffset;
+        public short nFileExtension;
+        public string? lpstrDefExt;
+        public IntPtr lCustData;
+        public IntPtr lpfnHook;
+        public string? lpTemplateName;
+        public IntPtr pvReserved;
+        public int dwReserved;
+        public int FlagsEx;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    public const int SW_HIDE = 0;
+    public const int SW_SHOWNOACTIVATE = 4;
+    public const int SW_RESTORE = 9;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr FindWindowW(string? lpClassName, string? lpWindowName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr FindWindowExW(IntPtr hWndParent, IntPtr hWndChildAfter, string? lpszClass, string? lpszWindow);
+
+    private static readonly object s_taskbarSyncLock = new();
+    private static readonly HashSet<IntPtr> s_hiddenSystemTaskbars = [];
+
+    public static void SyncSystemTaskbarsForFullscreen(IntPtr activeFullscreenMonitor)
+    {
+        lock (s_taskbarSyncLock)
+        {
+            if (s_hiddenSystemTaskbars.Count > 0)
+            {
+                var toRestore = new List<IntPtr>();
+                foreach (IntPtr tb in s_hiddenSystemTaskbars)
+                {
+                    if (!IsWindow(tb))
+                    {
+                        toRestore.Add(tb);
+                        continue;
+                    }
+
+                    IntPtr tbMon = MonitorFromWindow(tb, MONITOR_DEFAULTTONEAREST);
+                    if (activeFullscreenMonitor == IntPtr.Zero || tbMon != activeFullscreenMonitor)
+                    {
+                        ShowWindow(tb, SW_SHOWNOACTIVATE);
+                        toRestore.Add(tb);
+                    }
+                }
+
+                foreach (IntPtr tb in toRestore)
+                {
+                    s_hiddenSystemTaskbars.Remove(tb);
+                }
+            }
+
+            if (activeFullscreenMonitor == IntPtr.Zero)
+                return;
+
+            IntPtr primaryTray = FindWindowW("Shell_TrayWnd", null);
+            if (primaryTray != IntPtr.Zero &&
+                MonitorFromWindow(primaryTray, MONITOR_DEFAULTTONEAREST) == activeFullscreenMonitor &&
+                IsWindowVisible(primaryTray))
+            {
+                ShowWindow(primaryTray, SW_HIDE);
+                s_hiddenSystemTaskbars.Add(primaryTray);
+            }
+
+            IntPtr secTray = IntPtr.Zero;
+            while ((secTray = FindWindowExW(IntPtr.Zero, secTray, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+            {
+                if (MonitorFromWindow(secTray, MONITOR_DEFAULTTONEAREST) == activeFullscreenMonitor &&
+                    IsWindowVisible(secTray))
+                {
+                    ShowWindow(secTray, SW_HIDE);
+                    s_hiddenSystemTaskbars.Add(secTray);
+                }
+            }
+        }
+    }
+
+    public static void RestoreHiddenSystemTaskbars() =>
+        SyncSystemTaskbarsForFullscreen(IntPtr.Zero);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr WindowFromPoint(POINT Point);
+
+    public const uint GW_OWNER = 4;
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    public static bool IsWindowCloaked(IntPtr hWnd) =>
+        DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll")]
+    public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetWindowPos(
+        IntPtr hWnd,
+        IntPtr hWndInsertAfter,
+        int X,
+        int Y,
+        int cx,
+        int cy,
+        uint uFlags);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern ushort RegisterClassExW(ref WNDCLASSEXW lpwcx);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr CreateWindowExW(
+        uint dwExStyle,
+        string lpClassName,
+        string lpWindowName,
+        uint dwStyle,
+        int x, int y, int nWidth, int nHeight,
+        IntPtr hWndParent,
+        IntPtr hMenu,
+        IntPtr hInstance,
+        IntPtr lpParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool DestroyWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr DefWindowProcW(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "CallWindowProcW")]
+    public static extern IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr LoadImageW(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr SendMessageTimeoutW(
+        IntPtr hWnd,
+        uint Msg,
+        IntPtr wParam,
+        IntPtr lParam,
+        uint fuFlags,
+        uint uTimeout,
+        out IntPtr lpdwResult);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetWindowsHookExW(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetDoubleClickTime();
+
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool UpdateLayeredWindow(
+        IntPtr hwnd,
+        IntPtr hdcDst,
+        ref POINT pptDst,
+        ref SIZE psize,
+        IntPtr hdcSrc,
+        ref POINT pptSrc,
+        uint crKey,
+        ref BLENDFUNCTION pblend,
+        uint dwFlags);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    public static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr SelectObject(IntPtr hdc, IntPtr h);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    public const int GWLP_WNDPROC = -4;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr GetModuleHandleW(string? lpModuleName);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern bool QueryFullProcessImageName(
+        IntPtr hProcess,
+        uint dwFlags,
+        StringBuilder lpExeName,
+        ref int lpdwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetOpenFileNameW(ref OPENFILENAMEW lpofn);
+
+    [DllImport("ole32.dll")]
+    private static extern int CoCreateInstance(
+        ref Guid rclsid,
+        IntPtr pUnkOuter,
+        uint dwClsContext,
+        ref Guid riid,
+        out IntPtr ppv);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int TaskbarHrInitDelegate(IntPtr pThis);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int TaskbarTabDelegate(IntPtr pThis, IntPtr hWnd);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint ComReleaseDelegate(IntPtr pThis);
+
+    public static bool SetTaskbarIconVisible(IntPtr hWnd, bool visible)
+    {
+        if (hWnd == IntPtr.Zero || !IsWindow(hWnd))
+            return false;
+
+        Guid clsid = new("56FDF344-FD6D-11d0-958A-006097C9A090");
+        Guid iid = new("56FDF342-FD6D-11d0-958A-006097C9A090");
+
+        int hr = CoCreateInstance(ref clsid, IntPtr.Zero, 1, ref iid, out IntPtr ptr);
+        if (hr != 0 || ptr == IntPtr.Zero)
+            return false;
+
+        try
+        {
+            IntPtr vtbl = Marshal.ReadIntPtr(ptr);
+            var hrInit = Marshal.GetDelegateForFunctionPointer<TaskbarHrInitDelegate>(Marshal.ReadIntPtr(vtbl, 3 * IntPtr.Size));
+            if (hrInit(ptr) != 0)
+                return false;
+
+            int slot = visible ? 4 : 5; // Slot 4 = AddTab, Slot 5 = DeleteTab
+            var tabFn = Marshal.GetDelegateForFunctionPointer<TaskbarTabDelegate>(Marshal.ReadIntPtr(vtbl, slot * IntPtr.Size));
+            return tabFn(ptr, hWnd) == 0;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            IntPtr vtbl = Marshal.ReadIntPtr(ptr);
+            var release = Marshal.GetDelegateForFunctionPointer<ComReleaseDelegate>(Marshal.ReadIntPtr(vtbl, 2 * IntPtr.Size));
+            release(ptr);
+        }
+    }
+
+    public static bool IsSystemIgnoredClass(string className) =>
+        string.IsNullOrWhiteSpace(className) || SystemIgnoredClasses.Contains(className);
+
+    public static bool IsLeftMouseButtonDown() =>
+        (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+
+    public static bool IsKeyDown(int vk) =>
+        (GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    public static string GetWindowTitle(IntPtr hWnd)
+    {
+        var sb = new StringBuilder(256);
+        int len = GetWindowText(hWnd, sb, sb.Capacity);
+        return len > 0 ? sb.ToString(0, len) : string.Empty;
+    }
+
+    public static string GetWindowClass(IntPtr hWnd)
+    {
+        var sb = new StringBuilder(128);
+        int len = GetClassName(hWnd, sb, sb.Capacity);
+        return len > 0 ? sb.ToString(0, len) : string.Empty;
+    }
+
+    public static RECT? GetMonitorBounds(IntPtr hWnd)
+    {
+        IntPtr hMon = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+        if (hMon == IntPtr.Zero) return null;
+        var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        return GetMonitorInfo(hMon, ref mi) ? mi.rcMonitor : null;
+    }
+
+    public static (RECT WorkArea, RECT MonitorArea)? GetWorkAreaFromPoint(POINT pt)
+    {
+        IntPtr hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        if (hMon == IntPtr.Zero) return null;
+        var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        return GetMonitorInfo(hMon, ref mi) ? (mi.rcWork, mi.rcMonitor) : null;
+    }
+
+    public static string? GetProcessFullPath(uint pid)
+    {
+        if (pid == 0) return null;
+        IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hProc == IntPtr.Zero) return null;
+        try
+        {
+            var sb = new StringBuilder(512);
+            int size = sb.Capacity;
+            return QueryFullProcessImageName(hProc, 0, sb, ref size) && size > 0
+                ? sb.ToString(0, size)
+                : null;
+        }
+        finally
+        {
+            CloseHandle(hProc);
+        }
+    }
+
+    private static readonly ConcurrentDictionary<string, string?> s_exeDescCache = new(StringComparer.OrdinalIgnoreCase);
+
+    public static string? GetExecutableFriendlyDescription(string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath))
+            return null;
+
+        return s_exeDescCache.GetOrAdd(exePath, static path =>
+        {
+            try
+            {
+                if (!File.Exists(path))
+                    return null;
+
+                var info = FileVersionInfo.GetVersionInfo(path);
+                string? desc = info.FileDescription?.Trim();
+                if (string.IsNullOrWhiteSpace(desc) || IsGenericSystemProductName(desc))
+                {
+                    desc = info.ProductName?.Trim();
+                }
+                if (string.IsNullOrWhiteSpace(desc) || IsGenericSystemProductName(desc))
+                    return null;
+
+                if (desc.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    desc = desc[..^4].Trim();
+
+                return string.IsNullOrWhiteSpace(desc) ? null : desc;
+            }
+            catch
+            {
+                return null;
+            }
+        });
+    }
+
+    private static bool IsGenericSystemProductName(string text) =>
+        text.Contains("Windows", StringComparison.OrdinalIgnoreCase) &&
+        text.Contains("Operating System", StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizeCompactToken(string text) =>
+        new(text.Where(c => !char.IsWhiteSpace(c) && c is not ('-' or '_')).ToArray());
+
+    private static bool LooksLikeShortPureAppName(string? title, string procName)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+            return false;
+        string t = title.Trim();
+        if (t.Length > 10 || t.Contains("...") || t.Contains(" - ") || t.Contains(" — ") ||
+            t.Contains('\\') || t.Contains('/') || t.Contains(':'))
+        {
+            return false;
+        }
+        return !string.Equals(t, procName, StringComparison.OrdinalIgnoreCase) &&
+               t.Any(c => c > 127);
+    }
+
+    /// <summary>
+    /// 解析软件主体友好名称（First Read 主标题）：
+    /// - 名称与进程名一致或仅空格/连字符差异时直接返回软件名（如 Antigravity、Clash Verge、哔哩哔哩）；
+    /// - 中文/产品名与英文进程名互补时返回组合名（如 微信 (Weixin)、Windows 资源管理器 (explorer)、Google Chrome (chrome)）。
+    /// </summary>
+    public static string ResolveAppFriendlyName(string processName, string? exePath = null, string? windowTitle = null)
+    {
+        string cleanProc = BindTargetRule.CleanProcessName(processName);
+        if (string.IsNullOrWhiteSpace(cleanProc))
+            return "未知应用";
+
+        string? desc = GetExecutableFriendlyDescription(exePath);
+
+        if (!string.IsNullOrWhiteSpace(desc))
+        {
+            if (string.Equals(NormalizeCompactToken(desc), NormalizeCompactToken(cleanProc), StringComparison.OrdinalIgnoreCase))
+            {
+                if (LooksLikeShortPureAppName(windowTitle, cleanProc))
+                {
+                    return $"{windowTitle!.Trim()} ({cleanProc})";
+                }
+                return desc;
+            }
+
+            return $"{desc} ({cleanProc})";
+        }
+
+        if (LooksLikeShortPureAppName(windowTitle, cleanProc))
+        {
+            return $"{windowTitle!.Trim()} ({cleanProc})";
+        }
+
+        return cleanProc;
+    }
+
+    public static string? GetProcessExeName(uint pid)
+    {
+        string? full = GetProcessFullPath(pid);
+        return full != null ? Path.GetFileNameWithoutExtension(full) : null;
+    }
+
+    public static string? ShowOpenExeOrShortcutDialog(IntPtr ownerHwnd)
+    {
+        const int maxChars = 1024;
+        IntPtr fileBuffer = Marshal.AllocHGlobal(maxChars * 2);
+        try
+        {
+            Marshal.WriteInt16(fileBuffer, 0, 0);
+            var ofn = new OPENFILENAMEW
+            {
+                lStructSize = Marshal.SizeOf<OPENFILENAMEW>(),
+                hwndOwner = ownerHwnd,
+                lpstrFilter = "应用程序或桌面快捷方式 (*.exe;*.lnk)\0*.exe;*.lnk\0可执行程序 (*.exe)\0*.exe\0所有文件 (*.*)\0*.*\0\0",
+                nFilterIndex = 1,
+                lpstrFile = fileBuffer,
+                nMaxFile = maxChars,
+                lpstrTitle = "选择要绑定贴边隐藏的软件 (.exe 或快捷方式 .lnk)",
+                // OFN_EXPLORER (0x00080000) | OFN_FILEMUSTEXIST (0x00001000) | OFN_PATHMUSTEXIST (0x00000800) | OFN_NOCHANGEDIR (0x00000008)
+                Flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000008
+            };
+
+            if (GetOpenFileNameW(ref ofn))
+            {
+                return Marshal.PtrToStringUni(fileBuffer);
+            }
+            return null;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(fileBuffer);
+        }
+    }
+
+    public static string? ResolveShortcutTarget(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+            return null;
+
+        if (!filePath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+            return filePath;
+
+        object? shell = null;
+        object? shortcut = null;
+        try
+        {
+            Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null) return null;
+            shell = Activator.CreateInstance(shellType);
+            if (shell == null) return null;
+
+            shortcut = shellType.InvokeMember(
+                "CreateShortcut",
+                BindingFlags.InvokeMethod,
+                null,
+                shell,
+                [filePath]);
+            if (shortcut == null) return null;
+
+            string? target = shortcut.GetType().InvokeMember(
+                "TargetPath",
+                BindingFlags.GetProperty,
+                null,
+                shortcut,
+                null) as string;
+
+            return string.IsNullOrWhiteSpace(target) ? null : Environment.ExpandEnvironmentVariables(target);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (shortcut != null && Marshal.IsComObject(shortcut))
+                Marshal.FinalReleaseComObject(shortcut);
+            if (shell != null && Marshal.IsComObject(shell))
+                Marshal.FinalReleaseComObject(shell);
+        }
+    }
+
+    public static List<DesktopWindowCandidate> EnumDesktopApplicationWindows()
+    {
+        var results = new List<DesktopWindowCandidate>();
+        uint selfPid = (uint)Environment.ProcessId;
+
+        EnumWindows((hWnd, _) =>
+        {
+            if (!IsWindowVisible(hWnd) || IsIconic(hWnd))
+                return true;
+
+            int exStyle = GetWindowLong(hWnd, GWL_EXSTYLE);
+            if ((exStyle & WS_EX_TRANSPARENT) != 0 || (exStyle & WS_EX_TOOLWINDOW) != 0)
+                return true;
+
+            string cls = GetWindowClass(hWnd);
+            if (IsSystemIgnoredClass(cls))
+                return true;
+
+            string title = GetWindowTitle(hWnd);
+            if (string.IsNullOrWhiteSpace(title))
+                return true;
+
+            if (!GetWindowRect(hWnd, out var rect) || rect.Width < 100 || rect.Height < 80)
+                return true;
+
+            GetWindowThreadProcessId(hWnd, out uint pid);
+            if (pid == 0 || pid == selfPid)
+                return true;
+
+            string? fullPath = GetProcessFullPath(pid);
+            string? procName = fullPath != null ? Path.GetFileNameWithoutExtension(fullPath) : null;
+            if (string.IsNullOrWhiteSpace(procName) ||
+                string.Equals(procName, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) && rect.Width < 120)
+            {
+                return true;
+            }
+
+            results.Add(new DesktopWindowCandidate(
+                hWnd,
+                pid,
+                procName,
+                fullPath,
+                cls,
+                title,
+                rect.Width,
+                rect.Height));
+            return true;
+        }, IntPtr.Zero);
+
+        return results;
+    }
+
+    public static bool TryGetVisibleWindowFrameBounds(IntPtr hWnd, out RECT bounds)
+    {
+        bounds = default;
+        if (hWnd == IntPtr.Zero || !IsWindow(hWnd) || !IsWindowVisible(hWnd) || IsIconic(hWnd))
+            return false;
+
+        if (DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+            return false;
+
+        if (DwmGetWindowAttribute(hWnd, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT dwmRect, Marshal.SizeOf<RECT>()) == 0 &&
+            dwmRect.Width > 8 && dwmRect.Height > 8)
+        {
+            bounds = dwmRect;
+            return true;
+        }
+
+        return GetWindowRect(hWnd, out bounds) && bounds.Width > 8 && bounds.Height > 8;
+    }
+
+    public static bool IsPointOnDesktopBlankArea(POINT pt)
+    {
+        IntPtr hit = WindowFromPoint(pt);
+        if (hit == IntPtr.Zero)
+            return false;
+
+        IntPtr root = GetAncestor(hit, GA_ROOT);
+        if (root == IntPtr.Zero) root = hit;
+
+        string rootCls = GetWindowClass(root);
+        if (rootCls is not ("Progman" or "WorkerW"))
+            return false;
+
+        GetWindowThreadProcessId(root, out uint pid);
+        string? proc = GetProcessExeName(pid);
+        if (!string.Equals(proc, "explorer", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        string hitCls = GetWindowClass(hit);
+        if (string.Equals(hitCls, "SysListView32", StringComparison.OrdinalIgnoreCase))
+        {
+            IntPtr ok = SendMessageTimeoutW(
+                hit,
+                LVM_GETSELECTEDCOUNT,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                SMTO_ABORTIFHUNG,
+                60,
+                out IntPtr selectedCount);
+            if (ok != IntPtr.Zero && selectedCount.ToInt64() > 0)
+            {
+                // An icon on the desktop is selected under the click — never interfere with opening desktop icons
+                return false;
+            }
+            return true;
+        }
+
+        return hitCls is "SHELLDLL_DefView" or "Progman" or "WorkerW";
+    }
+
+    public static HashSet<string> GetRunningWindowProcessNames()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var visitedPids = new HashSet<uint>();
+        uint selfPid = (uint)Environment.ProcessId;
+
+        EnumWindows((hWnd, _) =>
+        {
+            if (!IsWindowVisible(hWnd))
+                return true;
+
+            GetWindowThreadProcessId(hWnd, out uint pid);
+            if (pid == 0 || pid == selfPid || !visitedPids.Add(pid))
+                return true;
+
+            string? name = GetProcessExeName(pid);
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                names.Add(name);
+            }
+            return true;
+        }, IntPtr.Zero);
+
+        return names;
+    }
+}
