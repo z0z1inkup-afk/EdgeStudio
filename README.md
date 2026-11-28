@@ -19,7 +19,7 @@
 
 普通用户**无需编译源码，也无需安装任何 `.NET` 运行库**：
 
-1. 前往本仓库右侧 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载最新免安装压缩包 **`EdgeStudio_v3.0_win-x64_免安装版.zip`**；
+1. 前往本仓库右侧 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载最新免安装压缩包 **`EdgeStudio_v3.0.0_win-x64_portable.zip`**；
 2. 将压缩包**完整解压**到任意文件夹（请勿直接在压缩软件预览窗口内双击）；
 3. 双击运行 **`SteamEdgeHide.exe`** 即可打开主工作台（支持 64 位 Windows 10 `1809+` 及 Windows 11）。
 
@@ -93,7 +93,7 @@ EdgeStudio/
 # 1. 本地编译并输出到 .\app 与根目录启动器
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
 
-# 2. 打包零依赖全自包含免安装发布版（输出至 .\release\EdgeStudio_v3.0_win-x64_免安装版.zip）
+# 2. 打包零依赖全自包含免安装发布版（输出至 .\release\EdgeStudio_v3.0.0_win-x64_portable.zip）
 powershell -ExecutionPolicy Bypass -File .\src\package.ps1
 ```
 

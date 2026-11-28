@@ -6,7 +6,7 @@ $releaseDir = Join-Path $rootDir "release"
 $stageRoot  = Join-Path $env:TEMP ("EdgeStudio_PkgStage_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 $pkgFolder  = Join-Path $stageRoot "EdgeStudio"
 $pkgAppDir  = Join-Path $pkgFolder "app"
-$zipPath    = Join-Path $releaseDir "EdgeStudio_v3.0_win-x64_免安装版.zip"
+$zipPath    = Join-Path $releaseDir "EdgeStudio_v3.0.0_win-x64_portable.zip"
 
 try {
     Write-Host "[1/5] Preparing clean staging directory..."
