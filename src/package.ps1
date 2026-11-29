@@ -6,7 +6,7 @@ $releaseDir = Join-Path $rootDir "release"
 $stageRoot  = Join-Path $env:TEMP ("EdgeStudio_PkgStage_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 $pkgFolder  = Join-Path $stageRoot "EdgeStudio"
 $pkgAppDir  = Join-Path $pkgFolder "app"
-$zipPath    = Join-Path $releaseDir "EdgeStudio_v3.1.0_win-x64_portable.zip"
+$zipPath    = Join-Path $releaseDir "EdgeStudio_v3.1.1_win-x64_portable.zip"
 
 try {
     Write-Host "[1/5] Preparing clean staging directory..."
@@ -41,7 +41,7 @@ try {
 
     $userReadme = @"
 ====================================================================
-  EdgeStudio · 窗口贴边隐藏、边缘书签与个性化桌面工作台 (v3.1)
+  EdgeStudio · 窗口贴边隐藏、边缘书签与个性化桌面工作台 (v3.1.1)
 ====================================================================
 
 【作者与官方免费声明】
@@ -68,10 +68,11 @@ try {
   键点击唤出，多窗同边自动错开防重叠。
 • 单窗口钉在最前端：点击行内「置顶」按钮或按 Ctrl+Alt+T 置顶任意窗
   口，支持自定义穿透彩色高亮描边。
-• 任务栏 + 托盘图标一键隐身与深度隐藏：行内点击眼睛图标可一键同步隐藏
-  或恢复该软件的任务栏与托盘图标；也可在左侧「托盘图标深度隐藏 -> 管理」
-  勾选软件或点击「一键恢复全部」，支持密码或九宫格手势保护（程序退出
-  时自动无损还原图标）。
+• 任务栏 + 托盘图标一键隐身与深度隐藏（已全面支持 Win10 与 Win11）：
+  行内点击眼睛图标可一键同步隐藏或恢复该软件的任务栏与托盘图标；也可
+  在左侧「托盘图标深度隐藏 -> 管理」勾选软件或点击「一键恢复全部」，支持
+  密码或九宫格手势保护（程序退出时自动无损还原图标；Win11 折叠区图标
+  可先展开一次右下角「^」后刷新）。
 • 个性化与外观中心：支持跟随系统/浅色/深色主题、自定义强调色、亚克
   力/云母材质及书签大小圆角透明度实时预览定制。
 • 全屏游戏沉浸全隐：全屏游戏/视频时自动彻底隐藏贴边窗口、书签与系统

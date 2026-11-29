@@ -13,122 +13,46 @@ public sealed class TrayIconInfo
     public required uint UId { get; init; }
     public required int CommandId { get; init; }
     public required IntPtr Toolbar { get; init; }
+    public Guid GuidItem { get; init; }
     public bool InOverflow { get; init; }
     public bool IsHidden { get; init; }
     public int IconWidth { get; init; }
     public int IconHeight { get; init; }
     public byte[]? IconBgra { get; init; }
+
+    // 统一抽象字段别名，便于跨版本调用方读取
+    public IntPtr hWnd => OwnerHwnd;
+    public uint uID => UId;
+    public string IconName => DisplayText;
+}
+
+public interface ITrayIconEnumerator
+{
+    IEnumerable<TrayIconInfo> GetTrayIcons(bool withIcons = true, IReadOnlySet<string>? processFilter = null);
 }
 
 /// <summary>
-/// 系统托盘图标深度隐藏引擎。
-/// 防误报设计：不注入 explorer、不写入远程内存、不创建远程线程、不安装全局钩子；
-/// 读取列表仅以 VM_OPERATION|VM_READ 只读打开 explorer（TB_GETBUTTON 需要的标准做法）并立即释放句柄；
-/// 隐藏/恢复统一走微软公开接口 Shell_NotifyIcon(NIM_MODIFY, NIS_HIDDEN)，TB_HIDEBUTTON 仅作兜底。
-/// 未启用深度隐藏时不轮询、不持有任何句柄。
+/// Windows 10（及早期 Build &lt; 22621）系统托盘图标枚举器：
+/// 只读读取 SysPager / NotifyIconOverflowWindow 下 ToolbarWindow32 与 TBBUTTON 元数据并即时释放句柄。
 /// </summary>
-public sealed class SystemTrayManager : IDisposable
+public sealed class Win10TrayEnumerator : ITrayIconEnumerator
 {
-    private const uint TB_HIDEBUTTON = 0x0404;
-    private const uint TB_GETBUTTON = 0x0417;
     private const uint TB_BUTTONCOUNT = 0x0418;
+    private const uint TB_GETBUTTON = 0x0417;
     private const byte TBSTATE_HIDDEN = 0x08;
-    private const uint NIM_MODIFY = 0x00000001;
-    private const uint NIF_STATE = 0x00000008;
-    private const uint NIS_HIDDEN = 0x00000001;
     private const uint PROCESS_VM_OPERATION = 0x0008;
     private const uint PROCESS_VM_READ = 0x0010;
     private const uint MEM_COMMIT_RESERVE = 0x3000;
     private const uint MEM_RELEASE = 0x8000;
     private const uint PAGE_READWRITE = 0x04;
 
-    private sealed record HiddenEntry(string Proc, IntPtr Toolbar, int Cmd, bool ViaToolbar);
-
-    private static readonly object s_gate = new();
-    private static readonly Dictionary<(long Hwnd, uint UId), HiddenEntry> s_hidden = [];
-
-    private readonly Func<TrayDeepHideSettings> _getSettings;
-    private readonly DispatcherQueueTimer _pollTimer;
-    private bool _disposed;
-
-    public static int HiddenProcessCount
-    {
-        get
-        {
-            lock (s_gate)
-            {
-                return s_hidden.Values.Select(v => v.Proc).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-            }
-        }
-    }
-
-    public SystemTrayManager(DispatcherQueue dispatcherQueue, Func<TrayDeepHideSettings> getSettings)
-    {
-        _getSettings = getSettings;
-        _pollTimer = dispatcherQueue.CreateTimer();
-        _pollTimer.Interval = TimeSpan.FromMilliseconds(2000);
-        _pollTimer.Tick += (_, _) => OnPoll();
-    }
-
-    /// <summary>按当前配置对齐托盘图标状态：启用则隐藏名单内软件并开始低频巡检；否则还原并停止巡检。</summary>
-    public void Reconcile()
-    {
-        if (_disposed) return;
-
-        var s = _getSettings();
-        var names = new HashSet<string>(s.ProcessNames, StringComparer.OrdinalIgnoreCase);
-        if (!s.Enabled || names.Count == 0)
-        {
-            _pollTimer.Stop();
-            RestoreAllStatic();
-            return;
-        }
-
-        RestoreNotIn(names);
-        ApplyHiding(names);
-        if (!_pollTimer.IsRunning)
-        {
-            _pollTimer.Start();
-        }
-    }
-
-    private void OnPoll()
-    {
-        if (_disposed) return;
-        var s = _getSettings();
-        if (!s.Enabled || s.ProcessNames.Count == 0)
-        {
-            _pollTimer.Stop();
-            return;
-        }
-
-        // 目标软件重启 / explorer 重启后会重新注册图标并丢失隐藏状态，这里低频重新应用
-        ApplyHiding(new HashSet<string>(s.ProcessNames, StringComparer.OrdinalIgnoreCase));
-    }
-
-    public void RestoreAll()
-    {
-        _pollTimer.Stop();
-        RestoreAllStatic();
-    }
-
-    public void Dispose()
-    {
-        if (_disposed) return;
-        _disposed = true;
-        _pollTimer.Stop();
-        RestoreAllStatic();
-    }
-
-    // ───────────────────────── 枚举 ─────────────────────────
-
-    public static List<TrayIconInfo> EnumerateIcons(bool withIcons)
+    public IEnumerable<TrayIconInfo> GetTrayIcons(bool withIcons = true, IReadOnlySet<string>? processFilter = null)
     {
         var list = new List<TrayIconInfo>();
         try
         {
-            ReadToolbar(FindUserToolbar(), inOverflow: false, withIcons, list);
-            ReadToolbar(FindOverflowToolbar(), inOverflow: true, withIcons, list);
+            ReadToolbar(FindUserToolbar(), inOverflow: false, withIcons, processFilter, list);
+            ReadToolbar(FindOverflowToolbar(), inOverflow: true, withIcons, processFilter, list);
         }
         catch
         {
@@ -157,13 +81,10 @@ public sealed class SystemTrayManager : IDisposable
             : NativeMethods.FindWindowExW(ov, IntPtr.Zero, "ToolbarWindow32", null);
     }
 
-    private static bool SendTimeout(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, out IntPtr result) =>
-        NativeMethods.SendMessageTimeoutW(hwnd, msg, wParam, lParam, NativeMethods.SMTO_ABORTIFHUNG, 250, out result) != IntPtr.Zero;
-
-    private static void ReadToolbar(IntPtr toolbar, bool inOverflow, bool withIcons, List<TrayIconInfo> output)
+    private static void ReadToolbar(IntPtr toolbar, bool inOverflow, bool withIcons, IReadOnlySet<string>? processFilter, List<TrayIconInfo> output)
     {
         if (toolbar == IntPtr.Zero) return;
-        if (!SendTimeout(toolbar, TB_BUTTONCOUNT, IntPtr.Zero, IntPtr.Zero, out IntPtr cntPtr)) return;
+        if (!SystemTrayManager.SendTimeout(toolbar, TB_BUTTONCOUNT, IntPtr.Zero, IntPtr.Zero, out IntPtr cntPtr)) return;
 
         int count = cntPtr.ToInt32();
         if (count <= 0 || count > 512) return;
@@ -184,7 +105,7 @@ public sealed class SystemTrayManager : IDisposable
 
             for (int i = 0; i < count; i++)
             {
-                if (!SendTimeout(toolbar, TB_GETBUTTON, (IntPtr)i, remote, out IntPtr okPtr) || okPtr == IntPtr.Zero)
+                if (!SystemTrayManager.SendTimeout(toolbar, TB_GETBUTTON, (IntPtr)i, remote, out IntPtr okPtr) || okPtr == IntPtr.Zero)
                     break;
                 if (!Win32.ReadProcessMemory(hProc, remote, tbBuf, 32, out _))
                     continue;
@@ -205,22 +126,14 @@ public sealed class SystemTrayManager : IDisposable
                 NativeMethods.GetWindowThreadProcessId((IntPtr)ownerHwnd, out uint ownerPid);
                 if (ownerPid == 0 || ownerPid == selfPid) continue;
 
-                string? proc = NativeMethods.GetProcessExeName(ownerPid);
-                if (string.IsNullOrWhiteSpace(proc))
-                {
-                    try { proc = System.Diagnostics.Process.GetProcessById((int)ownerPid).ProcessName; }
-                    catch { proc = null; }
-                }
+                string? proc = SystemTrayManager.ResolveProcessName(ownerPid);
                 if (string.IsNullOrWhiteSpace(proc)) continue;
                 // 系统自带图标（音量/网络/电量/时钟等）归 explorer 所有，不在接管范围内
                 if (string.Equals(proc, "explorer", StringComparison.OrdinalIgnoreCase)) continue;
+                if (processFilter != null && !processFilter.Contains(proc)) continue;
 
                 bool hiddenState = (fsState & TBSTATE_HIDDEN) != 0;
-                bool ours;
-                lock (s_gate)
-                {
-                    ours = s_hidden.ContainsKey((ownerHwnd, uid));
-                }
+                bool ours = SystemTrayManager.IsHiddenByUs((IntPtr)ownerHwnd, uid);
                 // 软件自身设为隐藏的图标不在列表中展示，避免误认
                 if (hiddenState && !ours) continue;
 
@@ -236,7 +149,7 @@ public sealed class SystemTrayManager : IDisposable
                 byte[]? bgra = null;
                 if (withIcons)
                 {
-                    TryGetIconPixels(new IntPtr(hIconRaw), ownerPid, out iw, out ih, out bgra);
+                    SystemTrayManager.TryGetIconPixels(new IntPtr(hIconRaw), ownerPid, out iw, out ih, out bgra);
                 }
 
                 output.Add(new TrayIconInfo
@@ -282,40 +195,276 @@ public sealed class SystemTrayManager : IDisposable
         return string.Empty;
     }
 
-    // ───────────────────────── 隐藏 / 恢复 ─────────────────────────
-
-    private static void ApplyHiding(HashSet<string> names)
+    private static class Win32
     {
-        foreach (var icon in EnumerateIcons(withIcons: false))
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr VirtualAllocEx(IntPtr hProcess, IntPtr lpAddress, UIntPtr dwSize, uint flAllocationType, uint flProtect);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool VirtualFreeEx(IntPtr hProcess, IntPtr lpAddress, UIntPtr dwSize, uint dwFreeType);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool ReadProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, int nSize, out IntPtr lpNumberOfBytesRead);
+    }
+}
+
+/// <summary>
+/// 系统托盘图标深度隐藏引擎。
+/// 防误报设计：不注入 explorer、不写入远程内存、不创建远程线程、不安装全局钩子；
+/// 运行时按系统 Build 自动路由 Win10（ToolbarWindow32）与 Win11（UIA + Shell_NotifyIconW 试探）枚举器；
+/// 隐藏/恢复统一走微软公开接口 Shell_NotifyIcon(NIM_MODIFY, NIS_HIDDEN)，TB_HIDEBUTTON 仅作 Win10 兜底。
+/// 未启用深度隐藏时不轮询、不持有任何句柄。
+/// </summary>
+public sealed class SystemTrayManager : IDisposable
+{
+    private const uint TB_HIDEBUTTON = 0x0404;
+    private const uint NIM_MODIFY = 0x00000001;
+    private const uint NIF_STATE = 0x00000008;
+    private const uint NIF_GUID = 0x00000020;
+    private const uint NIS_HIDDEN = 0x00000001;
+
+    internal sealed record HiddenEntry(
+        string Proc,
+        string DisplayText,
+        uint Pid,
+        IntPtr Toolbar,
+        int Cmd,
+        bool ViaToolbar,
+        bool InOverflow,
+        Guid GuidItem);
+
+    private static readonly object s_gate = new();
+    private static readonly Dictionary<(long Hwnd, uint UId), HiddenEntry> s_hidden = [];
+    private static uint s_lastExplorerPid;
+
+    // 22621 为 Windows 11 22H2 全面启用 XAML 任务栏/托盘的 Build 版本号
+    private static readonly ITrayIconEnumerator s_enumerator =
+        Environment.OSVersion.Version.Build >= 22621
+            ? new Win11TrayEnumerator()
+            : new Win10TrayEnumerator();
+
+    private readonly Func<TrayDeepHideSettings> _getSettings;
+    private readonly ITrayIconEnumerator _enumerator;
+    private readonly DispatcherQueueTimer _pollTimer;
+    private bool _disposed;
+
+    public static int HiddenProcessCount
+    {
+        get
         {
-            if (icon.IsHidden || !names.Contains(icon.ProcessName)) continue;
-
-            bool viaToolbar = false;
-            if (!SetIconHidden(icon.OwnerHwnd, icon.UId, hidden: true))
-            {
-                // 个别以 GUID 注册的图标无法按 uID 定位，退回工具栏消息
-                SendTimeout(icon.Toolbar, TB_HIDEBUTTON, (IntPtr)icon.CommandId, (IntPtr)1, out _);
-                viaToolbar = true;
-            }
-
             lock (s_gate)
             {
-                s_hidden[(icon.OwnerHwnd.ToInt64(), icon.UId)] =
-                    new HiddenEntry(icon.ProcessName, icon.Toolbar, icon.CommandId, viaToolbar);
+                return s_hidden.Values.Select(v => v.Proc).Distinct(StringComparer.OrdinalIgnoreCase).Count();
             }
         }
     }
 
-    private static bool SetIconHidden(IntPtr hwnd, uint uid, bool hidden)
+    public SystemTrayManager(DispatcherQueue dispatcherQueue, Func<TrayDeepHideSettings> getSettings)
+    {
+        _getSettings = getSettings;
+        _enumerator = s_enumerator;
+        _pollTimer = dispatcherQueue.CreateTimer();
+        _pollTimer.Interval = TimeSpan.FromMilliseconds(2000);
+        _pollTimer.Tick += (_, _) => OnPoll();
+    }
+
+    /// <summary>按当前配置对齐托盘图标状态：启用则隐藏名单内软件并开始低频巡检；否则还原并停止巡检。</summary>
+    public void Reconcile()
+    {
+        if (_disposed) return;
+
+        var s = _getSettings();
+        var names = new HashSet<string>(s.ProcessNames, StringComparer.OrdinalIgnoreCase);
+        if (!s.Enabled || names.Count == 0)
+        {
+            _pollTimer.Stop();
+            RestoreAllStatic();
+            return;
+        }
+
+        RestoreNotIn(names);
+        ApplyHiding(_enumerator, names);
+        if (!_pollTimer.IsRunning)
+        {
+            _pollTimer.Start();
+        }
+    }
+
+    private void OnPoll()
+    {
+        if (_disposed) return;
+        var s = _getSettings();
+        if (!s.Enabled || s.ProcessNames.Count == 0)
+        {
+            _pollTimer.Stop();
+            return;
+        }
+
+        // 检测 explorer.exe 重启：重启后旧隐藏状态已失效，清空缓存以便重新隐藏
+        CheckExplorerRestarted();
+
+        // 目标软件重启 / explorer 重启后会重新注册图标并丢失隐藏状态，这里低频重新应用
+        ApplyHiding(_enumerator, new HashSet<string>(s.ProcessNames, StringComparer.OrdinalIgnoreCase));
+    }
+
+    public void RestoreAll()
+    {
+        _pollTimer.Stop();
+        RestoreAllStatic();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _pollTimer.Stop();
+        RestoreAllStatic();
+    }
+
+    // ───────────────────────── 枚举路由 ─────────────────────────
+
+    public static List<TrayIconInfo> EnumerateIcons(bool withIcons) =>
+        s_enumerator.GetTrayIcons(withIcons).ToList();
+
+    internal static bool IsHiddenByUs(IntPtr ownerHwnd, uint uid)
+    {
+        lock (s_gate)
+        {
+            return s_hidden.ContainsKey((ownerHwnd.ToInt64(), uid));
+        }
+    }
+
+    internal static List<(IntPtr Hwnd, uint UId, HiddenEntry Entry)> GetHiddenEntriesSnapshot()
+    {
+        lock (s_gate)
+        {
+            var result = new List<(IntPtr Hwnd, uint UId, HiddenEntry Entry)>(s_hidden.Count);
+            var dead = new List<(long Hwnd, uint UId)>();
+            foreach (var kv in s_hidden)
+            {
+                IntPtr h = (IntPtr)kv.Key.Hwnd;
+                if (!NativeMethods.IsWindow(h))
+                {
+                    dead.Add(kv.Key);
+                    continue;
+                }
+                result.Add((h, kv.Key.UId, kv.Value));
+            }
+            foreach (var k in dead)
+            {
+                s_hidden.Remove(k);
+            }
+            return result;
+        }
+    }
+
+    internal static void ClearHiddenForProcess(string processName)
+    {
+        lock (s_gate)
+        {
+            var keys = s_hidden
+                .Where(kv => string.Equals(kv.Value.Proc, processName, StringComparison.OrdinalIgnoreCase))
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (var k in keys)
+            {
+                s_hidden.Remove(k);
+            }
+        }
+    }
+
+    internal static string? ResolveProcessName(uint pid)
+    {
+        string? proc = NativeMethods.GetProcessExeName(pid);
+        if (string.IsNullOrWhiteSpace(proc))
+        {
+            try { proc = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; }
+            catch { proc = null; }
+        }
+        return proc;
+    }
+
+    internal static bool SendTimeout(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, out IntPtr result) =>
+        NativeMethods.SendMessageTimeoutW(hwnd, msg, wParam, lParam, NativeMethods.SMTO_ABORTIFHUNG, 250, out result) != IntPtr.Zero;
+
+    private static void CheckExplorerRestarted()
+    {
+        IntPtr tray = NativeMethods.FindWindowW("Shell_TrayWnd", null);
+        if (tray == IntPtr.Zero) return;
+        NativeMethods.GetWindowThreadProcessId(tray, out uint explorerPid);
+        if (explorerPid == 0) return;
+
+        lock (s_gate)
+        {
+            if (s_lastExplorerPid != 0 && s_lastExplorerPid != explorerPid)
+            {
+                s_hidden.Clear();
+            }
+            s_lastExplorerPid = explorerPid;
+        }
+    }
+
+    // ───────────────────────── 隐藏 / 恢复 ─────────────────────────
+
+    private static void ApplyHiding(ITrayIconEnumerator enumerator, HashSet<string> names)
+    {
+        foreach (var icon in enumerator.GetTrayIcons(withIcons: false, processFilter: names))
+        {
+            if (icon.IsHidden || !names.Contains(icon.ProcessName)) continue;
+
+            bool viaToolbar = false;
+            if (!SetIconHidden(icon.OwnerHwnd, icon.UId, hidden: true, icon.GuidItem))
+            {
+                if (icon.Toolbar != IntPtr.Zero && icon.CommandId != 0)
+                {
+                    // Win10 个别以 GUID 注册的图标无法按 uID 定位，退回工具栏消息
+                    SendTimeout(icon.Toolbar, TB_HIDEBUTTON, (IntPtr)icon.CommandId, (IntPtr)1, out _);
+                    viaToolbar = true;
+                }
+                else
+                {
+                    continue;
+                }
+            }
+
+            lock (s_gate)
+            {
+                s_hidden[(icon.OwnerHwnd.ToInt64(), icon.UId)] = new HiddenEntry(
+                    icon.ProcessName,
+                    icon.DisplayText,
+                    icon.Pid,
+                    icon.Toolbar,
+                    icon.CommandId,
+                    viaToolbar,
+                    icon.InOverflow,
+                    icon.GuidItem);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 无损试探目标 (hWnd, uID)（或 GuidItem）是否确实注册了有效托盘图标。
+    /// 仅对当前处于显示态的候选图标执行（清除 NIS_HIDDEN 对可见图标零视觉闪烁且绝不会误隐藏）。
+    /// </summary>
+    internal static bool ProbeIconExists(IntPtr hwnd, uint uid, Guid guidItem = default)
+    {
+        if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
+            return false;
+
+        return SetIconHidden(hwnd, uid, hidden: false, guidItem);
+    }
+
+    internal static bool SetIconHidden(IntPtr hwnd, uint uid, bool hidden, Guid guidItem = default)
     {
         var nid = new NOTIFYICONDATAW
         {
             cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATAW>(),
             hWnd = hwnd,
             uID = uid,
-            uFlags = NIF_STATE,
+            uFlags = guidItem != Guid.Empty ? (NIF_STATE | NIF_GUID) : NIF_STATE,
             dwState = hidden ? NIS_HIDDEN : 0u,
             dwStateMask = NIS_HIDDEN,
+            guidItem = guidItem,
             szTip = string.Empty,
             szInfo = string.Empty,
             szInfoTitle = string.Empty
@@ -337,7 +486,10 @@ public sealed class SystemTrayManager : IDisposable
         IntPtr hwnd = (IntPtr)key.Hwnd;
         if (NativeMethods.IsWindow(hwnd))
         {
-            SetIconHidden(hwnd, key.UId, hidden: false);
+            if (!SetIconHidden(hwnd, key.UId, hidden: false, entry.GuidItem) && entry.GuidItem != Guid.Empty)
+            {
+                SetIconHidden(hwnd, key.UId, hidden: false);
+            }
         }
     }
 
@@ -382,7 +534,7 @@ public sealed class SystemTrayManager : IDisposable
 
     // ───────────────────────── 图标像素提取 ─────────────────────────
 
-    private static bool TryGetIconPixels(IntPtr hIcon, uint ownerPid, out int w, out int h, out byte[]? bgra)
+    internal static bool TryGetIconPixels(IntPtr hIcon, uint ownerPid, out int w, out int h, out byte[]? bgra)
     {
         w = h = 0;
         bgra = null;
@@ -394,10 +546,19 @@ public sealed class SystemTrayManager : IDisposable
         string? path = NativeMethods.GetProcessFullPath(ownerPid);
         if (string.IsNullOrWhiteSpace(path)) return false;
 
+        return TryGetExeIconPixels(path, out w, out h, out bgra);
+    }
+
+    internal static bool TryGetExeIconPixels(string exePath, out int w, out int h, out byte[]? bgra)
+    {
+        w = h = 0;
+        bgra = null;
+        if (string.IsNullOrWhiteSpace(exePath)) return false;
+
         var small = new IntPtr[1];
         try
         {
-            if (Win32.ExtractIconExW(path, 0, null, small, 1) > 0 && small[0] != IntPtr.Zero)
+            if (Win32.ExtractIconExW(exePath, 0, null, small, 1) > 0 && small[0] != IntPtr.Zero)
             {
                 return TryIconToBgra(small[0], out w, out h, out bgra);
             }
@@ -576,15 +737,6 @@ public sealed class SystemTrayManager : IDisposable
     {
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         public static extern bool Shell_NotifyIconW(uint dwMessage, ref NOTIFYICONDATAW lpData);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern IntPtr VirtualAllocEx(IntPtr hProcess, IntPtr lpAddress, UIntPtr dwSize, uint flAllocationType, uint flProtect);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern bool VirtualFreeEx(IntPtr hProcess, IntPtr lpAddress, UIntPtr dwSize, uint dwFreeType);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern bool ReadProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, int nSize, out IntPtr lpNumberOfBytesRead);
 
         [DllImport("user32.dll")]
         public static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);

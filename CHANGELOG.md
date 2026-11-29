@@ -4,6 +4,17 @@
 
 ---
 
+## [v3.1.1] - 2026-11-29
+
+### ✨ 新增与适配
+- **Windows 11 系统托盘图标隐藏全面支持（22H2+ / Build 22621+）**
+  - 抽离 `ITrayIconEnumerator` 抽象层并将原有 `ToolbarWindow32` 逻辑独立封装为 `Win10TrayEnumerator`，运行时按系统 Build 自动路由，确保 Windows 10 老版本零破坏。
+  - 新增 `Win11TrayEnumerator`：严格遵守 WinUI 3 / .NET 10 原生 COM VTable 规范调用 `IUIAutomation` 扫描 Win11 XAML 任务栏外显区（`Shell_TrayWnd`）与折叠区（`TopLevelWindowForOverflowXamlIsland`），结合 `NotifyIconSettings` 与进程窗口（含 `HWND_MESSAGE` 消息窗口）无损探测锁定底层 `(hWnd, uID)`，让任务栏+托盘一键隐身、托盘深度隐藏、密码/九宫格保护与退出兜底还原在 Win11 上均可正常使用。
+- **Explorer 重启自恢复与界面引导优化**
+  - 增加 `explorer.exe` 重启检测，重启后自动重置旧缓存并重新应用深度隐藏规则；更新托盘管理面板空态提示以贴合 Win11 使用说明。
+
+---
+
 ## [v3.1.0] - 2026-11-29
 
 ### ✨ 新增功能

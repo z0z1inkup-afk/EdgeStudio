@@ -334,7 +334,7 @@ public static class TrayPrivacyDialogs
             {
                 listPanel.Children.Add(new TextBlock
                 {
-                    Text = "未读取到第三方托盘图标（若使用 Windows 11 新版任务栏，本功能暂不支持）",
+                    Text = "未读取到第三方托盘图标（Win11 折叠区图标可先展开一次右下角「^」后点击刷新；若目标软件以管理员权限运行，请同步以管理员权限运行本程序）",
                     FontSize = 12,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(6),
