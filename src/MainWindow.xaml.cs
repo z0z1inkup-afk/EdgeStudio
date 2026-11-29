@@ -257,6 +257,20 @@ public sealed partial class MainWindow : Window
         _ = TryPresentFirstRunGuideAsync();
     }
 
+    public bool IsVisibleAndForeground =>
+        _appWindow.IsVisible &&
+        !NativeMethods.IsIconic(_hwnd) &&
+        NativeMethods.GetForegroundWindow() == _hwnd;
+
+    public void HideToTray()
+    {
+        SaveCurrentWindowSize();
+        if (_appWindow.IsVisible)
+        {
+            _appWindow.Hide();
+        }
+    }
+
     private async Task TryPresentFirstRunGuideAsync()
     {
         if (_onboardingPromptPending || App.Current.Config.OnboardingCompleted)

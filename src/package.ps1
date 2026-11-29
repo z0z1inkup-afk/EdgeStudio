@@ -6,7 +6,7 @@ $releaseDir = Join-Path $rootDir "release"
 $stageRoot  = Join-Path $env:TEMP ("EdgeStudio_PkgStage_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 $pkgFolder  = Join-Path $stageRoot "EdgeStudio"
 $pkgAppDir  = Join-Path $pkgFolder "app"
-$zipPath    = Join-Path $releaseDir "EdgeStudio_v3.1.1_win-x64_portable.zip"
+$zipPath    = Join-Path $releaseDir "EdgeStudio_v3.1.2_win-x64_portable.zip"
 
 try {
     Write-Host "[1/5] Preparing clean staging directory..."
@@ -41,7 +41,7 @@ try {
 
     $userReadme = @"
 ====================================================================
-  EdgeStudio · 窗口贴边隐藏、边缘书签与个性化桌面工作台 (v3.1.1)
+  EdgeStudio · 窗口贴边隐藏、边缘书签与个性化桌面工作台 (v3.1.2)
 ====================================================================
 
 【作者与官方免费声明】
@@ -83,6 +83,7 @@ try {
   - Ctrl+Alt+T  ：钉在最前端 / 取消置顶鼠标指向窗口
   - Ctrl+Alt+H  ：隐藏 / 恢复选中的第三方托盘图标
   - Ctrl+Alt+S  ：显示 / 隐藏本软件托盘图标（隐藏后重开程序亦可唤起）
+  - Ctrl+Alt+E  ：快捷唤出 / 隐藏 EdgeStudio 主界面（唤醒与隐藏双向）
 ====================================================================
 "@
     # UTF-8 with BOM ensures legacy Windows 10 Notepad displays Chinese cleanly

@@ -82,6 +82,7 @@ public sealed class HotkeySettings
     public string ToggleBindWindow { get; set; } = "Ctrl+Alt+B";
     public string TogglePinWindow { get; set; } = "Ctrl+Alt+T";
     public string ToggleDeepHideTray { get; set; } = "Ctrl+Alt+H";
+    public string ToggleMainWindow { get; set; } = "Ctrl+Alt+E";
 
     public HotkeySettings Clone() => new()
     {
@@ -90,7 +91,8 @@ public sealed class HotkeySettings
         TogglePause = TogglePause ?? "",
         ToggleBindWindow = ToggleBindWindow ?? "",
         TogglePinWindow = TogglePinWindow ?? "",
-        ToggleDeepHideTray = ToggleDeepHideTray ?? ""
+        ToggleDeepHideTray = ToggleDeepHideTray ?? "",
+        ToggleMainWindow = ToggleMainWindow ?? ""
     };
 }
 
@@ -795,6 +797,7 @@ public sealed class AppConfig
         Hotkeys.ToggleBindWindow = HotkeyManager.NormalizeString(Hotkeys.ToggleBindWindow);
         Hotkeys.TogglePinWindow = HotkeyManager.NormalizeString(Hotkeys.TogglePinWindow);
         Hotkeys.ToggleDeepHideTray = HotkeyManager.NormalizeString(Hotkeys.ToggleDeepHideTray);
+        Hotkeys.ToggleMainWindow = HotkeyManager.NormalizeString(Hotkeys.ToggleMainWindow);
 
         FavoritePreferences ??= [];
         FavoritePreferences = FavoritePreferences

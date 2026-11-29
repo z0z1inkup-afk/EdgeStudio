@@ -408,6 +408,9 @@ public partial class App : Application
                 UiStateChanged?.Invoke();
                 _trayIcon.ShowNotification(pinChanged ? "窗口置顶已更新" : "窗口置顶提示", pinMsg, warning: !pinChanged);
                 break;
+            case HotkeyAction.ToggleMainWindow:
+                ToggleMainWindowVisibility();
+                break;
         }
     }
 
@@ -478,6 +481,21 @@ public partial class App : Application
             _mainWindow = new MainWindow();
         }
         _mainWindow.ShowAndActivate();
+    }
+
+    /// <summary>快捷唤出或隐藏 EdgeStudio 主界面（隐藏/最小化/非前台时唤醒置前，已在前台时隐藏回后台）。</summary>
+    public void ToggleMainWindowVisibility()
+    {
+        if (_isExiting) return;
+        _trayFlyout?.HideFlyout();
+
+        if (_mainWindow != null && _mainWindow.IsVisibleAndForeground)
+        {
+            _mainWindow.HideToTray();
+            return;
+        }
+
+        ShowMainWindow();
     }
 
     public async void OpenHotkeysDialogFromTray()

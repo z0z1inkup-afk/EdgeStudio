@@ -26,6 +26,7 @@ public sealed partial class HotkeyDialog : ContentDialog
         SetBoxValue(BoxPin, config.Hotkeys.TogglePinWindow);
         SetBoxValue(BoxPause, config.Hotkeys.TogglePause);
         SetBoxValue(BoxDeepHide, config.Hotkeys.ToggleDeepHideTray);
+        SetBoxValue(BoxMainWindow, config.Hotkeys.ToggleMainWindow);
     }
 
     private void SetBoxValue(TextBox box, string raw)
@@ -121,6 +122,7 @@ public sealed partial class HotkeyDialog : ContentDialog
                 "Pin" => BoxPin,
                 "Pause" => BoxPause,
                 "DeepHide" => BoxDeepHide,
+                "MainWindow" => BoxMainWindow,
                 _ => null
             };
             if (target != null)
@@ -139,6 +141,7 @@ public sealed partial class HotkeyDialog : ContentDialog
         SetBoxValue(BoxPin, "Ctrl+Alt+T");
         SetBoxValue(BoxPause, "");
         SetBoxValue(BoxDeepHide, "Ctrl+Alt+H");
+        SetBoxValue(BoxMainWindow, "Ctrl+Alt+E");
         TxtConflictError.Visibility = Visibility.Collapsed;
     }
 
@@ -151,7 +154,8 @@ public sealed partial class HotkeyDialog : ContentDialog
             ToggleBindWindow = _values.GetValueOrDefault(BoxBind, ""),
             TogglePinWindow = _values.GetValueOrDefault(BoxPin, ""),
             TogglePause = _values.GetValueOrDefault(BoxPause, ""),
-            ToggleDeepHideTray = _values.GetValueOrDefault(BoxDeepHide, "")
+            ToggleDeepHideTray = _values.GetValueOrDefault(BoxDeepHide, ""),
+            ToggleMainWindow = _values.GetValueOrDefault(BoxMainWindow, "")
         };
 
         if (!_hotkeyManager.ApplyHotkeys(candidate, out var errors))

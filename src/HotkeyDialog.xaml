@@ -114,6 +114,18 @@
                     <TextBox x:Name="BoxDeepHide" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
                     <Button Grid.Column="2" Content="清除" Style="{StaticResource RowActionButtonStyle}" HorizontalAlignment="Stretch" Tag="DeepHide" Click="OnClearHotkeyClick" />
                 </Grid>
+
+                <!-- Row 7 -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="176" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="64" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="唤出 / 隐藏 EdgeStudio" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
+                    <TextBox x:Name="BoxMainWindow" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontFamily="{StaticResource EditorialFontFamily}" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button Grid.Column="2" Content="清除" Style="{StaticResource RowActionButtonStyle}" HorizontalAlignment="Stretch" Tag="MainWindow" Click="OnClearHotkeyClick" />
+                </Grid>
             </StackPanel>
 
             <TextBlock

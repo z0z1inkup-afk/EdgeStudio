@@ -10,7 +10,8 @@ public enum HotkeyAction
     TogglePause = 3,
     ToggleBindWindow = 4,
     TogglePinWindow = 5,
-    ToggleDeepHideTray = 6
+    ToggleDeepHideTray = 6,
+    ToggleMainWindow = 7
 }
 
 public readonly record struct HotkeySpec(uint Modifiers, uint VirtualKey)
@@ -100,7 +101,8 @@ public sealed class HotkeyManager : IDisposable
             (HotkeyAction.TogglePause, "暂停/恢复贴边隐藏", settings.TogglePause),
             (HotkeyAction.ToggleBindWindow, "绑定/解绑鼠标指向窗口", settings.ToggleBindWindow),
             (HotkeyAction.TogglePinWindow, "钉在最前端/取消置顶窗口", settings.TogglePinWindow),
-            (HotkeyAction.ToggleDeepHideTray, "隐藏/恢复选中托盘图标", settings.ToggleDeepHideTray)
+            (HotkeyAction.ToggleDeepHideTray, "隐藏/恢复选中托盘图标", settings.ToggleDeepHideTray),
+            (HotkeyAction.ToggleMainWindow, "唤出/隐藏 EdgeStudio 主界面", settings.ToggleMainWindow)
         };
 
         var seenSpecs = new Dictionary<HotkeySpec, string>();

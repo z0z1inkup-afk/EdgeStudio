@@ -13,7 +13,7 @@
 > [!IMPORTANT]
 > **免费声明与防盗卖提示**：本软件由作者 **[1inkup](https://space.bilibili.com/482191845)** 独立开发并**永久完全免费开源分享**，未授权任何网店、个人或平台收费售卖、付费代装或捆绑引流。若你通过闲鱼、淘宝、拼多多等渠道付费购得本软件，请直接截取软件内置声明界面申请**全额仅退款**并举报卖家！
 
-- **[下载最新版 v3.1.1](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)**  |  **[查看完整更新日志 (CHANGELOG)](./CHANGELOG.md)**
+- **[下载最新版 v3.1.2](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)**  |  **[查看完整更新日志 (CHANGELOG)](./CHANGELOG.md)**
 
 ---
 
@@ -21,7 +21,7 @@
 
 普通用户**无需编译源码，也无需安装任何 `.NET` 运行库**：
 
-1. 前往本仓库右侧 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载最新免安装压缩包 **`EdgeStudio_v3.1.1_win-x64_portable.zip`**；
+1. 前往本仓库右侧 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载最新免安装压缩包 **`EdgeStudio_v3.1.2_win-x64_portable.zip`**；
 2. 将压缩包**完整解压**到任意文件夹（请勿直接在压缩软件预览窗口内双击）；
 3. 双击运行 **`EdgeStudio.exe`** 即可打开主工作台（支持 64 位 Windows 10 `1809+` 及 Windows 11）。
 
@@ -66,6 +66,7 @@
 | **钉在最前端 / 取消置顶** | `Ctrl + Alt + T` | 切换当前鼠标下方窗口的全局置顶状态 |
 | **隐藏 / 恢复选中托盘图标** | `Ctrl + Alt + H` | 一键切换已勾选第三方托盘软件的深度隐藏状态 |
 | **显示 / 隐藏本程序托盘图标** | `Ctrl + Alt + S` | 隐藏自身托盘图标（隐藏后再次运行程序亦可唤起主界面） |
+| **唤出 / 隐藏 EdgeStudio 主界面** | `Ctrl + Alt + E` | 双向切换主界面显示：隐藏/非前台时唤醒置前，已在前台时隐藏回后台 |
 | **暂停 / 恢复贴边隐藏引擎** | *未默认绑定* | 可按需自行录制组合键 |
 
 ---
@@ -102,7 +103,7 @@ EdgeStudio/
 # 1. 本地编译并输出到 .\app 与根目录启动器
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
 
-# 2. 打包零依赖全自包含免安装发布版（输出至 .\release\EdgeStudio_v3.1.1_win-x64_portable.zip）
+# 2. 打包零依赖全自包含免安装发布版（输出至 .\release\EdgeStudio_v3.1.2_win-x64_portable.zip）
 powershell -ExecutionPolicy Bypass -File .\src\package.ps1
 ```
 
