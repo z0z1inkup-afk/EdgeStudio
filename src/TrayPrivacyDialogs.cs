@@ -13,10 +13,10 @@ namespace SteamEdgeHide;
 /// <summary>3×3 九宫格手势板：支持按住鼠标滑动连线或依次点击圆点录入顺序（至少 4 个点），顺序以序号显示。</summary>
 internal sealed class GesturePad : Grid
 {
-    private static readonly SolidColorBrush s_idleBg = new(Color.FromArgb(255, 244, 244, 245));
-    private static readonly SolidColorBrush s_idleBorder = new(Color.FromArgb(255, 212, 212, 216));
-    private static readonly SolidColorBrush s_activeBg = new(Color.FromArgb(255, 9, 9, 11));
-    private static readonly SolidColorBrush s_activeFg = new(Color.FromArgb(255, 255, 255, 255));
+    private static SolidColorBrush s_idleBg => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 244, 244, 245));
+    private static SolidColorBrush s_idleBorder => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 212, 212, 216));
+    private static SolidColorBrush s_activeBg => ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 9, 9, 11));
+    private static SolidColorBrush s_activeFg => ThemeManager.GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255));
 
     private readonly List<int> _sequence = [];
     private readonly Button[] _nodes = new Button[9];
@@ -130,13 +130,13 @@ internal sealed class GesturePad : Grid
 
 public static class TrayPrivacyDialogs
 {
-    private static readonly SolidColorBrush s_inkPrimary = new(Color.FromArgb(255, 9, 9, 11));
-    private static readonly SolidColorBrush s_inkSecondary = new(Color.FromArgb(255, 39, 39, 42));
-    private static readonly SolidColorBrush s_inkMuted = new(Color.FromArgb(255, 113, 113, 122));
-    private static readonly SolidColorBrush s_divider = new(Color.FromArgb(255, 241, 242, 244));
-    private static readonly SolidColorBrush s_hairline = new(Color.FromArgb(255, 228, 228, 231));
-    private static readonly SolidColorBrush s_subtleBg = new(Color.FromArgb(255, 244, 244, 245));
-    private static readonly SolidColorBrush s_danger = new(Color.FromArgb(255, 220, 38, 38));
+    private static SolidColorBrush s_inkPrimary => ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
+    private static SolidColorBrush s_inkSecondary => ThemeManager.GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42));
+    private static SolidColorBrush s_inkMuted => ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122));
+    private static SolidColorBrush s_divider => ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 241, 242, 244));
+    private static SolidColorBrush s_hairline => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 228, 228, 231));
+    private static SolidColorBrush s_subtleBg => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 244, 244, 245));
+    private static SolidColorBrush s_danger => ThemeManager.GetBrush("DangerTextBrush", Color.FromArgb(255, 220, 38, 38));
     private const int MinGestureNodes = 4;
     private const int MaxVerifyAttempts = 5;
 
@@ -240,8 +240,9 @@ public static class TrayPrivacyDialogs
         root.Children.Add(new Border { Height = 1, Background = s_divider });
 
         // ── 列表区 ──
-        var listHeader = new Grid { ColumnSpacing = 12 };
+        var listHeader = new Grid { ColumnSpacing = 8 };
         listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var txtCount = new TextBlock
         {
@@ -250,6 +251,15 @@ public static class TrayPrivacyDialogs
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = s_inkSecondary
         };
+        var btnRestoreAll = new Button
+        {
+            Content = "一键恢复全部",
+            Height = 28,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(8),
+            FontSize = 11
+        };
+        ToolTipService.SetToolTip(btnRestoreAll, "立即恢复全部被深度隐藏的托盘图标，并清空当前勾选");
         var btnRefresh = new Button
         {
             Content = "刷新列表",
@@ -259,9 +269,14 @@ public static class TrayPrivacyDialogs
             FontSize = 11
         };
         if (Application.Current.Resources["RowActionButtonStyle"] is Style rowStyle)
+        {
+            btnRestoreAll.Style = rowStyle;
             btnRefresh.Style = rowStyle;
-        Grid.SetColumn(btnRefresh, 1);
+        }
+        Grid.SetColumn(btnRestoreAll, 1);
+        Grid.SetColumn(btnRefresh, 2);
         listHeader.Children.Add(txtCount);
+        listHeader.Children.Add(btnRestoreAll);
         listHeader.Children.Add(btnRefresh);
         root.Children.Add(listHeader);
 
@@ -281,7 +296,11 @@ public static class TrayPrivacyDialogs
             }
         });
 
-        void UpdateCount() => txtCount.Text = $"托盘中的第三方软件（已勾选 {selected.Count} 个）";
+        void UpdateCount()
+        {
+            txtCount.Text = $"托盘中的第三方软件（已勾选 {selected.Count} 个）";
+            btnRestoreAll.IsEnabled = selected.Count > 0 || settings.Enabled || SystemTrayManager.HiddenProcessCount > 0;
+        }
 
         void RebuildList()
         {
@@ -445,6 +464,18 @@ public static class TrayPrivacyDialogs
             IsChecked = settings.Enabled || selected.Count > 0
         };
         root.Children.Add(chkApply);
+
+        btnRestoreAll.Click += (_, _) =>
+        {
+            selected.Clear();
+            settings.Enabled = false;
+            settings.ProcessNames.Clear();
+            settings.Normalize();
+            App.Current.TrayManager.RestoreAll();
+            App.Current.NotifyRulesMutated();
+            chkApply.IsChecked = false;
+            RebuildList();
+        };
 
         root.Children.Add(new TextBlock
         {

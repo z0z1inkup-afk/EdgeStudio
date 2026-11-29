@@ -28,17 +28,18 @@ public sealed partial class TrayFlyoutWindow : Window
     private long _lastDeactivatedTick;
     private NativeMethods.POINT _lastAnchorPt;
 
-    private static readonly SolidColorBrush s_inkBrush = new(Color.FromArgb(255, 9, 9, 11));
-    private static readonly SolidColorBrush s_whiteBrush = new(Color.FromArgb(255, 255, 255, 255));
-    private static readonly SolidColorBrush s_softBgBrush = new(Color.FromArgb(255, 244, 244, 245));
-    private static readonly SolidColorBrush s_borderBrush = new(Color.FromArgb(255, 228, 228, 231));
+    private static SolidColorBrush s_inkBrush => ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 9, 9, 11));
+    private static SolidColorBrush s_textInkBrush => ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
+    private static SolidColorBrush s_whiteBrush => ThemeManager.GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255));
+    private static SolidColorBrush s_softBgBrush => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 244, 244, 245));
+    private static SolidColorBrush s_borderBrush => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 228, 228, 231));
     private static readonly SolidColorBrush s_activeGreenDot = new(Color.FromArgb(255, 16, 185, 129));
     private static readonly SolidColorBrush s_pausedAmberDot = new(Color.FromArgb(255, 245, 158, 11));
     private static readonly SolidColorBrush s_starActiveBrush = new(Color.FromArgb(255, 245, 158, 11));
-    private static readonly SolidColorBrush s_starIdleBrush = new(Color.FromArgb(255, 161, 161, 170));
-    private static readonly SolidColorBrush s_softDividerBrush = new(Color.FromArgb(255, 241, 242, 244));
+    private static SolidColorBrush s_starIdleBrush => ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170));
+    private static SolidColorBrush s_softDividerBrush => ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 241, 242, 244));
     private readonly Dictionary<string, (FrameworkElement Row, Button Btn, FontIcon Icon)> _trayPrefMap = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Border[] _trayDividers = Enumerable.Range(0, 6)
+    private readonly Border[] _trayDividers = Enumerable.Range(0, 8)
         .Select(_ => new Border { Height = 1, Background = s_softDividerBrush })
         .ToArray();
 
@@ -69,14 +70,7 @@ public sealed partial class TrayFlyoutWindow : Window
             0, 0, 0, 0,
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
 
-        try
-        {
-            SystemBackdrop = new DesktopAcrylicBackdrop();
-        }
-        catch
-        {
-            // Fallback to clean light canvas tint
-        }
+        ApplyCurrentTheme();
 
         _outsideClickTimer = DispatcherQueue.CreateTimer();
         _outsideClickTimer.Interval = TimeSpan.FromMilliseconds(40);
@@ -96,12 +90,19 @@ public sealed partial class TrayFlyoutWindow : Window
         _trayPrefMap[PreferenceKeys.Fullscreen] = (TrayRowFullscreen, TrayStarBtnFullscreen, TrayStarIconFullscreen);
         _trayPrefMap[PreferenceKeys.DesktopDbl] = (TrayRowDesktopDbl, TrayStarBtnDesktopDbl, TrayStarIconDesktopDbl);
         _trayPrefMap[PreferenceKeys.PinBorder] = (TrayRowPinBorder, TrayStarBtnPinBorder, TrayStarIconPinBorder);
+        _trayPrefMap[PreferenceKeys.EdgeBookmark] = (TrayRowEdgeBookmark, TrayStarBtnEdgeBookmark, TrayStarIconEdgeBookmark);
+        _trayPrefMap[PreferenceKeys.Personalization] = (TrayRowPersonalization, TrayStarBtnPersonalization, TrayStarIconPersonalization);
         _trayPrefMap[PreferenceKeys.GlobalSpacing] = (TrayRowGlobalSpacing, TrayStarBtnGlobalSpacing, TrayStarIconGlobalSpacing);
         _trayPrefMap[PreferenceKeys.TrayDeepHide] = (TrayRowTrayDeepHide, TrayStarBtnTrayDeepHide, TrayStarIconTrayDeepHide);
         _trayPrefMap[PreferenceKeys.HideTray] = (TrayRowHideTray, TrayStarBtnHideTray, TrayStarIconHideTray);
 
         App.Current.UiStateChanged += OnGlobalStateChanged;
         RefreshView();
+    }
+
+    public void ApplyCurrentTheme()
+    {
+        ThemeManager.ApplyToWindow(this, _hwnd, _appWindow, App.Current.Config.Personalization, customizeTitleBar: false);
     }
 
     public void ToggleOrShowAt(int screenX, int screenY)
@@ -307,7 +308,7 @@ public sealed partial class TrayFlyoutWindow : Window
             IconPauseToggle.Glyph = paused ? "\uE768" : "\uE769";
             TxtPauseToggle.Text = paused ? "恢复运行" : "暂停引擎";
             BtnPauseToggle.Background = paused ? s_inkBrush : s_softBgBrush;
-            BtnPauseToggle.Foreground = paused ? s_whiteBrush : s_inkBrush;
+            BtnPauseToggle.Foreground = paused ? s_whiteBrush : s_textInkBrush;
             BtnPauseToggle.BorderBrush = paused ? s_inkBrush : s_borderBrush;
 
             TxtQuickSlideLabel.Text = string.IsNullOrWhiteSpace(cfg.Hotkeys.ToggleSlide)
@@ -319,8 +320,34 @@ public sealed partial class TrayFlyoutWindow : Window
             if (TglTrayFullscreen.IsOn != cfg.BlockOnFullscreen) TglTrayFullscreen.IsOn = cfg.BlockOnFullscreen;
             if (TglTrayDesktopDbl.IsOn != cfg.DesktopDoubleClick.Enabled) TglTrayDesktopDbl.IsOn = cfg.DesktopDoubleClick.Enabled;
             if (TglTrayPinBorder.IsOn != cfg.PinBorder.Enabled) TglTrayPinBorder.IsOn = cfg.PinBorder.Enabled;
+            if (TglTrayEdgeBookmark.IsOn != cfg.Bookmark.Enabled) TglTrayEdgeBookmark.IsOn = cfg.Bookmark.Enabled;
             if (TglTrayDeepHideFlyout.IsOn != cfg.TrayDeepHide.Enabled) TglTrayDeepHideFlyout.IsOn = cfg.TrayDeepHide.Enabled;
             TxtTrayDeepHideSummary.Text = TrayPrivacyDialogs.DescribeHint(cfg);
+
+            TxtTrayBookmarkSummary.Text = cfg.Bookmark.Enabled
+                ? cfg.Bookmark.TriggerMode switch
+                {
+                    BookmarkTriggerMode.Click => "仅左键点击书签唤出",
+                    BookmarkTriggerMode.Hover => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出",
+                    _ => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 或点击唤出"
+                }
+                : "已关闭 · 传统屏幕边缘唤出";
+
+            var (accR, accG, accB) = ThemeManager.ResolveAccentRgb(cfg.Personalization);
+            TrayPersonalizationAccentDot.Background = new SolidColorBrush(Color.FromArgb(255, accR, accG, accB));
+            string themeTxt = cfg.Personalization.ThemeMode switch
+            {
+                AppThemeMode.Dark => "深色",
+                AppThemeMode.Light => "浅色",
+                _ => ThemeManager.IsSystemDarkMode() ? "系统深色" : "系统浅色"
+            };
+            string matTxt = cfg.Personalization.BackdropMode switch
+            {
+                AppBackdropMode.Mica => ThemeManager.IsMicaSupported ? "云母" : "亚克力",
+                AppBackdropMode.Solid => "纯色",
+                _ => $"亚克力 {cfg.Personalization.PanelOpacityPercent}%"
+            };
+            TxtTrayPersonalizationSummary.Text = $"{themeTxt} · {matTxt}";
 
             TxtTrayDblSummary.Text = cfg.DesktopDoubleClick.Mode switch
             {
@@ -451,6 +478,24 @@ public sealed partial class TrayFlyoutWindow : Window
     {
         if (_suppressEvents) return;
         App.Current.SetPinBorderEnabled(TglTrayPinBorder.IsOn);
+    }
+
+    private void OnEdgeBookmarkToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEvents) return;
+        App.Current.SetEdgeBookmarkEnabled(TglTrayEdgeBookmark.IsOn);
+    }
+
+    private void OnOpenEdgeBookmarkSettingsClick(object sender, RoutedEventArgs e)
+    {
+        HideFlyout();
+        App.Current.OpenBookmarkSettingsDialogFromTray();
+    }
+
+    private void OnOpenPersonalizationClick(object sender, RoutedEventArgs e)
+    {
+        HideFlyout();
+        App.Current.OpenPersonalizationDialogFromTray();
     }
 
     private async void OnTrayDeepHideToggled(object sender, RoutedEventArgs e)

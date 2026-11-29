@@ -119,6 +119,7 @@
             CornerRadius="12"
             Padding="14,10">
 
+            <ScrollViewer MaxHeight="380" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
             <StackPanel x:Name="TrayPrefsStack" Spacing="8">
                 <!-- Item 1: Auto Start -->
                 <Grid x:Name="TrayRowAutoStart" ColumnSpacing="6" MinHeight="32">
@@ -285,6 +286,99 @@
                         VerticalAlignment="Center"
                         Loaded="OnSwitchLoaded"
                         Toggled="OnPinBorderToggled" />
+                </Grid>
+
+                <!-- Item 4b: Edge Bookmark Tabs -->
+                <Grid x:Name="TrayRowEdgeBookmark" ColumnSpacing="6" MinHeight="32">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button
+                        x:Name="TrayStarBtnEdgeBookmark"
+                        Grid.Column="0"
+                        Style="{StaticResource FavoriteStarButtonStyle}"
+                        Width="22"
+                        Height="22"
+                        Tag="edge_bookmark"
+                        Click="OnToggleFavoritePrefClick">
+                        <FontIcon x:Name="TrayStarIconEdgeBookmark" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
+                    </Button>
+                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                        <TextBlock Text="边缘书签标签" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
+                        <TextBlock
+                            x:Name="TxtTrayBookmarkSummary"
+                            Text="隐藏后显示书签 · 点击或悬停唤出"
+                            FontSize="11"
+                            TextTrimming="CharacterEllipsis"
+                            Foreground="{StaticResource InkMutedBrush}" />
+                    </StackPanel>
+                    <Button
+                        Grid.Column="2"
+                        Style="{StaticResource RowActionButtonStyle}"
+                        Height="26"
+                        Padding="8,0"
+                        VerticalAlignment="Center"
+                        Click="OnOpenEdgeBookmarkSettingsClick">
+                        <TextBlock Text="定制" FontSize="11" />
+                    </Button>
+                    <ToggleSwitch
+                        x:Name="TglTrayEdgeBookmark"
+                        Grid.Column="3"
+                        MinWidth="0"
+                        OnContent=""
+                        OffContent=""
+                        VerticalAlignment="Center"
+                        Loaded="OnSwitchLoaded"
+                        Toggled="OnEdgeBookmarkToggled" />
+                </Grid>
+
+                <!-- Item 4c: Personalization & Theme -->
+                <Grid x:Name="TrayRowPersonalization" ColumnSpacing="6" MinHeight="32">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button
+                        x:Name="TrayStarBtnPersonalization"
+                        Grid.Column="0"
+                        Style="{StaticResource FavoriteStarButtonStyle}"
+                        Width="22"
+                        Height="22"
+                        Tag="personalization"
+                        Click="OnToggleFavoritePrefClick">
+                        <FontIcon x:Name="TrayStarIconPersonalization" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
+                    </Button>
+                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                        <TextBlock Text="个性化与主题" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
+                        <TextBlock
+                            x:Name="TxtTrayPersonalizationSummary"
+                            Text="跟随系统 · 亚克力材质"
+                            FontSize="11"
+                            TextTrimming="CharacterEllipsis"
+                            Foreground="{StaticResource InkMutedBrush}" />
+                    </StackPanel>
+                    <Button
+                        Grid.Column="2"
+                        Style="{StaticResource RowActionButtonStyle}"
+                        Height="26"
+                        Padding="8,0"
+                        VerticalAlignment="Center"
+                        Click="OnOpenPersonalizationClick">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <Border
+                                x:Name="TrayPersonalizationAccentDot"
+                                Width="9"
+                                Height="9"
+                                CornerRadius="5"
+                                Background="#2563EB"
+                                VerticalAlignment="Center" />
+                            <TextBlock Text="外观" FontSize="11" />
+                        </StackPanel>
+                    </Button>
                 </Grid>
 
                 <!-- Item 5: Global Edge Spacing Inline Adjuster + Batch Sync -->
@@ -460,6 +554,7 @@
                     </Button>
                 </Grid>
             </StackPanel>
+            </ScrollViewer>
         </Border>
 
         <!-- SECTION 4: Footer System Actions -->

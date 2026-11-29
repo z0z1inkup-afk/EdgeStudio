@@ -13,6 +13,7 @@ public sealed partial class HotkeyDialog : ContentDialog
     public HotkeyDialog(AppConfig config, HotkeyManager hotkeyManager)
     {
         InitializeComponent();
+        ThemeManager.ApplyToDialog(this, config.Personalization);
         _config = config;
         _hotkeyManager = hotkeyManager;
 

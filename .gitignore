@@ -1,6 +1,7 @@
 # Build & Packaging Outputs
 /app/
 /release/
+/EdgeStudio.exe
 /SteamEdgeHide.exe
 src/bin/
 src/obj/

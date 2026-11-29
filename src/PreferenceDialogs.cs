@@ -8,13 +8,13 @@ namespace SteamEdgeHide;
 
 public static class PreferenceDialogs
 {
-    private static readonly SolidColorBrush s_inkPrimary = new(Color.FromArgb(255, 9, 9, 11));
-    private static readonly SolidColorBrush s_inkSecondary = new(Color.FromArgb(255, 39, 39, 42));
-    private static readonly SolidColorBrush s_inkMuted = new(Color.FromArgb(255, 113, 113, 122));
-    private static readonly SolidColorBrush s_divider = new(Color.FromArgb(255, 241, 242, 244));
-    private static readonly SolidColorBrush s_hairline = new(Color.FromArgb(255, 228, 228, 231));
-    private static readonly SolidColorBrush s_subtleBg = new(Color.FromArgb(255, 244, 244, 245));
-    private static readonly SolidColorBrush s_white = new(Color.FromArgb(255, 255, 255, 255));
+    private static SolidColorBrush s_inkPrimary => ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
+    private static SolidColorBrush s_inkSecondary => ThemeManager.GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42));
+    private static SolidColorBrush s_inkMuted => ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122));
+    private static SolidColorBrush s_divider => ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 241, 242, 244));
+    private static SolidColorBrush s_hairline => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 228, 228, 231));
+    private static SolidColorBrush s_subtleBg => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 244, 244, 245));
+    private static SolidColorBrush s_white => ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 255, 255, 255));
 
     internal static ContentDialog CreateStyledDialog(XamlRoot xamlRoot, string primaryText = "保存并应用")
     {
@@ -32,6 +32,9 @@ public static class PreferenceDialogs
             DefaultButton = ContentDialogButton.Primary,
             Language = "zh-CN"
         };
+
+        if (App.Current?.Config?.Personalization != null)
+            ThemeManager.ApplyToDialog(dlg, App.Current.Config.Personalization);
 
         if (res["PrimaryInkButtonStyle"] is Style priStyle)
             dlg.PrimaryButtonStyle = priStyle;

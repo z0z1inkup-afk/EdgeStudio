@@ -6,7 +6,7 @@ $releaseDir = Join-Path $rootDir "release"
 $stageRoot  = Join-Path $env:TEMP ("EdgeStudio_PkgStage_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 $pkgFolder  = Join-Path $stageRoot "EdgeStudio"
 $pkgAppDir  = Join-Path $pkgFolder "app"
-$zipPath    = Join-Path $releaseDir "EdgeStudio_v3.0.0_win-x64_portable.zip"
+$zipPath    = Join-Path $releaseDir "EdgeStudio_v3.1.0_win-x64_portable.zip"
 
 try {
     Write-Host "[1/5] Preparing clean staging directory..."
@@ -14,7 +14,7 @@ try {
     New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
 
     Write-Host "[2/5] Publishing self-contained WinUI 3 + .NET 10 runtime to staging app\..."
-    dotnet publish (Join-Path $srcDir "SteamEdgeHide.csproj") `
+    dotnet publish (Join-Path $srcDir "EdgeStudio.csproj") `
         -c Release `
         -r win-x64 `
         --self-contained true `
@@ -24,7 +24,7 @@ try {
         -o $pkgAppDir
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
-    $priSrc = Join-Path $pkgAppDir "SteamEdgeHide.pri"
+    $priSrc = Join-Path $pkgAppDir "EdgeStudio.pri"
     if (Test-Path $priSrc) {
         Copy-Item $priSrc (Join-Path $pkgAppDir "resources.pri") -Force
     }
@@ -33,15 +33,15 @@ try {
     # Strip any third-party .pdb or .xml doc files to keep package lean and clean
     Get-ChildItem $pkgAppDir -Recurse -Include *.pdb -File -ErrorAction SilentlyContinue | Remove-Item -Force
 
-    Write-Host "[3/5] Compiling root launcher SteamEdgeHide.exe & writing end-user README..."
+    Write-Host "[3/5] Compiling root launcher EdgeStudio.exe & writing end-user README..."
     $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-    $outLauncher = Join-Path $pkgFolder "SteamEdgeHide.exe"
+    $outLauncher = Join-Path $pkgFolder "EdgeStudio.exe"
     & $csc /nologo /target:winexe /optimize+ /win32icon:"$(Join-Path $srcDir 'app.ico')" /out:"$outLauncher" (Join-Path $srcDir "Launcher\Launcher.cs")
     if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed" }
 
     $userReadme = @"
 ====================================================================
-  EdgeStudio · 窗口贴边隐藏、置顶与托盘图标深度隐藏工作台 (v3.0)
+  EdgeStudio · 窗口贴边隐藏、边缘书签与个性化桌面工作台 (v3.1)
 ====================================================================
 
 【作者与官方免费声明】
@@ -55,21 +55,27 @@ try {
 【运行方法（绿色免安装 · 开箱即用）】
 1. 请务必先将压缩包【完整解压】到任意非临时文件夹中（切勿直接在压缩
    软件预览窗口内双击运行）。
-2. 双击文件夹内的「SteamEdgeHide.exe」即可打开主工作台（已内置完整运
+2. 双击文件夹内的「EdgeStudio.exe」即可打开主工作台（已内置完整运
    行环境，支持 64 位 Windows 10 1809+ 及 Windows 11，无需额外安装
    任何运行库）。
-3. 注意保持「SteamEdgeHide.exe」与旁边的「app」文件夹在同一目录下。
+3. 注意保持「EdgeStudio.exe」与旁边的「app」文件夹在同一目录下。
 
 --------------------------------------------------------------------
 【核心功能与默认快捷键】
-• 窗口贴边自动隐藏：在主界面选择软件或点击窗口右侧「+ 贴边」，窗口移
-  至屏幕左/右/上边缘自动收纳，鼠标移入屏幕边缘或按 Alt+S 瞬时唤出。
-• 单窗口钉在最前端：点击「钉在最前端」或按 Ctrl+Alt+T 置顶任意窗口，
-  支持自定义穿透彩色高亮描边。
-• 托盘图标深度隐藏：在左侧「托盘图标深度隐藏 -> 管理」勾选后台软件，
-  可将其图标从任务栏与折叠框中彻底抹除（默认按 Ctrl+Alt+H 切换，支持
-  设置密码或九宫格手势验证保护；退出本程序时自动还原图标）。
-• 全屏游戏沉浸全隐：全屏游戏/视频时自动彻底隐藏贴边露边与系统任务栏。
+• 窗口四边丝滑贴边 & 边缘书签：在右侧主列表打开软件贴边开关即可收纳
+  至屏幕左/右/上/下边缘；启用「边缘书签标签」后，隐藏态自动生成抗锯
+  齿书签（默认顶端对齐并自动提取软件主色调），支持悬停防误触延迟或左
+  键点击唤出，多窗同边自动错开防重叠。
+• 单窗口钉在最前端：点击行内「置顶」按钮或按 Ctrl+Alt+T 置顶任意窗
+  口，支持自定义穿透彩色高亮描边。
+• 任务栏 + 托盘图标一键隐身与深度隐藏：行内点击眼睛图标可一键同步隐藏
+  或恢复该软件的任务栏与托盘图标；也可在左侧「托盘图标深度隐藏 -> 管理」
+  勾选软件或点击「一键恢复全部」，支持密码或九宫格手势保护（程序退出
+  时自动无损还原图标）。
+• 个性化与外观中心：支持跟随系统/浅色/深色主题、自定义强调色、亚克
+  力/云母材质及书签大小圆角透明度实时预览定制。
+• 全屏游戏沉浸全隐：全屏游戏/视频时自动彻底隐藏贴边窗口、书签与系统
+  任务栏。
 • 默认全局快捷键（均可在界面左下角「快捷键设置...」中修改或清除）：
   - Alt+S       ：手动呼出 / 收起贴边窗口
   - Ctrl+Alt+B  ：绑定 / 解绑鼠标指向窗口

@@ -14,78 +14,56 @@ using WinRT.Interop;
 
 namespace SteamEdgeHide;
 
-public sealed class RuleRowViewModel : INotifyPropertyChanged
+public sealed class WorkspaceAppRowViewModel : INotifyPropertyChanged
 {
     private string _displayName = "";
     private string _summary = "";
-    private bool _enabled;
-    private Brush _statusDotBrush = null!;
-    private string _statusDotTooltip = "";
-    private string _taskbarGlyph = "";
-    private string _taskbarButtonText = "";
-    private Brush _taskbarBtnBackground = null!;
-    private Brush _taskbarBtnForeground = null!;
-    private Brush _taskbarBtnBorder = null!;
     private bool _isRunning;
-
-    public required BindTargetRule Rule { get; init; }
-
-    public string DisplayName { get => _displayName; set => SetField(ref _displayName, value); }
-    public string Summary { get => _summary; set => SetField(ref _summary, value); }
-    public bool Enabled { get => _enabled; set => SetField(ref _enabled, value); }
-    public Brush StatusDotBrush { get => _statusDotBrush; set => SetField(ref _statusDotBrush, value); }
-    public string StatusDotTooltip { get => _statusDotTooltip; set => SetField(ref _statusDotTooltip, value); }
-    public string TaskbarGlyph { get => _taskbarGlyph; set => SetField(ref _taskbarGlyph, value); }
-    public string TaskbarButtonText { get => _taskbarButtonText; set => SetField(ref _taskbarButtonText, value); }
-    public Brush TaskbarBtnBackground { get => _taskbarBtnBackground; set => SetField(ref _taskbarBtnBackground, value); }
-    public Brush TaskbarBtnForeground { get => _taskbarBtnForeground; set => SetField(ref _taskbarBtnForeground, value); }
-    public Brush TaskbarBtnBorder { get => _taskbarBtnBorder; set => SetField(ref _taskbarBtnBorder, value); }
-    public bool IsRunning { get => _isRunning; set => SetField(ref _isRunning, value); }
-
-    public event PropertyChangedEventHandler? PropertyChanged;
-
-    private void SetField<T>(ref T field, T value, [CallerMemberName] string? propName = null)
-    {
-        if (EqualityComparer<T>.Default.Equals(field, value)) return;
-        field = value;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propName));
-    }
-}
-
-public sealed class DesktopWindowRowViewModel : INotifyPropertyChanged
-{
-    private DesktopWindowCandidate _candidate = null!;
-    private string _appTitle = "";
-    private string _subtitle = "";
+    private bool _isEdgeEnabled;
     private Brush _statusDotBrush = null!;
     private string _statusDotTooltip = "";
-    private string _pinGlyph = "";
-    private string _pinButtonText = "";
+    private string _pinGlyph = "\uE718";
     private Brush _pinBtnBackground = null!;
     private Brush _pinBtnForeground = null!;
     private Brush _pinBtnBorder = null!;
-    private string _bindGlyph = "";
-    private string _bindButtonText = "";
-    private Brush _bindBtnBackground = null!;
-    private Brush _bindBtnForeground = null!;
-    private Brush _bindBtnBorder = null!;
+    private string _pinTooltip = "";
+    private Brush _hideIconBtnBackground = null!;
+    private Brush _hideIconBtnForeground = null!;
+    private Brush _hideIconBtnBorder = null!;
+    private string _hideIconTooltip = "";
+    private Visibility _eyeOpenVisibility = Visibility.Visible;
+    private Visibility _eyeClosedVisibility = Visibility.Collapsed;
+    private double _rowOpacity = 1.0;
+    private bool _hasRule;
+    private Brush _deleteIconForeground = null!;
+    private string _deleteTooltip = "";
 
-    public IntPtr Hwnd => _candidate.Hwnd;
-    public DesktopWindowCandidate Candidate { get => _candidate; set => SetField(ref _candidate, value); }
-    public string AppTitle { get => _appTitle; set => SetField(ref _appTitle, value); }
-    public string Subtitle { get => _subtitle; set => SetField(ref _subtitle, value); }
+    public required string RowKey { get; init; }
+    public string ProcessName { get; set; } = "";
+    public BindTargetRule? Rule { get; set; }
+    public DesktopWindowCandidate? PrimaryWindow { get; set; }
+
+    public string DisplayName { get => _displayName; set => SetField(ref _displayName, value); }
+    public string Summary { get => _summary; set => SetField(ref _summary, value); }
+    public bool IsRunning { get => _isRunning; set => SetField(ref _isRunning, value); }
+    public bool IsEdgeEnabled { get => _isEdgeEnabled; set => SetField(ref _isEdgeEnabled, value); }
     public Brush StatusDotBrush { get => _statusDotBrush; set => SetField(ref _statusDotBrush, value); }
     public string StatusDotTooltip { get => _statusDotTooltip; set => SetField(ref _statusDotTooltip, value); }
     public string PinGlyph { get => _pinGlyph; set => SetField(ref _pinGlyph, value); }
-    public string PinButtonText { get => _pinButtonText; set => SetField(ref _pinButtonText, value); }
     public Brush PinBtnBackground { get => _pinBtnBackground; set => SetField(ref _pinBtnBackground, value); }
     public Brush PinBtnForeground { get => _pinBtnForeground; set => SetField(ref _pinBtnForeground, value); }
     public Brush PinBtnBorder { get => _pinBtnBorder; set => SetField(ref _pinBtnBorder, value); }
-    public string BindGlyph { get => _bindGlyph; set => SetField(ref _bindGlyph, value); }
-    public string BindButtonText { get => _bindButtonText; set => SetField(ref _bindButtonText, value); }
-    public Brush BindBtnBackground { get => _bindBtnBackground; set => SetField(ref _bindBtnBackground, value); }
-    public Brush BindBtnForeground { get => _bindBtnForeground; set => SetField(ref _bindBtnForeground, value); }
-    public Brush BindBtnBorder { get => _bindBtnBorder; set => SetField(ref _bindBtnBorder, value); }
+    public string PinTooltip { get => _pinTooltip; set => SetField(ref _pinTooltip, value); }
+    public Brush HideIconBtnBackground { get => _hideIconBtnBackground; set => SetField(ref _hideIconBtnBackground, value); }
+    public Brush HideIconBtnForeground { get => _hideIconBtnForeground; set => SetField(ref _hideIconBtnForeground, value); }
+    public Brush HideIconBtnBorder { get => _hideIconBtnBorder; set => SetField(ref _hideIconBtnBorder, value); }
+    public string HideIconTooltip { get => _hideIconTooltip; set => SetField(ref _hideIconTooltip, value); }
+    public Visibility EyeOpenVisibility { get => _eyeOpenVisibility; set => SetField(ref _eyeOpenVisibility, value); }
+    public Visibility EyeClosedVisibility { get => _eyeClosedVisibility; set => SetField(ref _eyeClosedVisibility, value); }
+    public double RowOpacity { get => _rowOpacity; set => SetField(ref _rowOpacity, value); }
+    public bool HasRule { get => _hasRule; set => SetField(ref _hasRule, value); }
+    public Brush DeleteIconForeground { get => _deleteIconForeground; set => SetField(ref _deleteIconForeground, value); }
+    public string DeleteTooltip { get => _deleteTooltip; set => SetField(ref _deleteTooltip, value); }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -106,23 +84,23 @@ public sealed partial class MainWindow : Window
     private IntPtr _hIconBig;
     private IntPtr _hIconSmall;
 
-    private readonly ObservableCollection<RuleRowViewModel> _ruleRows = [];
-    private readonly ObservableCollection<DesktopWindowRowViewModel> _windowRows = [];
+    private readonly ObservableCollection<WorkspaceAppRowViewModel> _workspaceRows = [];
+    private readonly ObservableCollection<WorkspaceAppRowViewModel> _offlineRuleRows = [];
+    private bool _offlineExpanded;
 
     private bool _allowRealClose;
     private bool _suppressUiEvents;
     private bool _onboardingPromptPending;
 
-    private static readonly SolidColorBrush s_inkBrush = new(Color.FromArgb(255, 9, 9, 11));
-    private static readonly SolidColorBrush s_whiteBrush = new(Color.FromArgb(255, 255, 255, 255));
-    private static readonly SolidColorBrush s_softBgBrush = new(Color.FromArgb(255, 244, 244, 245));
-    private static readonly SolidColorBrush s_borderBrush = new(Color.FromArgb(255, 228, 228, 231));
-    private static readonly SolidColorBrush s_mutedBadgeBg = new(Color.FromArgb(255, 236, 253, 245));
-    private static readonly SolidColorBrush s_mutedBadgeFg = new(Color.FromArgb(255, 21, 128, 61));
+    private static readonly SolidColorBrush s_activeBlueBrush = new(Color.FromArgb(255, 37, 99, 235));
+    private static readonly SolidColorBrush s_pureWhiteBrush = new(Color.FromArgb(255, 255, 255, 255));
+    private static SolidColorBrush s_textInkBrush => ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
+    private static SolidColorBrush s_softBgBrush => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 244, 244, 245));
+    private static SolidColorBrush s_borderBrush => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 228, 228, 231));
     private static readonly SolidColorBrush s_dotActiveBrush = new(Color.FromArgb(255, 16, 185, 129));
     private static readonly SolidColorBrush s_dotInactiveBrush = new(Color.FromArgb(255, 203, 213, 225));
     private static readonly SolidColorBrush s_starActiveBrush = new(Color.FromArgb(255, 245, 158, 11));
-    private static readonly SolidColorBrush s_starIdleBrush = new(Color.FromArgb(255, 161, 161, 170));
+    private static SolidColorBrush s_starIdleBrush => ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170));
     private readonly Dictionary<string, (FrameworkElement Row, Button Btn, FontIcon Icon)> _prefMap = new(StringComparer.OrdinalIgnoreCase);
     private static readonly StringComparer s_zhAlphaComparer =
         StringComparer.Create(CultureInfo.GetCultureInfo("zh-CN"), CompareOptions.IgnoreCase);
@@ -140,37 +118,16 @@ public sealed partial class MainWindow : Window
             _appWindow.Hide();
         }
 
-        // Glassmorphism / Acrylic Backdrop Blur
-        try
-        {
-            SystemBackdrop = new DesktopAcrylicBackdrop();
-        }
-        catch
-        {
-            // Graceful fallback to high-contrast light tint if GPU acrylic unavailable
-        }
-
         // Custom Modern Minimalist TitleBar
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
-        if (AppWindowTitleBar.IsCustomizationSupported())
-        {
-            var tb = _appWindow.TitleBar;
-            tb.ButtonBackgroundColor = Colors.Transparent;
-            tb.ButtonInactiveBackgroundColor = Colors.Transparent;
-            tb.ButtonForegroundColor = Color.FromArgb(255, 9, 9, 11);
-            tb.ButtonInactiveForegroundColor = Color.FromArgb(255, 161, 161, 170);
-            tb.ButtonHoverBackgroundColor = Color.FromArgb(22, 9, 9, 11);
-            tb.ButtonHoverForegroundColor = Color.FromArgb(255, 9, 9, 11);
-            tb.ButtonPressedBackgroundColor = Color.FromArgb(38, 9, 9, 11);
-        }
+        ApplyCurrentTheme();
 
         // Connect shared ThemeShadow receiver for soft diffuse multi-layered shadows (shadow-sm)
         var cardShadow = new ThemeShadow();
         cardShadow.Receivers.Add(ShadowReceiverCanvas);
         LeftControlCard.Shadow = cardShadow;
-        RulesCard.Shadow = cardShadow;
-        WindowsCard.Shadow = cardShadow;
+        WorkspaceCard.Shadow = cardShadow;
 
         // Apply custom taskbar & window icon (both WinUI AppWindow and Win32 WM_SETICON for instant taskbar refresh)
         ApplyWindowTaskbarIcon();
@@ -188,18 +145,25 @@ public sealed partial class MainWindow : Window
         _appWindow.Closing += OnAppWindowClosing;
         App.Current.UiStateChanged += OnAppStateChanged;
 
-        RulesItemsControl.ItemsSource = _ruleRows;
-        WindowsItemsControl.ItemsSource = _windowRows;
+        WorkspaceItemsControl.ItemsSource = _workspaceRows;
+        OfflineRulesItemsControl.ItemsSource = _offlineRuleRows;
 
         _prefMap[PreferenceKeys.AutoStart] = (PrefRowAutoStart, StarBtnAutoStart, StarIconAutoStart);
         _prefMap[PreferenceKeys.Fullscreen] = (PrefRowFullscreen, StarBtnFullscreen, StarIconFullscreen);
         _prefMap[PreferenceKeys.HideTray] = (PrefRowHideTray, StarBtnHideTray, StarIconHideTray);
         _prefMap[PreferenceKeys.DesktopDbl] = (PrefRowDesktopDbl, StarBtnDesktopDbl, StarIconDesktopDbl);
         _prefMap[PreferenceKeys.PinBorder] = (PrefRowPinBorder, StarBtnPinBorder, StarIconPinBorder);
+        _prefMap[PreferenceKeys.EdgeBookmark] = (PrefRowEdgeBookmark, StarBtnEdgeBookmark, StarIconEdgeBookmark);
+        _prefMap[PreferenceKeys.Personalization] = (PrefRowPersonalization, StarBtnPersonalization, StarIconPersonalization);
         _prefMap[PreferenceKeys.TrayDeepHide] = (PrefRowTrayDeepHide, StarBtnTrayDeepHide, StarIconTrayDeepHide);
         _prefMap[PreferenceKeys.GlobalSpacing] = (PrefRowGlobalSpacing, StarBtnGlobalSpacing, StarIconGlobalSpacing);
 
         RefreshAllViews();
+    }
+
+    public void ApplyCurrentTheme()
+    {
+        ThemeManager.ApplyToWindow(this, _hwnd, _appWindow, App.Current.Config.Personalization, customizeTitleBar: true);
     }
 
     private void ApplyWindowTaskbarIcon()
@@ -265,6 +229,14 @@ public sealed partial class MainWindow : Window
             mmi.ptMinTrackSize.Y = (int)Math.Round(660 * scale);
             Marshal.StructureToPtr(mmi, lParam, fDeleteOld: false);
             return IntPtr.Zero;
+        }
+        if (msg is NativeMethods.WM_SETTINGCHANGE or NativeMethods.WM_DWMCOLORIZATIONCOLORCHANGED)
+        {
+            var p = App.Current.Config.Personalization;
+            if (p.ThemeMode == AppThemeMode.System || p.UseSystemAccent)
+            {
+                DispatcherQueue.TryEnqueue(() => App.Current.ApplyThemeSettings(App.Current.Config.Personalization));
+            }
         }
         return NativeMethods.CallWindowProc(_prevWndProc, hWnd, msg, wParam, lParam);
     }
@@ -394,8 +366,7 @@ public sealed partial class MainWindow : Window
         var candidates = NativeMethods.EnumDesktopApplicationWindows();
         var runningProcs = CollectRunningProcessNames(candidates);
         RefreshGlobalSwitches();
-        RefreshRulesList(runningProcs, candidates);
-        RefreshWindowsList(candidates);
+        RefreshWorkspaceList(runningProcs, candidates);
     }
 
     private static HashSet<string> CollectRunningProcessNames(List<DesktopWindowCandidate> candidates)
@@ -427,8 +398,34 @@ public sealed partial class MainWindow : Window
             if (TglHideTray.IsOn != cfg.HideTrayIcon) TglHideTray.IsOn = cfg.HideTrayIcon;
             if (TglDesktopDblClick.IsOn != cfg.DesktopDoubleClick.Enabled) TglDesktopDblClick.IsOn = cfg.DesktopDoubleClick.Enabled;
             if (TglPinBorder.IsOn != cfg.PinBorder.Enabled) TglPinBorder.IsOn = cfg.PinBorder.Enabled;
+            if (TglEdgeBookmark.IsOn != cfg.Bookmark.Enabled) TglEdgeBookmark.IsOn = cfg.Bookmark.Enabled;
             if (TglTrayDeepHide.IsOn != cfg.TrayDeepHide.Enabled) TglTrayDeepHide.IsOn = cfg.TrayDeepHide.Enabled;
             TxtTrayDeepHideHint.Text = TrayPrivacyDialogs.DescribeHint(cfg);
+
+            TxtEdgeBookmarkHint.Text = cfg.Bookmark.Enabled
+                ? cfg.Bookmark.TriggerMode switch
+                {
+                    BookmarkTriggerMode.Click => "仅左键点击书签唤出 · 零误触",
+                    BookmarkTriggerMode.Hover => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出 · 自动取色",
+                    _ => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 或点击唤出"
+                }
+                : "已关闭 · 使用传统屏幕边缘热区唤出";
+
+            var (accR, accG, accB) = ThemeManager.ResolveAccentRgb(cfg.Personalization);
+            PersonalizationAccentDot.Background = new SolidColorBrush(Color.FromArgb(255, accR, accG, accB));
+            string modeLabel = cfg.Personalization.ThemeMode switch
+            {
+                AppThemeMode.Dark => "深色模式",
+                AppThemeMode.Light => "浅色模式",
+                _ => ThemeManager.IsSystemDarkMode() ? "跟随系统(深色)" : "跟随系统(浅色)"
+            };
+            string matLabel = cfg.Personalization.BackdropMode switch
+            {
+                AppBackdropMode.Mica => ThemeManager.IsMicaSupported ? "云母材质" : "亚克力材质",
+                AppBackdropMode.Solid => "极简纯色",
+                _ => $"亚克力 {cfg.Personalization.PanelOpacityPercent}%"
+            };
+            TxtPersonalizationHint.Text = $"{modeLabel} · {matLabel}";
 
             TxtTrayWakeHint.Text = string.IsNullOrWhiteSpace(cfg.Hotkeys.ToggleTray)
                 ? "再次运行程序即可唤起主界面"
@@ -453,9 +450,9 @@ public sealed partial class MainWindow : Window
                 ? "立即呼出 / 收起贴边窗口"
                 : $"立即呼出 / 收起 ({cfg.Hotkeys.ToggleSlide})";
 
-            TxtWindowsSubtitle.Text = string.IsNullOrWhiteSpace(cfg.Hotkeys.TogglePinWindow)
-                ? "一键钉住最前端，或点击右侧按钮立即贴边隐藏 / 取消隐藏"
-                : $"一键钉住最前端 ({cfg.Hotkeys.TogglePinWindow})，或点击立即贴边隐藏 / 取消隐藏";
+            TxtWorkspaceSubtitle.Text = string.IsNullOrWhiteSpace(cfg.Hotkeys.TogglePinWindow)
+                ? "开启右侧开关即收纳贴边，或一键置顶、隐藏图标与单软件定制"
+                : $"开启开关即收纳贴边，置顶快捷键 {cfg.Hotkeys.TogglePinWindow}，支持单软件图标隐身与书签定制";
 
             ApplyFavoriteOrderAndStars(cfg);
         }
@@ -578,65 +575,91 @@ public sealed partial class MainWindow : Window
                appTitle.StartsWith(t + " (", StringComparison.OrdinalIgnoreCase);
     }
 
-    private void RefreshRulesList(HashSet<string>? runningProcs = null, List<DesktopWindowCandidate>? candidates = null)
+    private sealed record WorkspaceEntrySpec(
+        string RowKey,
+        string ProcessName,
+        BindTargetRule? Rule,
+        DesktopWindowCandidate? Win,
+        bool IsRunning,
+        bool IsPinned,
+        int Priority,
+        string SortTitle);
+
+    private void RefreshWorkspaceList(HashSet<string>? runningProcs = null, List<DesktopWindowCandidate>? candidates = null)
     {
         _suppressUiEvents = true;
         try
         {
             var cfg = App.Current.Config;
+            var ctrl = App.Current.Controller;
             candidates ??= NativeMethods.EnumDesktopApplicationWindows();
-            runningProcs ??= CollectRunningProcessNames(candidates);
+            _ = runningProcs ?? CollectRunningProcessNames(candidates);
 
-            // Sort display order: running apps first (alphabetical zh-CN / A-Z), non-running apps behind
-            var orderedTargets = cfg.Targets
-                .OrderByDescending(r => runningProcs.Contains(r.ProcessName))
-                .ThenBy(r => r.DisplayName, s_zhAlphaComparer)
-                .ThenBy(r => r.ProcessName, StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            var claimedProcs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var activeEntries = new List<WorkspaceEntrySpec>();
+            var offlineEntries = new List<WorkspaceEntrySpec>();
 
-            // Remove deleted rules without touching surviving row visual trees
-            var validIds = orderedTargets.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
-            for (int i = _ruleRows.Count - 1; i >= 0; i--)
+            // 1. 归并已存规则与当前活动桌面窗口：仅存在桌面窗口的留在主列表，离线但开启的规则进入底部折叠条，离线关闭的静默保留
+            foreach (var r in cfg.Targets)
             {
-                if (!validIds.Contains(_ruleRows[i].Rule.Id))
+                var matchedWin = PickBestCandidateForRule(r, candidates, ctrl);
+                bool hasVisibleWindow = matchedWin != null;
+                bool isPinned = matchedWin != null && ctrl.IsWindowPinned(matchedWin.Hwnd);
+                claimedProcs.Add(r.ProcessName);
+
+                string title = ResolveRulePrimaryAppTitle(r, matchedWin);
+                if (hasVisibleWindow)
                 {
-                    _ruleRows.RemoveAt(i);
+                    int priority = (r.Enabled || isPinned) ? 0 : 1;
+                    activeEntries.Add(new WorkspaceEntrySpec(
+                        $"rule:{r.Id}", r.ProcessName, r, matchedWin, true, isPinned, priority, title));
+                }
+                else if (r.Enabled)
+                {
+                    offlineEntries.Add(new WorkspaceEntrySpec(
+                        $"rule:{r.Id}", r.ProcessName, r, null, false, false, 2, title));
                 }
             }
 
-            // Update existing rows in-place or insert newly added ones in sorted order
-            for (int i = 0; i < orderedTargets.Count; i++)
-            {
-                var r = orderedTargets[i];
-                bool isRunning = runningProcs.Contains(r.ProcessName);
-                var liveWin = candidates.FirstOrDefault(w =>
-                    string.Equals(w.ProcessName, r.ProcessName, StringComparison.OrdinalIgnoreCase) &&
-                    (string.IsNullOrEmpty(r.ClassName) || string.Equals(w.ClassName, r.ClassName, StringComparison.Ordinal)));
+            // 2. 合并尚未入库的运行中软件（按进程名合并去重，每个软件仅保留一行）
+            var extraGroups = candidates
+                .Where(c => !claimedProcs.Contains(c.ProcessName))
+                .GroupBy(c => c.ProcessName, StringComparer.OrdinalIgnoreCase);
 
-                var existing = _ruleRows.FirstOrDefault(vm => vm.Rule.Id == r.Id);
-                if (existing != null)
-                {
-                    ApplyRuleToViewModel(existing, r, cfg.PeekPixels, cfg.GlobalEdgeGap, isRunning, liveWin);
-                    int curIdx = _ruleRows.IndexOf(existing);
-                    if (curIdx != i && i < _ruleRows.Count)
-                    {
-                        _ruleRows.Move(curIdx, i);
-                    }
-                }
-                else
-                {
-                    var vm = new RuleRowViewModel { Rule = r };
-                    ApplyRuleToViewModel(vm, r, cfg.PeekPixels, cfg.GlobalEdgeGap, isRunning, liveWin);
-                    if (i <= _ruleRows.Count)
-                        _ruleRows.Insert(i, vm);
-                    else
-                        _ruleRows.Add(vm);
-                }
+            foreach (var grp in extraGroups)
+            {
+                var bestWin = grp
+                    .OrderByDescending(w => ctrl.IsWindowPinned(w.Hwnd))
+                    .ThenByDescending(w => (long)w.Width * w.Height)
+                    .First();
+
+                bool isPinned = ctrl.IsWindowPinned(bestWin.Hwnd);
+                string title = NativeMethods.ResolveAppFriendlyName(bestWin.ProcessName, bestWin.ExecutablePath, bestWin.Title);
+                int priority = isPinned ? 0 : 1;
+                activeEntries.Add(new WorkspaceEntrySpec(
+                    $"proc:{bestWin.ProcessName.ToLowerInvariant()}", bestWin.ProcessName, null, bestWin, true, isPinned, priority, title));
             }
 
-            bool isEmpty = _ruleRows.Count == 0;
-            EmptyRulesState.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
-            RulesScrollViewer.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
+            int CompareEntries(WorkspaceEntrySpec a, WorkspaceEntrySpec b)
+            {
+                int cmp = a.Priority.CompareTo(b.Priority);
+                if (cmp != 0) return cmp;
+                cmp = s_zhAlphaComparer.Compare(a.SortTitle, b.SortTitle);
+                if (cmp != 0) return cmp;
+                return string.Compare(a.ProcessName, b.ProcessName, StringComparison.OrdinalIgnoreCase);
+            }
+
+            activeEntries.Sort(CompareEntries);
+            offlineEntries.Sort(CompareEntries);
+
+            SyncWorkspaceCollection(_workspaceRows, activeEntries, cfg);
+            SyncWorkspaceCollection(_offlineRuleRows, offlineEntries, cfg);
+
+            SyncOfflineSectionUi();
+
+            bool isCompletelyEmpty = _workspaceRows.Count == 0 && _offlineRuleRows.Count == 0;
+            EmptyWorkspaceState.Visibility = isCompletelyEmpty ? Visibility.Visible : Visibility.Collapsed;
+            WorkspaceScrollViewer.Visibility = isCompletelyEmpty ? Visibility.Collapsed : Visibility.Visible;
         }
         finally
         {
@@ -644,122 +667,170 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static void ApplyRuleToViewModel(
-        RuleRowViewModel vm,
-        BindTargetRule r,
-        int globalPeek,
-        int globalGap,
-        bool isRunning,
-        DesktopWindowCandidate? liveWin)
+    private static void SyncWorkspaceCollection(
+        ObservableCollection<WorkspaceAppRowViewModel> target,
+        List<WorkspaceEntrySpec> entries,
+        AppConfig cfg)
     {
-        string primaryAppTitle = ResolveRulePrimaryAppTitle(r, liveWin);
-        string filterSummary = r.DescribeFilter(globalPeek, globalGap);
-        bool hasDistinctWinTitle = liveWin != null &&
-                                   !IsWindowTitleRedundantWithAppTitle(liveWin.Title, primaryAppTitle, r.ProcessName);
-
-        bool isActive = r.Enabled && isRunning;
-        string dotTip = (r.Enabled, isRunning) switch
+        var validKeys = entries.Select(e => e.RowKey).ToHashSet(StringComparer.Ordinal);
+        for (int i = target.Count - 1; i >= 0; i--)
         {
-            (true, true) => "运行中（已启用贴边规则）",
-            (false, true) => "未启用（软件运行中，规则开关已关闭）",
-            (true, false) => "未运行（已启用规则，启动软件后自动接管）",
-            _ => "未运行 · 未启用"
-        };
-
-        vm.DisplayName = primaryAppTitle;
-        vm.Summary = hasDistinctWinTitle
-            ? $"{liveWin!.Title}  ·  {filterSummary}"
-            : $"{r.ProcessName}.exe  ·  {filterSummary}";
-        vm.Enabled = r.Enabled;
-        vm.IsRunning = isRunning;
-        vm.StatusDotBrush = isActive ? s_dotActiveBrush : s_dotInactiveBrush;
-        vm.StatusDotTooltip = dotTip;
-        vm.TaskbarGlyph = r.HideFromTaskbar ? "\uE73E" : "\uE7B3";
-        vm.TaskbarButtonText = r.HideFromTaskbar ? "任务栏已隐" : "隐藏任务栏";
-        vm.TaskbarBtnBackground = r.HideFromTaskbar ? s_inkBrush : s_softBgBrush;
-        vm.TaskbarBtnForeground = r.HideFromTaskbar ? s_whiteBrush : s_inkBrush;
-        vm.TaskbarBtnBorder = r.HideFromTaskbar ? s_inkBrush : s_borderBrush;
-    }
-
-    private void RefreshWindowsList(List<DesktopWindowCandidate>? candidates = null)
-    {
-        var cfg = App.Current.Config;
-        var ctrl = App.Current.Controller;
-        candidates ??= NativeMethods.EnumDesktopApplicationWindows();
-
-        var validHwnds = candidates.Select(c => c.Hwnd).ToHashSet();
-        for (int i = _windowRows.Count - 1; i >= 0; i--)
-        {
-            if (!validHwnds.Contains(_windowRows[i].Hwnd))
+            if (!validKeys.Contains(target[i].RowKey))
             {
-                _windowRows.RemoveAt(i);
+                target.RemoveAt(i);
             }
         }
 
-        for (int i = 0; i < candidates.Count; i++)
+        for (int i = 0; i < entries.Count; i++)
         {
-            var win = candidates[i];
-            var existing = _windowRows.FirstOrDefault(vm => vm.Hwnd == win.Hwnd);
+            var e = entries[i];
+            var existing = target.FirstOrDefault(vm => vm.RowKey == e.RowKey);
             if (existing != null)
             {
-                ApplyWindowToViewModel(existing, win, cfg, ctrl);
-                int curIdx = _windowRows.IndexOf(existing);
-                if (curIdx != i && i < _windowRows.Count)
+                ApplyWorkspaceRow(existing, e.ProcessName, e.Rule, e.Win, e.IsRunning, e.IsPinned, cfg);
+                int curIdx = target.IndexOf(existing);
+                if (curIdx != i && i < target.Count)
                 {
-                    _windowRows.Move(curIdx, i);
+                    target.Move(curIdx, i);
                 }
             }
             else
             {
-                var vm = new DesktopWindowRowViewModel { Candidate = win };
-                ApplyWindowToViewModel(vm, win, cfg, ctrl);
-                if (i <= _windowRows.Count)
-                    _windowRows.Insert(i, vm);
+                var vm = new WorkspaceAppRowViewModel { RowKey = e.RowKey };
+                ApplyWorkspaceRow(vm, e.ProcessName, e.Rule, e.Win, e.IsRunning, e.IsPinned, cfg);
+                if (i <= target.Count)
+                    target.Insert(i, vm);
                 else
-                    _windowRows.Add(vm);
+                    target.Add(vm);
             }
         }
     }
 
-    private static void ApplyWindowToViewModel(
-        DesktopWindowRowViewModel vm,
-        DesktopWindowCandidate win,
-        AppConfig cfg,
+    private void SyncOfflineSectionUi()
+    {
+        int count = _offlineRuleRows.Count;
+        OfflineRulesSection.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TxtOfflineSectionHeader.Text = $"未运行的已配置软件 ({count})";
+        OfflineRulesItemsControl.Visibility = _offlineExpanded && count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        IconOfflineChevron.Glyph = _offlineExpanded ? "\uE70E" : "\uE70D";
+    }
+
+    private void OnToggleOfflineRulesClick(object sender, RoutedEventArgs e)
+    {
+        _offlineExpanded = !_offlineExpanded;
+        SyncOfflineSectionUi();
+    }
+
+    private static DesktopWindowCandidate? PickBestCandidateForRule(
+        BindTargetRule rule,
+        List<DesktopWindowCandidate> candidates,
         EdgeHideController ctrl)
     {
-        bool pinned = ctrl.IsWindowPinned(win.Hwnd);
-        bool matched = cfg.Targets.Any(r =>
-            r.Enabled && r.MatchesWindow(win.ProcessName, win.ClassName, win.Title, win.Width));
+        var strict = candidates
+            .Where(w => rule.MatchesWindow(w.ProcessName, w.ClassName, w.Title, w.Width, requireEnabled: false))
+            .OrderByDescending(w => ctrl.IsWindowPinned(w.Hwnd))
+            .ThenByDescending(w => (long)w.Width * w.Height)
+            .FirstOrDefault();
 
-        bool isActive = pinned || matched;
-        string dotTip = (pinned, matched) switch
+        if (strict != null) return strict;
+
+        return candidates
+            .Where(w => string.Equals(w.ProcessName, rule.ProcessName, StringComparison.OrdinalIgnoreCase) &&
+                        (string.IsNullOrEmpty(rule.ClassName) || string.Equals(w.ClassName, rule.ClassName, StringComparison.Ordinal)))
+            .OrderByDescending(w => ctrl.IsWindowPinned(w.Hwnd))
+            .ThenByDescending(w => (long)w.Width * w.Height)
+            .FirstOrDefault();
+    }
+
+    private static void ApplyWorkspaceRow(
+        WorkspaceAppRowViewModel vm,
+        string processName,
+        BindTargetRule? rule,
+        DesktopWindowCandidate? win,
+        bool isRunning,
+        bool isPinned,
+        AppConfig cfg)
+    {
+        string primaryTitle = rule != null
+            ? ResolveRulePrimaryAppTitle(rule, win)
+            : NativeMethods.ResolveAppFriendlyName(processName, win?.ExecutablePath, win?.Title);
+
+        bool isEdgeEnabled = rule is { Enabled: true };
+        bool taskHidden = rule is { HideFromTaskbar: true };
+        bool trayHidden = cfg.TrayDeepHide.Enabled &&
+                          cfg.TrayDeepHide.ProcessNames.Contains(processName, StringComparer.OrdinalIgnoreCase);
+        bool anyIconHidden = taskHidden || trayHidden;
+
+        string summary;
+        if (rule != null)
         {
-            (true, true) => "已启用贴边隐藏 · 已钉在最前端",
-            (true, false) => "已钉在最前端",
-            (false, true) => "已启用贴边隐藏",
-            _ => "未启用贴边或置顶"
+            string filterSummary = rule.DescribeFilter(cfg.PeekPixels, cfg.GlobalEdgeGap);
+            bool hasDistinctTitle = win != null &&
+                                    !IsWindowTitleRedundantWithAppTitle(win.Title, primaryTitle, processName);
+            summary = hasDistinctTitle
+                ? $"{win!.Title}  ·  {filterSummary}"
+                : (isRunning ? $"{processName}.exe  ·  {filterSummary}" : $"未运行  ·  {filterSummary}");
+        }
+        else if (win != null)
+        {
+            summary = IsWindowTitleRedundantWithAppTitle(win.Title, primaryTitle, processName)
+                ? $"{processName}.exe  ·  {win.Width}×{win.Height}"
+                : $"{win.Title}  ·  {processName}.exe · {win.Width}×{win.Height}";
+        }
+        else
+        {
+            summary = $"{processName}.exe";
+        }
+
+        bool isActive = (isEdgeEnabled && isRunning) || isPinned;
+        string dotTip = (isEdgeEnabled, isPinned, isRunning) switch
+        {
+            (true, true, _) => "运行中 · 已启用贴边隐藏且钉在最前端",
+            (true, false, true) => "运行中 · 已启用贴边隐藏",
+            (true, false, false) => "未运行 · 已启用贴边规则，启动后自动接管",
+            (false, true, _) => "运行中 · 已钉在最前端",
+            (false, false, true) => "运行中 · 未启用贴边或置顶",
+            _ => "未运行 · 规则开关已关闭"
         };
 
-        string appTitle = NativeMethods.ResolveAppFriendlyName(win.ProcessName, win.ExecutablePath, win.Title);
-        string subtitle = IsWindowTitleRedundantWithAppTitle(win.Title, appTitle, win.ProcessName)
-            ? $"{win.ProcessName}.exe  ·  {win.Width}×{win.Height}"
-            : $"{win.Title}  ·  {win.ProcessName}.exe · {win.Width}×{win.Height}";
-
-        vm.Candidate = win;
-        vm.AppTitle = appTitle;
-        vm.Subtitle = subtitle;
+        vm.ProcessName = processName;
+        vm.Rule = rule;
+        vm.PrimaryWindow = win;
+        vm.DisplayName = primaryTitle;
+        vm.Summary = summary;
+        vm.IsRunning = isRunning && win != null;
+        vm.RowOpacity = vm.IsRunning ? 1.0 : 0.65;
+        vm.HasRule = rule != null;
+        vm.DeleteIconForeground = rule != null
+            ? ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122))
+            : s_starIdleBrush;
+        vm.DeleteTooltip = rule != null ? "删除此软件规则并还原窗口" : "尚未保存贴边规则";
+        vm.IsEdgeEnabled = isEdgeEnabled;
         vm.StatusDotBrush = isActive ? s_dotActiveBrush : s_dotInactiveBrush;
         vm.StatusDotTooltip = dotTip;
-        vm.PinGlyph = pinned ? "\uE77A" : "\uE718";
-        vm.PinButtonText = pinned ? "取消置顶" : "钉在最前端";
-        vm.PinBtnBackground = pinned ? s_inkBrush : s_softBgBrush;
-        vm.PinBtnForeground = pinned ? s_whiteBrush : s_inkBrush;
-        vm.PinBtnBorder = pinned ? s_inkBrush : s_borderBrush;
-        vm.BindGlyph = matched ? "\uE73E" : "\uE710";
-        vm.BindButtonText = matched ? "已绑定" : "贴边";
-        vm.BindBtnBackground = matched ? s_inkBrush : s_softBgBrush;
-        vm.BindBtnForeground = matched ? s_whiteBrush : s_inkBrush;
-        vm.BindBtnBorder = matched ? s_inkBrush : s_borderBrush;
+
+        vm.PinGlyph = isPinned ? "\uE77A" : "\uE718";
+        vm.PinBtnBackground = isPinned ? s_activeBlueBrush : s_softBgBrush;
+        vm.PinBtnForeground = isPinned
+            ? s_pureWhiteBrush
+            : (vm.IsRunning ? s_textInkBrush : s_starIdleBrush);
+        vm.PinBtnBorder = isPinned ? s_activeBlueBrush : s_borderBrush;
+        vm.PinTooltip = !vm.IsRunning
+            ? "软件未运行（启动后可置顶）"
+            : (isPinned ? "已钉在最前端，点击取消置顶" : "点击将窗口钉在最前端");
+
+        vm.HideIconBtnBackground = anyIconHidden ? s_activeBlueBrush : s_softBgBrush;
+        vm.HideIconBtnForeground = anyIconHidden ? s_pureWhiteBrush : s_textInkBrush;
+        vm.HideIconBtnBorder = anyIconHidden ? s_activeBlueBrush : s_borderBrush;
+        vm.EyeOpenVisibility = anyIconHidden ? Visibility.Collapsed : Visibility.Visible;
+        vm.EyeClosedVisibility = anyIconHidden ? Visibility.Visible : Visibility.Collapsed;
+        vm.HideIconTooltip = (taskHidden, trayHidden) switch
+        {
+            (true, true) => "已隐藏：任务栏 + 系统托盘图标（点击一键恢复）",
+            (true, false) => "已隐藏：仅任务栏图标（点击一键隐身/恢复，或在配置中微调）",
+            (false, true) => "已隐藏：仅系统托盘图标（点击一键隐身/恢复，或在配置中微调）",
+            _ => "点击一键隐藏该软件的任务栏与系统托盘图标"
+        };
     }
 
     private void OnAutoStartToggled(object sender, RoutedEventArgs e)
@@ -791,6 +862,18 @@ public sealed partial class MainWindow : Window
         if (_suppressUiEvents) return;
         App.Current.SetPinBorderEnabled(TglPinBorder.IsOn);
     }
+
+    private void OnEdgeBookmarkToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        App.Current.SetEdgeBookmarkEnabled(TglEdgeBookmark.IsOn);
+    }
+
+    private async void OnOpenEdgeBookmarkSettingsClick(object sender, RoutedEventArgs e) =>
+        await OpenBookmarkSettingsDialogAsync();
+
+    private async void OnOpenPersonalizationClick(object sender, RoutedEventArgs e) =>
+        await OpenPersonalizationDialogAsync();
 
     private async void OnOpenDesktopDblSettingsClick(object sender, RoutedEventArgs e) =>
         await OpenDesktopDblDialogAsync();
@@ -929,6 +1012,56 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    public async Task OpenBookmarkSettingsDialogAsync()
+    {
+        if (App.Current.IsModalDialogOpen) return;
+        var root = await EnsureXamlRootReadyAsync();
+        if (root == null) return;
+
+        App.Current.IsModalDialogOpen = true;
+        try
+        {
+            if (await PersonalizationDialogs.ShowBookmarkSettingsDialogAsync(root, App.Current.Config))
+            {
+                App.Current.NotifyRulesMutated();
+                RefreshAllViews();
+            }
+        }
+        finally
+        {
+            App.Current.IsModalDialogOpen = false;
+        }
+    }
+
+    public async Task OpenPersonalizationDialogAsync()
+    {
+        if (App.Current.IsModalDialogOpen) return;
+        var root = await EnsureXamlRootReadyAsync();
+        if (root == null) return;
+
+        App.Current.IsModalDialogOpen = true;
+        try
+        {
+            bool saved = await PersonalizationDialogs.ShowPersonalizationDialogAsync(
+                root,
+                App.Current.Config,
+                p =>
+                {
+                    App.Current.Config.Personalization = p;
+                    App.Current.ApplyThemeSettings(p);
+                });
+            if (saved)
+            {
+                App.Current.SaveConfigInternal();
+                RefreshAllViews();
+            }
+        }
+        finally
+        {
+            App.Current.IsModalDialogOpen = false;
+        }
+    }
+
     private void OnToggleSlideClick(object sender, RoutedEventArgs e)
     {
         App.Current.Controller.ToggleSlideManual();
@@ -975,6 +1108,7 @@ public sealed partial class MainWindow : Window
         string procName = BindTargetRule.CleanProcessName(resolved);
 
         if (string.IsNullOrWhiteSpace(procName) ||
+            string.Equals(procName, "EdgeStudio", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(procName, "SteamEdgeHide", StringComparison.OrdinalIgnoreCase))
         {
             return;
@@ -1008,6 +1142,14 @@ public sealed partial class MainWindow : Window
             });
         }
 
+        var liveCandidates = NativeMethods.EnumDesktopApplicationWindows();
+        bool hasVisibleWindow = liveCandidates.Any(c =>
+            string.Equals(c.ProcessName, procName, StringComparison.OrdinalIgnoreCase));
+        if (!hasVisibleWindow)
+        {
+            _offlineExpanded = true;
+        }
+
         App.Current.NotifyRulesMutated();
         RefreshAllViews();
     }
@@ -1021,84 +1163,259 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnRuleSwitchToggled(object sender, RoutedEventArgs e)
+    private void OnRefreshWindowsClick(object sender, RoutedEventArgs e)
     {
-        if (_suppressUiEvents) return;
-        if (sender is ToggleSwitch ts && ts.Tag is BindTargetRule rule)
-        {
-            if (rule.Enabled == ts.IsOn) return;
-            rule.Enabled = ts.IsOn;
-            App.Current.NotifyRulesMutated();
-            RefreshWindowsList();
-        }
+        RefreshAllViews();
     }
 
-    private void OnToggleRuleTaskbarClick(object sender, RoutedEventArgs e)
+    private void OnPinRowClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is BindTargetRule rule)
+        if (sender is Button btn && btn.Tag is WorkspaceAppRowViewModel row && row.PrimaryWindow != null)
         {
-            rule.HideFromTaskbar = !rule.HideFromTaskbar;
-            App.Current.NotifyRulesMutated();
+            App.Current.Controller.TogglePinWindow(row.PrimaryWindow.Hwnd);
             RefreshAllViews();
         }
     }
 
-    private async void OnEditRuleRowClick(object sender, RoutedEventArgs e)
+    private async void OnDeleteRowClick(object sender, RoutedEventArgs e)
+    {
+        if (App.Current.IsModalDialogOpen) return;
+        if (sender is not Button btn || btn.Tag is not WorkspaceAppRowViewModel row || row.Rule == null)
+            return;
+
+        var root = await EnsureXamlRootReadyAsync();
+        if (root == null) return;
+
+        var cfg = App.Current.Config;
+        var targetRule = row.Rule;
+        bool wasTrayHidden = cfg.TrayDeepHide.Enabled &&
+                             cfg.TrayDeepHide.ProcessNames.Contains(targetRule.ProcessName, StringComparer.OrdinalIgnoreCase);
+
+        bool confirmed = false;
+        App.Current.IsModalDialogOpen = true;
+        try
+        {
+            var dlg = PreferenceDialogs.CreateStyledDialog(root, primaryText: "确认删除");
+            var content = new StackPanel { Width = 400, Spacing = 12, Padding = new Thickness(0, 4, 4, 4) };
+            content.Children.Add(PreferenceDialogs.CreateDialogHeader(
+                "确认移除软件规则？",
+                $"即将删除「{row.DisplayName} ({targetRule.ProcessName}.exe)」的贴边记忆、独立配置与图标隐藏设置。"));
+            content.Children.Add(new TextBlock
+            {
+                Text = "软件进程本身不会被关闭，当前贴边或隐藏中的窗口与图标将立即还原显示。",
+                FontSize = 12,
+                LineHeight = 18,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122))
+            });
+            dlg.Content = content;
+
+            var res = await dlg.ShowAsync();
+            confirmed = res == ContentDialogResult.Primary;
+        }
+        finally
+        {
+            App.Current.IsModalDialogOpen = false;
+        }
+
+        if (!confirmed) return;
+
+        if (wasTrayHidden && cfg.TrayDeepHide.IsProtected && !await VerifyTrayProtectionAsync())
+            return;
+
+        cfg.Targets.Remove(targetRule);
+        cfg.TrayDeepHide.ProcessNames.RemoveAll(n =>
+            string.Equals(n, targetRule.ProcessName, StringComparison.OrdinalIgnoreCase));
+        App.Current.NotifyRulesMutated();
+        RefreshAllViews();
+    }
+
+    private async void OnToggleHideIconsRowClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not WorkspaceAppRowViewModel row)
+            return;
+
+        var cfg = App.Current.Config;
+        string proc = row.ProcessName;
+        bool taskHidden = row.Rule is { HideFromTaskbar: true };
+        bool trayHidden = cfg.TrayDeepHide.Enabled &&
+                          cfg.TrayDeepHide.ProcessNames.Contains(proc, StringComparer.OrdinalIgnoreCase);
+        bool anyHidden = taskHidden || trayHidden;
+
+        if (anyHidden)
+        {
+            if (trayHidden && cfg.TrayDeepHide.IsProtected && !await VerifyTrayProtectionAsync())
+                return;
+
+            if (row.Rule != null)
+                row.Rule.HideFromTaskbar = false;
+
+            cfg.TrayDeepHide.ProcessNames.RemoveAll(n => string.Equals(n, proc, StringComparison.OrdinalIgnoreCase));
+        }
+        else
+        {
+            var rule = row.Rule;
+            if (rule == null)
+            {
+                rule = CreateRuleDraftForRow(row, enabledByDefault: false);
+                cfg.Targets.Add(rule);
+            }
+            rule.HideFromTaskbar = true;
+
+            if (!cfg.TrayDeepHide.ProcessNames.Contains(proc, StringComparer.OrdinalIgnoreCase))
+            {
+                cfg.TrayDeepHide.ProcessNames.Add(proc);
+            }
+            cfg.TrayDeepHide.Enabled = true;
+        }
+
+        App.Current.NotifyRulesMutated();
+        RefreshAllViews();
+    }
+
+    private async void OnConfigureRowClick(object sender, RoutedEventArgs e)
     {
         if (App.Current.IsModalDialogOpen || Content.XamlRoot == null) return;
-        if (sender is not Button btn || btn.Tag is not BindTargetRule rule) return;
+        if (sender is not Button btn || btn.Tag is not WorkspaceAppRowViewModel row) return;
+
+        var cfg = App.Current.Config;
+        bool isExistingRule = row.Rule != null;
+        BindTargetRule targetRule = row.Rule ?? CreateRuleDraftForRow(row, enabledByDefault: false);
+        bool wasTrayHidden = cfg.TrayDeepHide.Enabled &&
+                             cfg.TrayDeepHide.ProcessNames.Contains(targetRule.ProcessName, StringComparer.OrdinalIgnoreCase);
+
+        bool saved = false;
+        bool deleteRequested = false;
+        bool newHideTray = wasTrayHidden;
 
         App.Current.IsModalDialogOpen = true;
         try
         {
-            var dlg = new RuleEditDialog(rule, App.Current.Config.PeekPixels, App.Current.Config.GlobalEdgeGap)
+            var dlg = new RuleEditDialog(
+                targetRule,
+                cfg.PeekPixels,
+                cfg.GlobalEdgeGap,
+                isTrayIconHidden: wasTrayHidden,
+                isExistingRule: isExistingRule)
             {
                 XamlRoot = Content.XamlRoot
             };
             var res = await dlg.ShowAsync();
+            deleteRequested = dlg.DeleteRequested;
             if (res == ContentDialogResult.Primary)
             {
-                App.Current.NotifyRulesMutated();
-                RefreshAllViews();
+                saved = true;
+                newHideTray = dlg.HideTrayIconSelected;
             }
         }
         finally
         {
             App.Current.IsModalDialogOpen = false;
         }
-    }
 
-    private void OnDeleteRuleRowClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button btn && btn.Tag is BindTargetRule rule)
+        if (deleteRequested && isExistingRule && row.Rule != null)
         {
-            App.Current.Config.Targets.Remove(rule);
+            if (wasTrayHidden && cfg.TrayDeepHide.IsProtected && !await VerifyTrayProtectionAsync())
+                return;
+
+            cfg.Targets.Remove(row.Rule);
+            cfg.TrayDeepHide.ProcessNames.RemoveAll(n =>
+                string.Equals(n, row.Rule.ProcessName, StringComparison.OrdinalIgnoreCase));
             App.Current.NotifyRulesMutated();
             RefreshAllViews();
+            return;
         }
-    }
 
-    private void OnRefreshWindowsClick(object sender, RoutedEventArgs e)
-    {
+        if (!saved) return;
+
+        if (!isExistingRule)
+        {
+            cfg.Targets.Add(targetRule);
+        }
+
+        if (newHideTray && !wasTrayHidden)
+        {
+            if (!cfg.TrayDeepHide.ProcessNames.Contains(targetRule.ProcessName, StringComparer.OrdinalIgnoreCase))
+            {
+                cfg.TrayDeepHide.ProcessNames.Add(targetRule.ProcessName);
+            }
+            cfg.TrayDeepHide.Enabled = true;
+        }
+        else if (!newHideTray && wasTrayHidden)
+        {
+            if (!cfg.TrayDeepHide.IsProtected || await VerifyTrayProtectionAsync())
+            {
+                cfg.TrayDeepHide.ProcessNames.RemoveAll(n =>
+                    string.Equals(n, targetRule.ProcessName, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        App.Current.NotifyRulesMutated();
         RefreshAllViews();
     }
 
-    private void OnPinWindowRowClick(object sender, RoutedEventArgs e)
+    private void OnRowEdgeSwitchToggled(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is DesktopWindowCandidate win)
-        {
-            App.Current.Controller.TogglePinWindow(win.Hwnd);
-            RefreshWindowsList();
-        }
-    }
-
-    private void OnBindWindowRowClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button btn || btn.Tag is not DesktopWindowCandidate win)
+        if (_suppressUiEvents) return;
+        if (sender is not ToggleSwitch ts || ts.Tag is not WorkspaceAppRowViewModel row)
             return;
 
-        App.Current.Controller.ToggleWindowBindAndHide(win);
+        if (ts.IsOn)
+        {
+            if (row.Rule != null)
+            {
+                if (row.Rule.Enabled) return;
+                row.Rule.Enabled = true;
+                if (row.PrimaryWindow != null)
+                {
+                    App.Current.Controller.BindAndHideWindowImmediately(row.PrimaryWindow);
+                }
+                else
+                {
+                    App.Current.NotifyRulesMutated();
+                }
+            }
+            else if (row.PrimaryWindow != null)
+            {
+                App.Current.Controller.BindAndHideWindowImmediately(row.PrimaryWindow);
+            }
+        }
+        else
+        {
+            if (row.Rule != null && row.Rule.Enabled)
+            {
+                row.Rule.Enabled = false;
+                App.Current.NotifyRulesMutated();
+            }
+        }
+
         RefreshAllViews();
+    }
+
+    private static BindTargetRule CreateRuleDraftForRow(WorkspaceAppRowViewModel row, bool enabledByDefault)
+    {
+        var win = row.PrimaryWindow;
+        DockEdge edge = DockEdge.Right;
+        int? offset = null;
+        if (win != null && NativeMethods.GetWindowRect(win.Hwnd, out var rect))
+        {
+            var work = NativeMethods.GetMonitorWorkArea(win.Hwnd);
+            edge = work != null ? EdgeHideController.ChooseNearestEdge(rect, work.Value) : DockEdge.Right;
+            offset = edge is DockEdge.Top or DockEdge.Bottom ? rect.Left : rect.Top;
+        }
+
+        return new BindTargetRule
+        {
+            DisplayName = string.IsNullOrWhiteSpace(row.DisplayName) ? row.ProcessName : row.DisplayName,
+            ProcessName = row.ProcessName,
+            RememberSize = true,
+            SavedWidth = win?.Width ?? 0,
+            SavedHeight = win?.Height ?? 0,
+            AutoRedock = true,
+            LastEdge = edge,
+            LastOffset = offset,
+            Enabled = enabledByDefault
+        };
     }
 
     private void OnExitAppClick(object sender, RoutedEventArgs e)

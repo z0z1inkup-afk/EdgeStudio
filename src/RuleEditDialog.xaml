@@ -20,7 +20,7 @@
             <!-- Modal Editorial Header -->
             <StackPanel Spacing="4">
                 <TextBlock
-                    Text="软件边缘 px 与尺寸设置"
+                    Text="软件贴边与独立配置"
                     FontFamily="{StaticResource EditorialFontFamily}"
                     FontSize="20"
                     FontWeight="Bold"
@@ -61,6 +61,7 @@
                     <ComboBoxItem Content="固定贴屏幕右侧 (Right)" />
                     <ComboBoxItem Content="固定贴屏幕左侧 (Left)" />
                     <ComboBoxItem Content="固定贴屏幕顶部 (Top)" />
+                    <ComboBoxItem Content="固定贴屏幕底部 (Bottom)" />
                 </ComboBox>
             </StackPanel>
 
@@ -99,7 +100,12 @@
                     FontSize="13" />
                 <CheckBox
                     x:Name="ChkHideTaskbar"
-                    Content="贴边期间不在 Windows 任务栏上显示该软件图标"
+                    Content="不在 Windows 任务栏上显示该软件图标"
+                    FontFamily="{StaticResource EditorialFontFamily}"
+                    FontSize="13" />
+                <CheckBox
+                    x:Name="ChkHideTrayIcon"
+                    Content="在 Windows 系统托盘中深度隐藏该软件图标"
                     FontFamily="{StaticResource EditorialFontFamily}"
                     FontSize="13" />
             </StackPanel>
@@ -137,7 +143,29 @@
                 </Grid>
             </StackPanel>
 
-            <!-- Row 4: Optional Window Match Filters -->
+            <!-- Row 4: Per-App Bookmark Override -->
+            <Expander Header="独立边缘书签覆盖（开关与专属外观样式）" HorizontalAlignment="Stretch" CornerRadius="12">
+                <StackPanel Spacing="12" Padding="0,8,0,0">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="书签模式启用策略" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkSecondaryBrush}" />
+                        <ComboBox x:Name="CmbRuleBookmarkMode" HorizontalAlignment="Stretch" CornerRadius="8">
+                            <ComboBoxItem Content="跟随全局边缘书签开关" />
+                            <ComboBoxItem Content="始终为该软件启用边缘书签" />
+                            <ComboBoxItem Content="为该软件禁用边缘书签（沿用传统露边）" />
+                        </ComboBox>
+                    </StackPanel>
+                    <CheckBox
+                        x:Name="ChkUseCustomBookmarkStyle"
+                        Content="单独覆盖该软件的书签外观样式（配色 / 尺寸 / 透明度 / 元素）"
+                        FontFamily="{StaticResource EditorialFontFamily}"
+                        FontSize="13"
+                        Checked="OnCustomBookmarkStyleToggled"
+                        Unchecked="OnCustomBookmarkStyleToggled" />
+                    <StackPanel x:Name="BookmarkStyleOverrideHost" Visibility="Collapsed" />
+                </StackPanel>
+            </Expander>
+
+            <!-- Row 5: Optional Window Match Filters -->
             <Expander Header="高级窗口过滤条件（类名 / 标题 / 限宽）" HorizontalAlignment="Stretch" CornerRadius="12">
                 <StackPanel Spacing="12" Padding="0,8,0,0">
                     <Grid ColumnSpacing="16">
@@ -170,6 +198,32 @@
                 Visibility="Collapsed"
                 FontSize="12"
                 Foreground="{StaticResource DangerTextBrush}" />
+
+            <StackPanel x:Name="DeleteRuleSection" Spacing="10" Visibility="Collapsed">
+                <Border Height="1" Background="{StaticResource SoftDividerBrush}" />
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Grid.Column="0"
+                        Text="若不再需要保留该软件的贴边记忆与个性化参数，可彻底移除此规则"
+                        FontSize="11"
+                        TextWrapping="Wrap"
+                        VerticalAlignment="Center"
+                        Foreground="{StaticResource InkMutedBrush}" />
+                    <Button
+                        Grid.Column="1"
+                        Style="{StaticResource DangerOutlineButtonStyle}"
+                        Height="32"
+                        Padding="14,0"
+                        CornerRadius="8"
+                        FontSize="12"
+                        Content="移除规则"
+                        Click="OnDeleteRuleClick" />
+                </Grid>
+            </StackPanel>
         </StackPanel>
     </ScrollViewer>
 </ContentDialog>

@@ -9,7 +9,7 @@ internal static class Launcher
     private static void Main(string[] args)
     {
         string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-        string targetExe = Path.Combine(baseDir, "app", "SteamEdgeHide.exe");
+        string targetExe = Path.Combine(baseDir, "app", "EdgeStudio.exe");
         if (!File.Exists(targetExe)) return;
 
         string argStr = string.Join(" ", args.Select(a => "\"" + a.Replace("\"", "\\\"") + "\""));

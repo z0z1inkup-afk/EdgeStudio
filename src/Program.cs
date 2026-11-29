@@ -5,9 +5,9 @@ namespace SteamEdgeHide;
 
 internal static class Program
 {
-    private const string MutexName = @"Local\SteamEdgeHide_SingleInstance_Mutex";
-    private const string ShowTrayEventName = @"Local\SteamEdgeHide_ShowTray_Event";
-    private const string QuitEventName = @"Local\SteamEdgeHide_Quit_Event";
+    private const string MutexName = @"Local\EdgeStudio_SingleInstance_Mutex";
+    private const string ShowTrayEventName = @"Local\EdgeStudio_ShowTray_Event";
+    private const string QuitEventName = @"Local\EdgeStudio_Quit_Event";
 
     public static EventWaitHandle? ShowSignal { get; private set; }
     public static EventWaitHandle? QuitSignal { get; private set; }

@@ -7,7 +7,8 @@ namespace SteamEdgeHide;
 public partial class App : Application
 {
     private const string AutoStartRegPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string AutoStartValueName = "SteamEdgeHide";
+    private const string AutoStartValueName = "EdgeStudio";
+    private const string LegacyAutoStartValueName = "SteamEdgeHide";
 
     public static new App Current => (App)Application.Current;
 
@@ -55,6 +56,7 @@ public partial class App : Application
 
         _dispatcher = DispatcherQueue.GetForCurrentThread();
         _config = AppConfig.Load();
+        ThemeManager.ApplyApplicationTheme(_config.Personalization);
 
         if (Program.ForceShowTray) _config.HideTrayIcon = false;
         if (Program.ForceHideTray) _config.HideTrayIcon = true;
@@ -117,11 +119,24 @@ public partial class App : Application
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(AutoStartRegPath, writable: true);
-            if (key?.GetValue(AutoStartValueName) is string currentVal &&
-                !string.IsNullOrWhiteSpace(currentVal) &&
-                !currentVal.Contains("--silent", StringComparison.OrdinalIgnoreCase))
+            if (key == null) return;
+
+            string desired = $"\"{AppConfig.AutoStartExecutablePath}\" --silent";
+            string? legacyVal = key.GetValue(LegacyAutoStartValueName) as string;
+            string? currentVal = key.GetValue(AutoStartValueName) as string;
+
+            if (!string.IsNullOrWhiteSpace(legacyVal))
             {
-                key.SetValue(AutoStartValueName, $"\"{AppConfig.AutoStartExecutablePath}\" --silent");
+                if (string.IsNullOrWhiteSpace(currentVal))
+                {
+                    key.SetValue(AutoStartValueName, desired);
+                }
+                key.DeleteValue(LegacyAutoStartValueName, throwOnMissingValue: false);
+            }
+            else if (!string.IsNullOrWhiteSpace(currentVal) &&
+                     !string.Equals(currentVal, desired, StringComparison.OrdinalIgnoreCase))
+            {
+                key.SetValue(AutoStartValueName, desired);
             }
         }
         catch
@@ -216,11 +231,23 @@ public partial class App : Application
         }
 
         _config = AppConfig.Load();
+        ThemeManager.ApplyApplicationTheme(_config.Personalization);
+        _mainWindow?.ApplyCurrentTheme();
+        _trayFlyout?.ApplyCurrentTheme();
         _controller.UpdateConfig(_config);
         _desktopDblClickWatcher.SetEnabled(_config.DesktopDoubleClick.Enabled);
         _hotkeyManager.ApplyHotkeys(_config.Hotkeys, out _);
         _trayManager.Reconcile();
         _trayIcon.SetVisible(!_config.HideTrayIcon);
+        UiStateChanged?.Invoke();
+    }
+
+    public void ApplyThemeSettings(PersonalizationSettings settings)
+    {
+        ThemeManager.ApplyApplicationTheme(settings);
+        _mainWindow?.ApplyCurrentTheme();
+        _trayFlyout?.ApplyCurrentTheme();
+        _controller.UpdateConfig(_config);
         UiStateChanged?.Invoke();
     }
 
@@ -281,6 +308,15 @@ public partial class App : Application
         UiStateChanged?.Invoke();
     }
 
+    public void SetEdgeBookmarkEnabled(bool enabled)
+    {
+        if (_config.Bookmark.Enabled == enabled) return;
+        _config.Bookmark.Enabled = enabled;
+        SaveConfigInternal();
+        _controller.UpdateConfig(_config);
+        UiStateChanged?.Invoke();
+    }
+
     public void SetFullscreenBlock(bool enabled)
     {
         if (_config.BlockOnFullscreen == enabled) return;
@@ -309,7 +345,9 @@ public partial class App : Application
         {
             using var key = Registry.CurrentUser.OpenSubKey(AutoStartRegPath, writable: false);
             string? val = key?.GetValue(AutoStartValueName) as string;
-            return !string.IsNullOrWhiteSpace(val);
+            if (!string.IsNullOrWhiteSpace(val)) return true;
+            string? legacyVal = key?.GetValue(LegacyAutoStartValueName) as string;
+            return !string.IsNullOrWhiteSpace(legacyVal);
         }
         catch
         {
@@ -327,10 +365,12 @@ public partial class App : Application
                 if (enable)
                 {
                     key.SetValue(AutoStartValueName, $"\"{AppConfig.AutoStartExecutablePath}\" --silent");
+                    key.DeleteValue(LegacyAutoStartValueName, throwOnMissingValue: false);
                 }
                 else
                 {
                     key.DeleteValue(AutoStartValueName, throwOnMissingValue: false);
+                    key.DeleteValue(LegacyAutoStartValueName, throwOnMissingValue: false);
                 }
             }
         }
@@ -476,6 +516,24 @@ public partial class App : Application
         }
     }
 
+    public async void OpenBookmarkSettingsDialogFromTray()
+    {
+        ShowMainWindow();
+        if (_mainWindow != null)
+        {
+            await _mainWindow.OpenBookmarkSettingsDialogAsync();
+        }
+    }
+
+    public async void OpenPersonalizationDialogFromTray()
+    {
+        ShowMainWindow();
+        if (_mainWindow != null)
+        {
+            await _mainWindow.OpenPersonalizationDialogAsync();
+        }
+    }
+
     public void ExitCleanly()
     {
         if (_isExiting) return;
@@ -488,6 +546,7 @@ public partial class App : Application
         _controller.Dispose();
         _trayManager.Dispose();
         _trayIcon.Dispose();
+        AppIconColorExtractor.ClearCache();
 
         if (_trayFlyout != null)
         {
