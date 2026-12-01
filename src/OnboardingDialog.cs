@@ -36,7 +36,7 @@ public static class OnboardingDialog
     public static async Task<bool> ShowAsync(XamlRoot xamlRoot, bool enforceCountdown)
     {
         var res = Application.Current.Resources;
-        var font = res["EditorialFontFamily"] as FontFamily ?? new FontFamily("Microsoft YaHei, 微软雅黑");
+        var font = res["EditorialFontFamily"] as FontFamily ?? new FontFamily("Microsoft YaHei");
 
         var dlg = new ContentDialog
         {
@@ -45,7 +45,7 @@ public static class OnboardingDialog
             Background = res["ModalGlassBrush"] as Brush ?? s_white,
             BorderBrush = res["HairlineBorderBrush"] as Brush ?? s_hairline,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(16),
+            CornerRadius = new CornerRadius(20),
             DefaultButton = ContentDialogButton.Primary,
             Language = "zh-CN"
         };
@@ -60,8 +60,8 @@ public static class OnboardingDialog
 
         var root = new StackPanel
         {
-            Width = 536,
-            Spacing = 14,
+            Width = 544,
+            Spacing = 18,
             Padding = new Thickness(0, 2, 4, 2),
             Language = "zh-CN"
         };
@@ -93,8 +93,8 @@ public static class OnboardingDialog
             Background = s_alertBg,
             BorderBrush = s_alertBorder,
             BorderThickness = new Thickness(1.5),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(16, 12, 16, 12)
+            CornerRadius = new CornerRadius(16),
+            Padding = new Thickness(18, 14, 18, 14)
         };
         var alertStack = new StackPanel { Spacing = 6 };
         var alertTitleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -141,20 +141,19 @@ public static class OnboardingDialog
         var authorCard = new Border
         {
             Background = s_subtleBg,
-            BorderBrush = s_hairline,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(16, 12, 16, 12)
+            CornerRadius = new CornerRadius(16),
+            Padding = new Thickness(18, 14, 18, 14)
         };
-        var authorGrid = new Grid { ColumnSpacing = 12 };
+        var authorGrid = new Grid { ColumnSpacing = 8 };
         authorGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        authorGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         authorGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         authorGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var authorInfoStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         authorInfoStack.Children.Add(new TextBlock
         {
-            Text = $"软件作者：{AuthorName}",
+            Text = $"软件作者：{AuthorName}  ·  {UpdateService.CurrentVersionDisplay}",
             FontFamily = font,
             FontSize = 13,
             FontWeight = FontWeights.Bold,
@@ -162,9 +161,10 @@ public static class OnboardingDialog
         });
         authorInfoStack.Children.Add(new TextBlock
         {
-            Text = $"B 站官方主页：{BilibiliSpaceUrl}",
+            Text = $"B 站：{BilibiliSpaceUrl}",
             FontFamily = font,
-            FontSize = 12,
+            FontSize = 11.5,
+            TextTrimming = TextTrimming.CharacterEllipsis,
             IsTextSelectionEnabled = true,
             Foreground = s_inkSecondary
         });
@@ -173,12 +173,12 @@ public static class OnboardingDialog
 
         var btnCopyLink = new Button
         {
-            Content = "复制主页",
-            Height = 32,
-            Padding = new Thickness(12, 0, 12, 0),
+            Content = "复制",
+            Height = 30,
+            Padding = new Thickness(10, 0, 10, 0),
             CornerRadius = new CornerRadius(8),
             FontFamily = font,
-            FontSize = 12,
+            FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center
         };
         if (res["RowActionButtonStyle"] is Style copyStyle)
@@ -190,7 +190,7 @@ public static class OnboardingDialog
                 var pkg = new DataPackage();
                 pkg.SetText(BilibiliSpaceUrl);
                 Clipboard.SetContent(pkg);
-                btnCopyLink.Content = "已复制 ✓";
+                btnCopyLink.Content = "已复制";
             }
             catch
             {
@@ -200,18 +200,44 @@ public static class OnboardingDialog
         Grid.SetColumn(btnCopyLink, 1);
         authorGrid.Children.Add(btnCopyLink);
 
+        var btnOpenGitHub = new Button
+        {
+            Content = "GitHub",
+            Height = 30,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(8),
+            FontFamily = font,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (res["RowActionButtonStyle"] is Style ghStyle)
+            btnOpenGitHub.Style = ghStyle;
+        btnOpenGitHub.Click += (_, _) =>
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(UpdateService.RepoUrl) { UseShellExecute = true });
+            }
+            catch
+            {
+                // Ignore shell launch errors
+            }
+        };
+        Grid.SetColumn(btnOpenGitHub, 2);
+        authorGrid.Children.Add(btnOpenGitHub);
+
         var btnOpenBili = new Button
         {
-            Content = "访问 B 站主页",
-            Height = 32,
-            Padding = new Thickness(14, 0, 14, 0),
+            Content = "B 站主页",
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(8),
             Background = s_inkPrimary,
             Foreground = s_white,
             BorderBrush = s_inkPrimary,
             BorderThickness = new Thickness(1),
             FontFamily = font,
-            FontSize = 12,
+            FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center
         };
         btnOpenBili.Click += (_, _) =>
@@ -225,16 +251,14 @@ public static class OnboardingDialog
                 // Ignore shell launch errors
             }
         };
-        Grid.SetColumn(btnOpenBili, 2);
+        Grid.SetColumn(btnOpenBili, 3);
         authorGrid.Children.Add(btnOpenBili);
 
         authorCard.Child = authorGrid;
         root.Children.Add(authorCard);
 
-        root.Children.Add(new Border { Height = 1, Background = s_divider });
-
         // ── 4. 软件核心功能与快速上手教程 ──
-        var guideSection = new StackPanel { Spacing = 8 };
+        var guideSection = new StackPanel { Spacing = 10 };
         guideSection.Children.Add(new TextBlock
         {
             Text = "快速上手指南与核心功能",
@@ -312,7 +336,7 @@ public static class OnboardingDialog
             dlg.Opened += (_, _) => countdownTimer.Start();
             dlg.Closing += (_, args) =>
             {
-                if (!canClose && !App.Current.IsExiting)
+                if (!canClose && App.Current?.IsExiting != true)
                 {
                     args.Cancel = true;
                 }
@@ -339,10 +363,8 @@ public static class OnboardingDialog
         var card = new Border
         {
             Background = s_hoverCardBg,
-            BorderBrush = s_divider,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(12, 10, 12, 10)
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(14, 12, 14, 12)
         };
 
         var grid = new Grid { ColumnSpacing = 10 };

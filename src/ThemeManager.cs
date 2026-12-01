@@ -1,7 +1,10 @@
+using System.Runtime.CompilerServices;
 using Microsoft.UI;
 using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.Win32;
 using Windows.UI;
@@ -13,6 +16,8 @@ namespace SteamEdgeHide;
 /// </summary>
 public static class ThemeManager
 {
+    private static readonly ConditionalWeakTable<ContentDialog, object> s_fixedDialogs = new();
+
     public static bool IsMicaSupported
     {
         get
@@ -162,13 +167,18 @@ public static class ThemeManager
 
         if (dark)
         {
-            SetResourceBrushColor(res, "CanvasTintBrush", Color.FromArgb(canvasAlpha, 20, 20, 24));
-            SetResourceBrushColor(res, "CardSurfaceBrush", Color.FromArgb(255, 29, 29, 34));
-            SetResourceBrushColor(res, "GlassCardBrush", Color.FromArgb(228, 28, 28, 33));
-            SetResourceBrushColor(res, "SubtleSurfaceBrush", Color.FromArgb(255, 42, 42, 49));
-            SetResourceBrushColor(res, "HoverSurfaceBrush", Color.FromArgb(255, 50, 50, 58));
-            SetResourceBrushColor(res, "HairlineBorderBrush", Color.FromArgb(255, 63, 63, 70));
-            SetResourceBrushColor(res, "SoftDividerBrush", Color.FromArgb(255, 46, 46, 54));
+            SetResourceBrushColor(res, "CanvasTintBrush", Color.FromArgb(canvasAlpha, 17, 20, 18));
+            SetResourceBrushColor(res, "CardSurfaceBrush", Color.FromArgb(255, 27, 32, 29));
+            SetResourceBrushColor(res, "GlassCardBrush", Color.FromArgb(232, 27, 32, 29));
+            SetResourceBrushColor(res, "SubtleSurfaceBrush", Color.FromArgb(255, 35, 41, 37));
+            SetResourceBrushColor(res, "HoverSurfaceBrush", Color.FromArgb(255, 40, 48, 43));
+            SetResourceBrushColor(res, "HeroCanvasBgBrush", Color.FromArgb(255, 23, 28, 25));
+            SetResourceBrushColor(res, "DotPatternBrush", Color.FromArgb(34, 244, 244, 245));
+            SetResourceBrushColor(res, "PanelBorderBrush", Color.FromArgb(255, 61, 71, 66));
+            SetResourceBrushColor(res, "HairlineBorderBrush", Color.FromArgb(255, 52, 60, 55));
+            SetResourceBrushColor(res, "SoftDividerBrush", Color.FromArgb(255, 41, 48, 44));
+            SetResourceBrushColor(res, "FavoriteStarBrush", Color.FromArgb(255, 199, 174, 118));
+            SetResourceBrushColor(res, "GhostHoverBgBrush", Color.FromArgb(28, 255, 255, 255));
 
             SetResourceBrushColor(res, "InkPrimaryBrush", Color.FromArgb(255, 244, 244, 245));
             SetResourceBrushColor(res, "InkSecondaryBrush", Color.FromArgb(255, 212, 212, 216));
@@ -182,40 +192,63 @@ public static class ThemeManager
             SetResourceBrushColor(res, "DangerTitleBrush", Color.FromArgb(255, 252, 165, 165));
             SetResourceBrushColor(res, "DangerBodyBrush", Color.FromArgb(255, 254, 202, 202));
 
+            SetResourceBrushColor(res, "SectionBadgeBgBrush", Color.FromArgb(44, ar, ag, ab));
+            SetResourceBrushColor(res, "ExitButtonBgBrush", Color.FromArgb(255, 41, 33, 35));
+            SetResourceBrushColor(res, "ExitButtonHoverBgBrush", Color.FromArgb(255, 52, 39, 42));
+            SetResourceBrushColor(res, "ExitButtonPressedBgBrush", Color.FromArgb(255, 62, 46, 50));
+            SetResourceBrushColor(res, "ExitButtonBorderBrush", Color.FromArgb(255, 71, 53, 57));
+            SetResourceBrushColor(res, "ExitButtonHoverBorderBrush", Color.FromArgb(255, 92, 65, 71));
+            SetResourceBrushColor(res, "ExitButtonForegroundBrush", Color.FromArgb(255, 223, 154, 161));
+            SetResourceBrushColor(res, "ExitButtonHoverForegroundBrush", Color.FromArgb(255, 237, 170, 177));
+
             if (res.TryGetValue("ModalGlassBrush", out object? modalObj) && modalObj is AcrylicBrush modalBrush)
             {
-                modalBrush.TintColor = Color.FromArgb(255, 28, 28, 33);
+                modalBrush.TintColor = Color.FromArgb(255, 27, 32, 29);
                 modalBrush.TintOpacity = p.BackdropMode == AppBackdropMode.Solid ? 1.0 : Math.Clamp(p.PanelOpacityPercent / 100.0, 0.72, 0.98);
-                modalBrush.FallbackColor = Color.FromArgb(255, 28, 28, 33);
+                modalBrush.FallbackColor = Color.FromArgb(255, 27, 32, 29);
             }
         }
         else
         {
-            SetResourceBrushColor(res, "CanvasTintBrush", Color.FromArgb(canvasAlpha, 250, 250, 252));
-            SetResourceBrushColor(res, "CardSurfaceBrush", Color.FromArgb(255, 255, 255, 255));
-            SetResourceBrushColor(res, "GlassCardBrush", Color.FromArgb(217, 255, 255, 255));
-            SetResourceBrushColor(res, "SubtleSurfaceBrush", Color.FromArgb(255, 244, 244, 245));
-            SetResourceBrushColor(res, "HoverSurfaceBrush", Color.FromArgb(255, 250, 250, 250));
-            SetResourceBrushColor(res, "HairlineBorderBrush", Color.FromArgb(255, 228, 228, 231));
-            SetResourceBrushColor(res, "SoftDividerBrush", Color.FromArgb(255, 241, 242, 244));
+            SetResourceBrushColor(res, "CanvasTintBrush", Color.FromArgb(canvasAlpha, 229, 234, 240));
+            SetResourceBrushColor(res, "CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
+            SetResourceBrushColor(res, "GlassCardBrush", Color.FromArgb(240, 249, 250, 252));
+            SetResourceBrushColor(res, "SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
+            SetResourceBrushColor(res, "HoverSurfaceBrush", Color.FromArgb(255, 240, 243, 247));
+            SetResourceBrushColor(res, "HeroCanvasBgBrush", Color.FromArgb(255, 232, 237, 243));
+            SetResourceBrushColor(res, "DotPatternBrush", Color.FromArgb(28, 17, 20, 18));
+            SetResourceBrushColor(res, "PanelBorderBrush", Color.FromArgb(255, 201, 211, 223));
+            SetResourceBrushColor(res, "HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
+            SetResourceBrushColor(res, "SoftDividerBrush", Color.FromArgb(255, 223, 229, 238));
+            SetResourceBrushColor(res, "FavoriteStarBrush", Color.FromArgb(255, 184, 155, 94));
+            SetResourceBrushColor(res, "GhostHoverBgBrush", Color.FromArgb(20, 9, 9, 11));
 
             SetResourceBrushColor(res, "InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
             SetResourceBrushColor(res, "InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42));
-            SetResourceBrushColor(res, "InkMutedBrush", Color.FromArgb(255, 113, 113, 122));
+            SetResourceBrushColor(res, "InkMutedBrush", Color.FromArgb(255, 90, 99, 112));
             SetResourceBrushColor(res, "InkSubtleBrush", Color.FromArgb(255, 161, 161, 170));
             SetResourceBrushColor(res, "OnInkPrimaryBrush", onAccent);
 
             SetResourceBrushColor(res, "DangerTextBrush", Color.FromArgb(255, 220, 38, 38));
-            SetResourceBrushColor(res, "DangerBorderBrush", Color.FromArgb(255, 254, 202, 202));
+            SetResourceBrushColor(res, "DangerBorderBrush", Color.FromArgb(255, 248, 180, 180));
             SetResourceBrushColor(res, "DangerSurfaceBrush", Color.FromArgb(255, 254, 242, 242));
             SetResourceBrushColor(res, "DangerTitleBrush", Color.FromArgb(255, 185, 28, 28));
             SetResourceBrushColor(res, "DangerBodyBrush", Color.FromArgb(255, 127, 29, 29));
 
+            SetResourceBrushColor(res, "SectionBadgeBgBrush", Color.FromArgb(28, ar, ag, ab));
+            SetResourceBrushColor(res, "ExitButtonBgBrush", Color.FromArgb(255, 242, 236, 238));
+            SetResourceBrushColor(res, "ExitButtonHoverBgBrush", Color.FromArgb(255, 235, 221, 225));
+            SetResourceBrushColor(res, "ExitButtonPressedBgBrush", Color.FromArgb(255, 227, 207, 213));
+            SetResourceBrushColor(res, "ExitButtonBorderBrush", Color.FromArgb(255, 222, 206, 211));
+            SetResourceBrushColor(res, "ExitButtonHoverBorderBrush", Color.FromArgb(255, 210, 185, 193));
+            SetResourceBrushColor(res, "ExitButtonForegroundBrush", Color.FromArgb(255, 154, 59, 70));
+            SetResourceBrushColor(res, "ExitButtonHoverForegroundBrush", Color.FromArgb(255, 130, 42, 53));
+
             if (res.TryGetValue("ModalGlassBrush", out object? modalObj) && modalObj is AcrylicBrush modalBrush)
             {
-                modalBrush.TintColor = Color.FromArgb(255, 255, 255, 255);
+                modalBrush.TintColor = Color.FromArgb(255, 249, 250, 252);
                 modalBrush.TintOpacity = p.BackdropMode == AppBackdropMode.Solid ? 1.0 : Math.Clamp(p.PanelOpacityPercent / 100.0, 0.72, 0.98);
-                modalBrush.FallbackColor = Color.FromArgb(255, 255, 255, 255);
+                modalBrush.FallbackColor = Color.FromArgb(255, 249, 250, 252);
             }
         }
 
@@ -225,6 +258,10 @@ public static class ThemeManager
 
         SetResourceBrushColor(res, "AccentBrush", accent);
         SetResourceBrushColor(res, "OnAccentBrush", onAccent);
+        SetResourceBrushColor(res, "TonalBgBrush", Color.FromArgb((byte)(dark ? 44 : 24), ar, ag, ab));
+        SetResourceBrushColor(res, "TonalForegroundBrush", dark
+            ? Color.FromArgb(255, 244, 244, 245)
+            : (ar + ag + ab < 380 ? accent : Color.FromArgb(255, 9, 9, 11)));
         SetResourceBrushColor(res, "ToggleSwitchFillOn", accent);
         SetResourceBrushColor(res, "ToggleSwitchFillOnPointerOver", hoverAccent);
         SetResourceBrushColor(res, "ToggleSwitchFillOnPressed", pressAccent);
@@ -301,5 +338,87 @@ public static class ThemeManager
     public static void ApplyToDialog(FrameworkElement element, PersonalizationSettings p)
     {
         element.RequestedTheme = ResolveIsDark(p) ? ElementTheme.Dark : ElementTheme.Light;
+        if (element is ContentDialog dlg && !s_fixedDialogs.TryGetValue(dlg, out _))
+        {
+            s_fixedDialogs.Add(dlg, new object());
+            dlg.Opened += OnContentDialogOpened;
+        }
+    }
+
+    private static void OnContentDialogOpened(ContentDialog dlg, ContentDialogOpenedEventArgs args)
+    {
+        // 利用依赖属性 Local Value 优先级高于 PrimaryAsDefaultButton VisualState Setters 的特性，
+        // 在不修改密封 VisualState.Setters 的前提下，确保「保存并应用」与「取消/恢复默认」样式完全统一
+        try
+        {
+            var editorialFont = Application.Current?.Resources?["EditorialFontFamily"] as FontFamily
+                                ?? new FontFamily("Microsoft YaHei");
+
+            if (FindDescendant<Button>(dlg, "PrimaryButton") is { } primaryBtn)
+            {
+                var accent = GetBrush("AccentBrush", Color.FromArgb(255, 9, 9, 11));
+                var onAccent = GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255));
+                var hoverBg = GetBrush("ToggleSwitchFillOnPointerOver", Color.FromArgb(255, 39, 39, 42));
+                var pressBg = GetBrush("ToggleSwitchFillOnPressed", Color.FromArgb(255, 63, 63, 70));
+
+                primaryBtn.Height = 36;
+                primaryBtn.CornerRadius = new CornerRadius(8);
+                primaryBtn.Padding = new Thickness(16, 0, 16, 0);
+                primaryBtn.FontFamily = editorialFont;
+                primaryBtn.FontSize = 13;
+                primaryBtn.FontWeight = FontWeights.Normal;
+                primaryBtn.BorderThickness = new Thickness(1);
+                primaryBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                primaryBtn.Background = accent;
+                primaryBtn.Foreground = onAccent;
+                primaryBtn.BorderBrush = accent;
+
+                primaryBtn.Resources["ButtonBackgroundPointerOver"] = hoverBg;
+                primaryBtn.Resources["ButtonBackgroundPressed"] = pressBg;
+                primaryBtn.Resources["ButtonForegroundPointerOver"] = onAccent;
+                primaryBtn.Resources["ButtonForegroundPressed"] = onAccent;
+                primaryBtn.Resources["ButtonBorderBrushPointerOver"] = hoverBg;
+                primaryBtn.Resources["ButtonBorderBrushPressed"] = pressBg;
+            }
+
+            if (FindDescendant<Button>(dlg, "SecondaryButton") is { } secondaryBtn)
+            {
+                SyncSecondaryDialogButtonMetrics(secondaryBtn, editorialFont);
+            }
+            if (FindDescendant<Button>(dlg, "CloseButton") is { } closeBtn)
+            {
+                SyncSecondaryDialogButtonMetrics(closeBtn, editorialFont);
+            }
+        }
+        catch
+        {
+            // Ignore visual tree sync errors on non-standard dialogs
+        }
+    }
+
+    private static void SyncSecondaryDialogButtonMetrics(Button btn, FontFamily editorialFont)
+    {
+        btn.Height = 36;
+        btn.CornerRadius = new CornerRadius(8);
+        btn.Padding = new Thickness(16, 0, 16, 0);
+        btn.FontFamily = editorialFont;
+        btn.FontSize = 13;
+        btn.FontWeight = FontWeights.Normal;
+        btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root, string name) where T : FrameworkElement
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match && string.Equals(match.Name, name, StringComparison.Ordinal))
+                return match;
+            var nested = FindDescendant<T>(child, name);
+            if (nested != null)
+                return nested;
+        }
+        return null;
     }
 }

@@ -96,7 +96,6 @@ public sealed class HotkeyManager : IDisposable
 
         var items = new (HotkeyAction Action, string Label, string Raw)[]
         {
-            (HotkeyAction.ToggleTray, "显示/隐藏托盘图标", settings.ToggleTray),
             (HotkeyAction.ToggleSlide, "手动呼出/收起窗口", settings.ToggleSlide),
             (HotkeyAction.TogglePause, "暂停/恢复贴边隐藏", settings.TogglePause),
             (HotkeyAction.ToggleBindWindow, "绑定/解绑鼠标指向窗口", settings.ToggleBindWindow),

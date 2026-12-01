@@ -23,6 +23,7 @@ public partial class App : Application
     private DispatcherQueueTimer? _reloadDebounceTimer;
     private string _lastSelfSavedJson = string.Empty;
     private bool _isExiting;
+    private string _notifiedUpdateVersion = string.Empty;
 
     private MainWindow? _mainWindow;
     private TrayFlyoutWindow? _trayFlyout;
@@ -32,9 +33,12 @@ public partial class App : Application
     public EdgeHideController Controller => _controller;
     public HotkeyManager Hotkeys => _hotkeyManager;
     public SystemTrayManager TrayManager => _trayManager;
+    public UpdateService Updater { get; } = new();
+    public UpdateCheckResult? LatestUpdateResult { get; private set; }
     public bool IsExiting => _isExiting;
 
     public event Action? UiStateChanged;
+    public event Action<UpdateCheckResult?>? UpdateStatusChanged;
 
     public App()
     {
@@ -56,10 +60,8 @@ public partial class App : Application
 
         _dispatcher = DispatcherQueue.GetForCurrentThread();
         _config = AppConfig.Load();
+        _config.HideTrayIcon = false;
         ThemeManager.ApplyApplicationTheme(_config.Personalization);
-
-        if (Program.ForceShowTray) _config.HideTrayIcon = false;
-        if (Program.ForceHideTray) _config.HideTrayIcon = true;
 
         _controller = new EdgeHideController(_config, _dispatcher, SaveConfigInternal);
         _controller.StateChanged += () =>
@@ -90,7 +92,7 @@ public partial class App : Application
         });
         _trayIcon.ContextMenuRequested += (x, y) => _dispatcher.TryEnqueue(() => ShowTrayFlyoutAt(x, y));
 
-        _trayIcon.SetVisible(!_config.HideTrayIcon);
+        _trayIcon.SetVisible(true);
         _trayIcon.UpdateTooltip(_controller.GetStatusDescription());
 
         if (!_hotkeyManager.ApplyHotkeys(_config.Hotkeys, out var hkErrors) && hkErrors.Count > 0 && _trayIcon.IsVisible)
@@ -112,6 +114,69 @@ public partial class App : Application
         {
             ShowMainWindow();
         }
+
+        _ = InitializeUpdateWorkflowAsync();
+    }
+
+    private async Task InitializeUpdateWorkflowAsync()
+    {
+        _ = Task.Run(UpdateService.CleanupStaleUpdateFiles);
+
+        string? lastErr = UpdateService.ConsumeLastUpdateError();
+        if (!string.IsNullOrWhiteSpace(lastErr) && _trayIcon.IsVisible)
+        {
+            _trayIcon.ShowNotification("EdgeStudio 更新已回滚", $"已自动恢复旧版本：{lastErr}", warning: true);
+        }
+
+        if (!_config.Update.AutoCheckOnStartup)
+            return;
+
+        if (_config.Update.LastCheckedUtc is { } lastChecked &&
+            DateTimeOffset.UtcNow - lastChecked < TimeSpan.FromHours(24))
+        {
+            return;
+        }
+
+        await Task.Delay(4000);
+        if (_isExiting) return;
+
+        try
+        {
+            var result = await Updater.CheckForUpdateAsync();
+            if (_isExiting) return;
+
+            PublishUpdateCheckResult(result);
+
+            if (result.Success &&
+                result.HasUpdate &&
+                result.LatestRelease is { } rel &&
+                !string.Equals(_config.Update.IgnoredVersion, rel.TagName, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(_notifiedUpdateVersion, rel.TagName, StringComparison.OrdinalIgnoreCase))
+            {
+                _notifiedUpdateVersion = rel.TagName;
+                if (_trayIcon.IsVisible)
+                {
+                    _trayIcon.ShowNotification(
+                        $"发现新版本 {rel.TagName}",
+                        "打开 EdgeStudio 主界面点击顶部版本徽章即可一键在线更新。");
+                }
+            }
+        }
+        catch
+        {
+            // Silent startup check never surfaces background exceptions
+        }
+    }
+
+    public void PublishUpdateCheckResult(UpdateCheckResult result)
+    {
+        LatestUpdateResult = result;
+        if (result.Success)
+        {
+            _config.Update.LastCheckedUtc = result.CheckedAtUtc;
+            SaveConfigInternal();
+        }
+        _dispatcher.TryEnqueue(() => UpdateStatusChanged?.Invoke(result));
     }
 
     private void EnsureAutoStartSilentArgument()
@@ -231,6 +296,7 @@ public partial class App : Application
         }
 
         _config = AppConfig.Load();
+        _config.HideTrayIcon = false;
         ThemeManager.ApplyApplicationTheme(_config.Personalization);
         _mainWindow?.ApplyCurrentTheme();
         _trayFlyout?.ApplyCurrentTheme();
@@ -238,7 +304,7 @@ public partial class App : Application
         _desktopDblClickWatcher.SetEnabled(_config.DesktopDoubleClick.Enabled);
         _hotkeyManager.ApplyHotkeys(_config.Hotkeys, out _);
         _trayManager.Reconcile();
-        _trayIcon.SetVisible(!_config.HideTrayIcon);
+        _trayIcon.SetVisible(true);
         UiStateChanged?.Invoke();
     }
 
@@ -385,9 +451,6 @@ public partial class App : Application
     {
         switch (action)
         {
-            case HotkeyAction.ToggleTray:
-                SetTrayHidden(_trayIcon.IsVisible, notify: !_trayIcon.IsVisible);
-                break;
             case HotkeyAction.ToggleSlide:
                 _controller.ToggleSlideManual();
                 break;

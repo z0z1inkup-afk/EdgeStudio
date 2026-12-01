@@ -9,44 +9,72 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Default">
+                    <FontFamily x:Key="ContentControlThemeFontFamily">Microsoft YaHei</FontFamily>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <FontFamily x:Key="ContentControlThemeFontFamily">Microsoft YaHei</FontFamily>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <FontFamily x:Key="ContentControlThemeFontFamily">Microsoft YaHei</FontFamily>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
             <!-- High-Contrast Minimalist Editorial Design Tokens (Pure Microsoft YaHei zh-CN) -->
-            <FontFamily x:Key="ContentControlThemeFontFamily">Microsoft YaHei, 微软雅黑</FontFamily>
-            <FontFamily x:Key="EditorialFontFamily">Microsoft YaHei, 微软雅黑</FontFamily>
-            <FontFamily x:Key="MonoFontFamily">Microsoft YaHei, 微软雅黑</FontFamily>
+            <FontFamily x:Key="ContentControlThemeFontFamily">Microsoft YaHei</FontFamily>
+            <FontFamily x:Key="EditorialFontFamily">Microsoft YaHei</FontFamily>
+            <FontFamily x:Key="MonoFontFamily">Microsoft YaHei</FontFamily>
 
             <Color x:Key="InkPrimaryColor">#09090B</Color>
             <Color x:Key="InkSecondaryColor">#27272A</Color>
-            <Color x:Key="InkMutedColor">#71717A</Color>
+            <Color x:Key="InkMutedColor">#5A6370</Color>
             <Color x:Key="InkSubtleColor">#A1A1AA</Color>
 
-            <SolidColorBrush x:Key="CanvasTintBrush" Color="#ECFAFAFC" />
-            <SolidColorBrush x:Key="CardSurfaceBrush" Color="#FFFFFF" />
-            <SolidColorBrush x:Key="GlassCardBrush" Color="#D9FFFFFF" />
-            <SolidColorBrush x:Key="SubtleSurfaceBrush" Color="#F4F4F5" />
-            <SolidColorBrush x:Key="HoverSurfaceBrush" Color="#FAFAFA" />
-            <SolidColorBrush x:Key="HairlineBorderBrush" Color="#E4E4E7" />
-            <SolidColorBrush x:Key="SoftDividerBrush" Color="#F1F2F4" />
+            <SolidColorBrush x:Key="CanvasTintBrush" Color="#EEE5EAF0" />
+            <SolidColorBrush x:Key="CardSurfaceBrush" Color="#F9FAFC" />
+            <SolidColorBrush x:Key="GlassCardBrush" Color="#F0F9FAFC" />
+            <SolidColorBrush x:Key="SubtleSurfaceBrush" Color="#EBF0F5" />
+            <SolidColorBrush x:Key="HoverSurfaceBrush" Color="#F0F3F7" />
+            <SolidColorBrush x:Key="HeroCanvasBgBrush" Color="#E8EDF3" />
+            <SolidColorBrush x:Key="DotPatternBrush" Color="#1C111412" />
+            <SolidColorBrush x:Key="PanelBorderBrush" Color="#C9D3DF" />
+            <SolidColorBrush x:Key="HairlineBorderBrush" Color="#D0D8E2" />
+            <SolidColorBrush x:Key="SoftDividerBrush" Color="#DFE5EE" />
+            <SolidColorBrush x:Key="SectionBadgeBgBrush" Color="#EBF2FC" />
 
             <SolidColorBrush x:Key="InkPrimaryBrush" Color="#09090B" />
             <SolidColorBrush x:Key="InkSecondaryBrush" Color="#27272A" />
-            <SolidColorBrush x:Key="InkMutedBrush" Color="#71717A" />
+            <SolidColorBrush x:Key="InkMutedBrush" Color="#5A6370" />
             <SolidColorBrush x:Key="InkSubtleBrush" Color="#A1A1AA" />
-            <SolidColorBrush x:Key="FavoriteStarBrush" Color="#F59E0B" />
+            <SolidColorBrush x:Key="FavoriteStarBrush" Color="#B89B5E" />
             <SolidColorBrush x:Key="OnInkPrimaryBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="AccentBrush" Color="#09090B" />
             <SolidColorBrush x:Key="OnAccentBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="TonalBgBrush" Color="#1809090B" />
+            <SolidColorBrush x:Key="TonalForegroundBrush" Color="#09090B" />
+            <SolidColorBrush x:Key="GhostHoverBgBrush" Color="#1409090B" />
 
             <SolidColorBrush x:Key="DangerTextBrush" Color="#DC2626" />
-            <SolidColorBrush x:Key="DangerBorderBrush" Color="#FECACA" />
+            <SolidColorBrush x:Key="DangerBorderBrush" Color="#F8B4B4" />
             <SolidColorBrush x:Key="DangerSurfaceBrush" Color="#FEF2F2" />
             <SolidColorBrush x:Key="DangerTitleBrush" Color="#B91C1C" />
             <SolidColorBrush x:Key="DangerBodyBrush" Color="#7F1D1D" />
 
+            <!-- Restrained Mist-Rose Exit Primary Button Tokens (Scheme A) -->
+            <SolidColorBrush x:Key="ExitButtonBgBrush" Color="#F2ECEE" />
+            <SolidColorBrush x:Key="ExitButtonHoverBgBrush" Color="#EBDDE1" />
+            <SolidColorBrush x:Key="ExitButtonPressedBgBrush" Color="#E3CFD5" />
+            <SolidColorBrush x:Key="ExitButtonBorderBrush" Color="#DECED3" />
+            <SolidColorBrush x:Key="ExitButtonHoverBorderBrush" Color="#D2B9C1" />
+            <SolidColorBrush x:Key="ExitButtonForegroundBrush" Color="#9A3B46" />
+            <SolidColorBrush x:Key="ExitButtonHoverForegroundBrush" Color="#822A35" />
+
             <AcrylicBrush
                 x:Key="ModalGlassBrush"
-                TintColor="#FFFFFF"
+                TintColor="#F9FAFC"
                 TintOpacity="0.86"
-                FallbackColor="#FFFFFF" />
+                FallbackColor="#F9FAFC" />
 
             <!-- Override WinUI ToggleSwitch accent to pure minimalist #09090B -->
             <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#09090B" />
@@ -90,6 +118,35 @@
                 <Setter Property="FontWeight" Value="Normal" />
             </Style>
 
+            <!-- MD3 Tonal Secondary Action Button (40px, rounded 12px, borderless) -->
+            <Style x:Key="TonalSoftButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource TonalBgBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource TonalForegroundBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Height" Value="40" />
+                <Setter Property="Padding" Value="16,0" />
+                <Setter Property="FontFamily" Value="{StaticResource EditorialFontFamily}" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="Normal" />
+            </Style>
+
+            <!-- MD3 Borderless Ghost Icon Button (32x32px, rounded 10px) -->
+            <Style x:Key="GhostIconButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{StaticResource InkSecondaryBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="Width" Value="32" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+
             <!-- Compact Action Pill Button for List Rows (32px, rounded 8px) -->
             <Style x:Key="RowActionButtonStyle" TargetType="Button">
                 <Setter Property="Background" Value="{StaticResource SubtleSurfaceBrush}" />
@@ -127,6 +184,20 @@
                 <Setter Property="CornerRadius" Value="12" />
                 <Setter Property="Height" Value="40" />
                 <Setter Property="Padding" Value="24,0" />
+                <Setter Property="FontFamily" Value="{StaticResource EditorialFontFamily}" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="Normal" />
+            </Style>
+
+            <!-- Primary Mist-Rose Exit Action Button (38px, rounded 12px) -->
+            <Style x:Key="ExitPrimaryButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource ExitButtonBgBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource ExitButtonForegroundBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource ExitButtonBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Height" Value="38" />
+                <Setter Property="Padding" Value="16,0" />
                 <Setter Property="FontFamily" Value="{StaticResource EditorialFontFamily}" />
                 <Setter Property="FontSize" Value="13" />
                 <Setter Property="FontWeight" Value="Normal" />

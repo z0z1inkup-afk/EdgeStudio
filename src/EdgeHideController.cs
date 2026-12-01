@@ -66,8 +66,16 @@ public sealed class EdgeHideController : IDisposable
     private long _lastPopupScanTick;
     private long _lastTaskbarSyncTick;
     private readonly HashSet<IntPtr> _promotedPopups = [];
+    private bool? _bookmarkTopmostPreviewOverride;
 
     public bool IsPaused { get; private set; }
+
+    public void SetBookmarkTopmostPreview(bool? isTopmostOverride)
+    {
+        _bookmarkTopmostPreviewOverride = isTopmostOverride;
+        bool effective = isTopmostOverride ?? _config.Bookmark.IsBookmarkTopmost;
+        _bookmarkManager.ApplyTopmostState(effective);
+    }
     public int DockedCount => _sessions.Values.Count(s => s.Edge != DockEdge.None && s.State != DockState.Unmanaged);
     public int PinnedCount => _pinnedWindows.Count;
 
@@ -1489,7 +1497,8 @@ public sealed class EdgeHideController : IDisposable
         foreach (var h in deadHandles)
             _sessions.Remove(h);
 
-        _bookmarkManager.SyncBookmarks(bookmarkRequests, _config.Personalization, IsPaused, fullscreenMon);
+        bool effectiveBookmarkTopmost = _bookmarkTopmostPreviewOverride ?? _config.Bookmark.IsBookmarkTopmost;
+        _bookmarkManager.SyncBookmarks(bookmarkRequests, _config.Personalization, IsPaused, fullscreenMon, effectiveBookmarkTopmost);
 
         if (bookmarkTriggerCandidates.Count > 0)
         {
@@ -1499,7 +1508,8 @@ public sealed class EdgeHideController : IDisposable
                 _config.Bookmark.HoverDelayMs,
                 cursor,
                 isMouseDown,
-                now);
+                now,
+                effectiveBookmarkTopmost);
 
             foreach (IntPtr targetHwnd in triggered)
             {
@@ -1966,7 +1976,12 @@ public sealed class EdgeHideController : IDisposable
                 _config.ResolveBookmarkStyle(rule)));
         }
 
-        _bookmarkManager.SyncBookmarks(list, _config.Personalization, IsPaused, fullscreenMon);
+        _bookmarkManager.SyncBookmarks(
+            list,
+            _config.Personalization,
+            IsPaused,
+            fullscreenMon,
+            _bookmarkTopmostPreviewOverride ?? _config.Bookmark.IsBookmarkTopmost);
     }
 
     private BindTargetRule? FindMatchingRule(string procName, string cls, string title, int width)

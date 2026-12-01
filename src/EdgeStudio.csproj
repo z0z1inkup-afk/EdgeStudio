@@ -17,7 +17,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>EdgeStudio</AssemblyName>
     <RootNamespace>SteamEdgeHide</RootNamespace>
-    <Version>3.1.2</Version>
+    <Version>3.2.0</Version>
     <Product>EdgeStudio</Product>
     <Description>现代极简桌面窗口贴边隐藏与置顶工作台 (WinUI 3)</Description>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
@@ -27,6 +27,7 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.*" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.*" />
     <Content Include="app.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\brand_hero_3d.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

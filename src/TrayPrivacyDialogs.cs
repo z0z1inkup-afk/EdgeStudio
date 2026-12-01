@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using SteamEdgeHide.UIEffects;
 using Windows.Graphics.Imaging;
 using Windows.Security.Cryptography;
 using Windows.UI;
@@ -13,8 +14,8 @@ namespace SteamEdgeHide;
 /// <summary>3×3 九宫格手势板：支持按住鼠标滑动连线或依次点击圆点录入顺序（至少 4 个点），顺序以序号显示。</summary>
 internal sealed class GesturePad : Grid
 {
-    private static SolidColorBrush s_idleBg => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 244, 244, 245));
-    private static SolidColorBrush s_idleBorder => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 212, 212, 216));
+    private static SolidColorBrush s_idleBg => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
+    private static SolidColorBrush s_idleBorder => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
     private static SolidColorBrush s_activeBg => ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 9, 9, 11));
     private static SolidColorBrush s_activeFg => ThemeManager.GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255));
 
@@ -29,8 +30,8 @@ internal sealed class GesturePad : Grid
 
     public GesturePad()
     {
-        Width = 176;
-        Height = 176;
+        Width = 172;
+        Height = 172;
         Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
         PointerReleased += (_, _) => _isDragging = false;
         PointerExited += (_, e) =>
@@ -49,10 +50,10 @@ internal sealed class GesturePad : Grid
         {
             var btn = new Button
             {
-                Width = 46,
-                Height = 46,
+                Width = 44,
+                Height = 44,
                 Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(23),
+                CornerRadius = new CornerRadius(22),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Background = s_idleBg,
@@ -80,6 +81,8 @@ internal sealed class GesturePad : Grid
         btn.Content = new TextBlock
         {
             Text = _sequence.Count.ToString(),
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
             FontSize = 14,
             FontWeight = FontWeights.Bold,
             Foreground = s_activeFg,
@@ -131,11 +134,7 @@ internal sealed class GesturePad : Grid
 public static class TrayPrivacyDialogs
 {
     private static SolidColorBrush s_inkPrimary => ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
-    private static SolidColorBrush s_inkSecondary => ThemeManager.GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42));
-    private static SolidColorBrush s_inkMuted => ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122));
-    private static SolidColorBrush s_divider => ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 241, 242, 244));
-    private static SolidColorBrush s_hairline => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 228, 228, 231));
-    private static SolidColorBrush s_subtleBg => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 244, 244, 245));
+    private static SolidColorBrush s_inkMuted => ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112));
     private static SolidColorBrush s_danger => ThemeManager.GetBrush("DangerTextBrush", Color.FromArgb(255, 220, 38, 38));
     private const int MinGestureNodes = 4;
     private const int MaxVerifyAttempts = 5;
@@ -167,31 +166,40 @@ public static class TrayPrivacyDialogs
 
         bool gesture = settings.ProtectMode == TrayProtectMode.Gesture;
         var dlg = PreferenceDialogs.CreateStyledDialog(xamlRoot, "验证");
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 400, minWidth: 380, maxWidth: 440, maxHeight: 460);
 
-        var root = new StackPanel { Width = 360, Spacing = 14, Padding = new Thickness(0, 4, 4, 4) };
-        root.Children.Add(PreferenceDialogs.CreateDialogHeader(
+        var root = new StackPanel { Width = 360, Spacing = 14 };
+        root.Children.Add(SettingsUiKit.CreateDialogHeader(
             "验证身份",
-            gesture ? "请依次点击圆点，还原你设置的九宫格手势" : "请输入无痕恢复密码"));
-        root.Children.Add(new Border { Height = 1, Background = s_divider });
+            gesture ? "请依次点击或滑动圆点还原九宫格手势" : "请输入无痕恢复密码以继续"));
 
         PasswordBox? pwd = null;
         GesturePad? pad = null;
         if (gesture)
         {
             pad = new GesturePad { HorizontalAlignment = HorizontalAlignment.Center };
-            root.Children.Add(pad);
+            root.Children.Add(SettingsUiKit.CreateCard("九宫格验证", pad));
         }
         else
         {
-            pwd = new PasswordBox { CornerRadius = new CornerRadius(8), PlaceholderText = "输入密码" };
-            root.Children.Add(pwd);
+            var pwdStack = new StackPanel { Spacing = 6 };
+            pwdStack.Children.Add(SettingsUiKit.CreateFieldLabel("无痕恢复密码"));
+            pwd = new PasswordBox
+            {
+                CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
+                PlaceholderText = "输入密码"
+            };
+            pwdStack.Children.Add(pwd);
+            root.Children.Add(SettingsUiKit.CreateCard("密码验证", pwdStack));
             dlg.Opened += (_, _) => pwd.Focus(FocusState.Programmatic);
         }
 
         var err = new TextBlock
         {
             Visibility = Visibility.Collapsed,
-            FontSize = 12,
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.SubtextFontSize,
             TextWrapping = TextWrapping.Wrap,
             Foreground = s_danger
         };
@@ -210,7 +218,7 @@ public static class TrayPrivacyDialogs
 
             fails++;
             if (fails >= MaxVerifyAttempts)
-                return; // 连续失败达到上限，直接关闭对话框并判定失败
+                return;
 
             args.Cancel = true;
             err.Text = $"验证未通过，还可尝试 {MaxVerifyAttempts - fails} 次";
@@ -230,81 +238,329 @@ public static class TrayPrivacyDialogs
     {
         var settings = config.TrayDeepHide;
         var dlg = PreferenceDialogs.CreateStyledDialog(xamlRoot, "保存并应用");
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 760, minWidth: 720, maxWidth: 820, maxHeight: 620);
 
         var selected = new HashSet<string>(settings.ProcessNames, StringComparer.OrdinalIgnoreCase);
 
-        var root = new StackPanel { Width = 480, Spacing = 14, Padding = new Thickness(0, 4, 4, 4) };
-        root.Children.Add(PreferenceDialogs.CreateDialogHeader(
-            "系统托盘图标管理与深度隐藏",
-            "勾选后，该软件的托盘图标将同时从任务栏和「显示隐藏图标」折叠框中消失，软件后台照常运行"));
-        root.Children.Add(new Border { Height = 1, Background = s_divider });
+        var root = new StackPanel { Width = 720, Spacing = 14 };
 
-        // ── 列表区 ──
+        var tabBar = new SegmentedControlHost(
+            [
+                new SegmentedOption("托盘图标管理"),
+                new SegmentedOption("隐私验证保护")
+            ],
+            initialIndex: 0,
+            compact: true,
+            fixedWidth: 236);
+
+        root.Children.Add(SettingsUiKit.CreateDialogHeader(
+            "隐藏系统托盘",
+            "将指定软件的托盘图标从任务栏与折叠区隐身，软件后台照常运行",
+            rightControl: tabBar.Root));
+
+        // ═══════════════ Tab 1：托盘图标管理（左列表 + 右 276px 泊松空间）═══════════════
+        var tabManage = new Grid { ColumnSpacing = 16 };
+        tabManage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        tabManage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(276) });
+
+        // 左栏
+        var leftCol = new StackPanel { Spacing = 10 };
+
+        var listBody = new StackPanel { Spacing = 8 };
         var listHeader = new Grid { ColumnSpacing = 8 };
         listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var txtCount = new TextBlock
+
+        var listTitle = new TextBlock
         {
-            FontSize = 12,
+            Text = "托盘中的第三方软件",
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.GroupTitleFontSize,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = s_inkSecondary
+            Foreground = s_inkPrimary
         };
-        var btnRestoreAll = new Button
-        {
-            Content = "一键恢复全部",
-            Height = 28,
-            Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(8),
-            FontSize = 11
-        };
-        ToolTipService.SetToolTip(btnRestoreAll, "立即恢复全部被深度隐藏的托盘图标，并清空当前勾选");
         var btnRefresh = new Button
         {
             Content = "刷新列表",
             Height = 28,
             Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
             FontSize = 11
         };
         if (Application.Current.Resources["RowActionButtonStyle"] is Style rowStyle)
-        {
-            btnRestoreAll.Style = rowStyle;
             btnRefresh.Style = rowStyle;
-        }
-        Grid.SetColumn(btnRestoreAll, 1);
-        Grid.SetColumn(btnRefresh, 2);
-        listHeader.Children.Add(txtCount);
-        listHeader.Children.Add(btnRestoreAll);
+        Grid.SetColumn(listTitle, 0);
+        Grid.SetColumn(btnRefresh, 1);
+        listHeader.Children.Add(listTitle);
         listHeader.Children.Add(btnRefresh);
-        root.Children.Add(listHeader);
+        listBody.Children.Add(listHeader);
 
-        var listPanel = new StackPanel { Spacing = 2 };
-        root.Children.Add(new Border
+        var listPanel = new StackPanel { Spacing = 4 };
+        var listScroll = new ScrollViewer
         {
-            Background = s_subtleBg,
-            BorderBrush = s_hairline,
+            MaxHeight = 248,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = listPanel
+        };
+        listBody.Children.Add(listScroll);
+        leftCol.Children.Add(SettingsUiKit.CreateCard(null, listBody, padding: new Thickness(14, 12, 14, 12)));
+
+        var (applyRow, tglApply, _) = SettingsUiKit.CreateToggleRow(
+            "保存后立即深度隐藏所选软件",
+            "仅调用标准托盘接口，退出 EdgeStudio 时自动无损还原",
+            settings.Enabled || selected.Count > 0);
+        leftCol.Children.Add(SettingsUiKit.CreateCard(null, applyRow, padding: new Thickness(14, 10, 14, 10)));
+
+        Grid.SetColumn(leftCol, 0);
+        tabManage.Children.Add(leftCol);
+
+        // 右栏（276px 泊松圆盘已隐藏空间）
+        var rightBody = new StackPanel { Spacing = 8 };
+        var rightHeader = new Grid { ColumnSpacing = 8 };
+        rightHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        rightHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var txtCount = new TextBlock
+        {
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.GroupTitleFontSize,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = s_inkPrimary
+        };
+        var btnRestoreAll = new Button
+        {
+            Content = "一键恢复",
+            Height = 28,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
+            FontSize = 11
+        };
+        ToolTipService.SetToolTip(btnRestoreAll, "立即恢复全部被深度隐藏的托盘图标，并清空当前勾选");
+        if (Application.Current.Resources["RowActionButtonStyle"] is Style rowStyleRestore)
+            btnRestoreAll.Style = rowStyleRestore;
+        Grid.SetColumn(txtCount, 0);
+        Grid.SetColumn(btnRestoreAll, 1);
+        rightHeader.Children.Add(txtCount);
+        rightHeader.Children.Add(btnRestoreAll);
+        rightBody.Children.Add(rightHeader);
+
+        var poissonChipCanvas = new Canvas
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Height = 260
+        };
+        var poissonScroll = new ScrollViewer
+        {
+            Height = 268,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = poissonChipCanvas
+        };
+        var stageBox = new Border
+        {
+            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
+            BorderBrush = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226)),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(8),
-            Child = new ScrollViewer
-            {
-                MaxHeight = 230,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = listPanel
-            }
+            Padding = new Thickness(4),
+            Child = poissonScroll
+        };
+        SettingsUiKit.RefreshWallpaperBrush(stageBox, ThemeManager.ResolveIsDark(config.Personalization));
+        rightBody.Children.Add(stageBox);
+
+        rightBody.Children.Add(new TextBlock
+        {
+            Text = "点击任意悬浮胶囊可立即恢复该图标",
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.SubtextFontSize,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Foreground = s_inkMuted
         });
+
+        var rightCard = SettingsUiKit.CreateCard(null, rightBody, padding: new Thickness(14, 12, 14, 12));
+        Grid.SetColumn(rightCard, 1);
+        tabManage.Children.Add(rightCard);
+
+        var iconLookup = new Dictionary<string, TrayIconInfo>(StringComparer.OrdinalIgnoreCase);
+        var titleLookup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var rowCheckBoxes = new Dictionary<string, CheckBox>(StringComparer.OrdinalIgnoreCase);
 
         void UpdateCount()
         {
-            txtCount.Text = $"托盘中的第三方软件（已勾选 {selected.Count} 个）";
+            txtCount.Text = $"已隐藏 ({selected.Count})";
             btnRestoreAll.IsEnabled = selected.Count > 0 || settings.Enabled || SystemTrayManager.HiddenProcessCount > 0;
+        }
+
+        void RebuildPoissonChips()
+        {
+            poissonChipCanvas.Children.Clear();
+            if (selected.Count == 0)
+            {
+                poissonChipCanvas.Height = 250;
+                var emptyText = new TextBlock
+                {
+                    Text = "尚未选择任何软件\n在左侧勾选即可加入隐身空间",
+                    FontFamily = SettingsUiKit.EditorialFont,
+                    Language = "zh-CN",
+                    FontSize = SettingsUiKit.SubtextFontSize,
+                    Foreground = s_inkMuted,
+                    Width = 224,
+                    TextWrapping = TextWrapping.Wrap,
+                    TextAlignment = TextAlignment.Center
+                };
+                Canvas.SetLeft(emptyText, 6);
+                Canvas.SetTop(emptyText, 102);
+                poissonChipCanvas.Children.Add(emptyText);
+                return;
+            }
+
+            var ordered = selected.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+            var chipSizes = new List<(float Width, float Height)>(ordered.Count);
+            foreach (string proc in ordered)
+            {
+                string label = titleLookup.TryGetValue(proc, out var t) && !string.IsNullOrWhiteSpace(t) ? t : proc;
+                string clipped = label.Length > 9 ? label[..9] + "…" : label;
+                float estW = Math.Clamp(78f + clipped.Length * 11f, 112f, 212f);
+                chipSizes.Add((estW, 42f));
+            }
+
+            const float canvasW = 236f;
+            var (placements, totalH) = BridsonPoissonDiskSampler.GenerateChipLayout(
+                canvasW,
+                chipSizes,
+                minGap: 10f,
+                padding: 8f,
+                seed: 7331);
+            poissonChipCanvas.Height = Math.Max(250f, totalH);
+
+            var accent = ThemeManager.ResolveAccentRgb(config.Personalization);
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                string proc = ordered[i];
+                string display = titleLookup.TryGetValue(proc, out var t) && !string.IsNullOrWhiteSpace(t) ? t : proc;
+                iconLookup.TryGetValue(proc, out var iconInfo);
+                var (cr, cg, cb) = ExtractDominantColorFromBgra(iconInfo?.IconBgra, accent);
+                var glowBrush = new SolidColorBrush(Color.FromArgb(150, cr, cg, cb));
+
+                var chipContent = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 7,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+
+                if (iconInfo?.IconBgra != null)
+                {
+                    var img = new Image { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center };
+                    _ = AssignIconAsync(img, iconInfo);
+                    chipContent.Children.Add(img);
+                }
+                else
+                {
+                    var badge = new Border
+                    {
+                        Width = 16,
+                        Height = 16,
+                        CornerRadius = new CornerRadius(8),
+                        Background = new SolidColorBrush(Color.FromArgb(46, cr, cg, cb)),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = new TextBlock
+                        {
+                            Text = proc[..1].ToUpperInvariant(),
+                            FontFamily = SettingsUiKit.EditorialFont,
+                            Language = "zh-CN",
+                            FontSize = 10,
+                            FontWeight = FontWeights.Bold,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Foreground = new SolidColorBrush(Color.FromArgb(255, cr, cg, cb))
+                        }
+                    };
+                    chipContent.Children.Add(badge);
+                }
+
+                var chipTexts = new StackPanel { Spacing = 0, VerticalAlignment = VerticalAlignment.Center };
+                chipTexts.Children.Add(new TextBlock
+                {
+                    Text = display,
+                    FontFamily = SettingsUiKit.EditorialFont,
+                    Language = "zh-CN",
+                    FontSize = 12,
+                    FontWeight = FontWeights.Bold,
+                    MaxWidth = chipSizes[i].Width - 44,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Foreground = s_inkPrimary
+                });
+                var txtHint = new TextBlock
+                {
+                    Text = "已深度隐藏",
+                    FontFamily = SettingsUiKit.EditorialFont,
+                    Language = "zh-CN",
+                    FontSize = 10,
+                    Foreground = s_inkMuted
+                };
+                chipTexts.Children.Add(txtHint);
+                chipContent.Children.Add(chipTexts);
+
+                var chipBtn = new Button
+                {
+                    Width = chipSizes[i].Width,
+                    Height = chipSizes[i].Height,
+                    Padding = new Thickness(10, 0, 10, 0),
+                    CornerRadius = new CornerRadius(SettingsUiKit.CardCornerRadius),
+                    Background = ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252)),
+                    BorderBrush = glowBrush,
+                    BorderThickness = new Thickness(1.5),
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Content = chipContent
+                };
+                ToolTipService.SetToolTip(chipBtn, $"点击立即恢复「{display}」的托盘图标");
+                Md3SurfaceHelper.AttachSpringInteraction(chipBtn, hoverLiftY: -2.0f, pressScale: 0.96f, magnetRange: 1.5f);
+
+                chipBtn.PointerEntered += (_, _) =>
+                {
+                    txtHint.Text = "点击恢复";
+                    txtHint.Foreground = new SolidColorBrush(Color.FromArgb(255, cr, cg, cb));
+                };
+                chipBtn.PointerExited += (_, _) =>
+                {
+                    txtHint.Text = "已深度隐藏";
+                    txtHint.Foreground = s_inkMuted;
+                };
+                chipBtn.Click += (_, _) =>
+                {
+                    selected.Remove(proc);
+                    if (rowCheckBoxes.TryGetValue(proc, out var cb))
+                        cb.IsChecked = false;
+                    if (settings.ProcessNames.RemoveAll(n => string.Equals(n, proc, StringComparison.OrdinalIgnoreCase)) > 0)
+                    {
+                        if (settings.ProcessNames.Count == 0)
+                            settings.Enabled = false;
+                        App.Current.TrayManager.Reconcile();
+                        App.Current.NotifyRulesMutated();
+                    }
+                    UpdateCount();
+                    RebuildPoissonChips();
+                };
+
+                Canvas.SetLeft(chipBtn, placements[i].X);
+                Canvas.SetTop(chipBtn, placements[i].Y);
+                poissonChipCanvas.Children.Add(chipBtn);
+            }
         }
 
         void RebuildList()
         {
             listPanel.Children.Clear();
+            rowCheckBoxes.Clear();
+            iconLookup.Clear();
+            titleLookup.Clear();
+
             var icons = SystemTrayManager.EnumerateIcons(withIcons: true);
             var groups = icons
                 .GroupBy(i => i.ProcessName, StringComparer.OrdinalIgnoreCase)
@@ -318,35 +574,46 @@ public static class TrayPrivacyDialogs
                 shown.Add(g.Key);
                 var first = g.First();
                 var withPixels = g.FirstOrDefault(i => i.IconBgra != null) ?? first;
+                iconLookup[g.Key] = withPixels;
+                titleLookup[g.Key] = first.DisplayText;
+
                 string place = g.Any(i => i.IsHidden)
                     ? "已深度隐藏"
                     : (g.Any(i => !i.InOverflow) ? "任务栏外显区" : "折叠隐藏区");
                 string extra = g.Count() > 1 ? $" · {g.Count()} 个图标" : string.Empty;
-                listPanel.Children.Add(CreateRow(g.Key, first.DisplayText, $"{g.Key}.exe · {place}{extra}", withPixels));
+                var rowCb = CreateRow(g.Key, first.DisplayText, $"{g.Key}.exe · {place}{extra}", withPixels);
+                rowCheckBoxes[g.Key] = rowCb;
+                listPanel.Children.Add(rowCb);
             }
 
             foreach (string name in selected.Where(n => !shown.Contains(n)).OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
             {
-                listPanel.Children.Add(CreateRow(name, name, $"{name}.exe · 当前未在托盘中", null));
+                titleLookup[name] = name;
+                var rowCb = CreateRow(name, name, $"{name}.exe · 当前未在托盘中", null);
+                rowCheckBoxes[name] = rowCb;
+                listPanel.Children.Add(rowCb);
             }
 
             if (listPanel.Children.Count == 0)
             {
                 listPanel.Children.Add(new TextBlock
                 {
-                    Text = "未读取到第三方托盘图标（Win11 折叠区图标可先展开一次右下角「^」后点击刷新；若目标软件以管理员权限运行，请同步以管理员权限运行本程序）",
-                    FontSize = 12,
+                    Text = "未读取到第三方托盘图标（Win11 折叠区图标可先展开一次右下角「^」后点击刷新）",
+                    FontFamily = SettingsUiKit.EditorialFont,
+                    Language = "zh-CN",
+                    FontSize = SettingsUiKit.SubtextFontSize,
                     TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(6),
+                    Margin = new Thickness(4),
                     Foreground = s_inkMuted
                 });
             }
             UpdateCount();
+            RebuildPoissonChips();
         }
 
         CheckBox CreateRow(string procName, string title, string meta, TrayIconInfo? iconSource)
         {
-            var img = new Image { Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Center };
+            var img = new Image { Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center };
             if (iconSource?.IconBgra != null)
             {
                 _ = AssignIconAsync(img, iconSource);
@@ -356,18 +623,22 @@ public static class TrayPrivacyDialogs
             texts.Children.Add(new TextBlock
             {
                 Text = title,
-                FontSize = 13,
-                FontWeight = FontWeights.Bold,
+                FontFamily = SettingsUiKit.EditorialFont,
+                Language = "zh-CN",
+                FontSize = SettingsUiKit.ItemTitleFontSize,
+                FontWeight = FontWeights.Normal,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 340,
+                MaxWidth = 310,
                 Foreground = s_inkPrimary
             });
             texts.Children.Add(new TextBlock
             {
                 Text = meta,
+                FontFamily = SettingsUiKit.EditorialFont,
+                Language = "zh-CN",
                 FontSize = 11,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 340,
+                MaxWidth = 310,
                 Foreground = s_inkMuted
             });
 
@@ -382,89 +653,26 @@ public static class TrayPrivacyDialogs
                 Tag = procName,
                 IsChecked = selected.Contains(procName)
             };
-            cb.Checked += (_, _) => { selected.Add(procName); UpdateCount(); };
-            cb.Unchecked += (_, _) => { selected.Remove(procName); UpdateCount(); };
+            cb.Checked += (_, _) =>
+            {
+                if (selected.Add(procName))
+                {
+                    UpdateCount();
+                    RebuildPoissonChips();
+                }
+            };
+            cb.Unchecked += (_, _) =>
+            {
+                if (selected.Remove(procName))
+                {
+                    UpdateCount();
+                    RebuildPoissonChips();
+                }
+            };
             return cb;
         }
 
         btnRefresh.Click += (_, _) => RebuildList();
-        RebuildList();
-
-        root.Children.Add(new Border { Height = 1, Background = s_divider });
-
-        // ── 无痕恢复保护 ──
-        var chkProtect = new CheckBox
-        {
-            Content = "启用无痕恢复保护（管理本列表 / 重新显示图标前需验证）",
-            FontSize = 13,
-            IsChecked = settings.IsProtected
-        };
-        root.Children.Add(chkProtect);
-
-        var protectPanel = new StackPanel { Spacing = 10, Padding = new Thickness(28, 0, 0, 0) };
-        var cmbMode = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(8) };
-        cmbMode.Items.Add(new ComboBoxItem { Content = "简单密码 / PIN" });
-        cmbMode.Items.Add(new ComboBoxItem { Content = "九宫格手势（依次点击圆点，至少 4 个）" });
-        cmbMode.SelectedIndex = settings.ProtectMode == TrayProtectMode.Gesture ? 1 : 0;
-        protectPanel.Children.Add(cmbMode);
-
-        var pwdPanel = new StackPanel { Spacing = 8 };
-        var pwd1 = new PasswordBox
-        {
-            CornerRadius = new CornerRadius(8),
-            PlaceholderText = settings.IsProtected && settings.ProtectMode == TrayProtectMode.Password
-                ? "新密码（留空 = 保持原密码）"
-                : "设置密码（至少 4 位）"
-        };
-        var pwd2 = new PasswordBox { CornerRadius = new CornerRadius(8), PlaceholderText = "再次输入密码" };
-        pwdPanel.Children.Add(pwd1);
-        pwdPanel.Children.Add(pwd2);
-        protectPanel.Children.Add(pwdPanel);
-
-        var gesturePanel = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Left };
-        var pad = new GesturePad();
-        var gestureRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        var txtGesture = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = s_inkMuted };
-        var btnResetPad = new Button { Content = "重新录入", Height = 28, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(8), FontSize = 11 };
-        if (Application.Current.Resources["RowActionButtonStyle"] is Style rowStyle2)
-            btnResetPad.Style = rowStyle2;
-        btnResetPad.Click += (_, _) => pad.Reset();
-        gestureRow.Children.Add(btnResetPad);
-        gestureRow.Children.Add(txtGesture);
-        gesturePanel.Children.Add(pad);
-        gesturePanel.Children.Add(gestureRow);
-        protectPanel.Children.Add(gesturePanel);
-
-        void UpdateGestureText()
-        {
-            txtGesture.Text = pad.Count == 0
-                ? (settings.IsProtected && settings.ProtectMode == TrayProtectMode.Gesture ? "未录入 = 保持原手势" : "尚未录入")
-                : $"已录入 {pad.Count} 个点";
-        }
-        pad.Changed += UpdateGestureText;
-        UpdateGestureText();
-
-        void UpdateProtectUi()
-        {
-            bool on = chkProtect.IsChecked == true;
-            protectPanel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            pwdPanel.Visibility = cmbMode.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-            gesturePanel.Visibility = cmbMode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-        }
-        chkProtect.Checked += (_, _) => UpdateProtectUi();
-        chkProtect.Unchecked += (_, _) => UpdateProtectUi();
-        cmbMode.SelectionChanged += (_, _) => UpdateProtectUi();
-        UpdateProtectUi();
-        root.Children.Add(protectPanel);
-
-        var chkApply = new CheckBox
-        {
-            Content = "保存后立即深度隐藏所选软件的托盘图标",
-            FontSize = 13,
-            IsChecked = settings.Enabled || selected.Count > 0
-        };
-        root.Children.Add(chkApply);
-
         btnRestoreAll.Click += (_, _) =>
         {
             selected.Clear();
@@ -473,24 +681,154 @@ public static class TrayPrivacyDialogs
             settings.Normalize();
             App.Current.TrayManager.RestoreAll();
             App.Current.NotifyRulesMutated();
-            chkApply.IsChecked = false;
+            tglApply.IsOn = false;
             RebuildList();
         };
+        RebuildList();
 
-        root.Children.Add(new TextBlock
+        // ═══════════════ Tab 2：隐私验证保护（单栏零滚动）═══════════════
+        var tabProtect = new StackPanel { Spacing = 12, Visibility = Visibility.Collapsed };
+
+        var protectConfigBody = new StackPanel { Spacing = 12 };
+        var (protectRow, tglProtect, _) = SettingsUiKit.CreateToggleRow(
+            "启用无痕恢复保护",
+            "管理本列表或恢复被深度隐藏的托盘图标前需先验证身份",
+            settings.IsProtected);
+        protectConfigBody.Children.Add(protectRow);
+
+        var modeSection = new StackPanel { Spacing = 6 };
+        modeSection.Children.Add(SettingsUiKit.CreateFieldLabel("验证方式"));
+        var segMode = new SegmentedControlHost(
+            [
+                new SegmentedOption("简单密码 / PIN"),
+                new SegmentedOption("九宫格手势")
+            ],
+            initialIndex: settings.ProtectMode == TrayProtectMode.Gesture ? 1 : 0,
+            compact: true);
+        modeSection.Children.Add(segMode.Root);
+        protectConfigBody.Children.Add(modeSection);
+
+        tabProtect.Children.Add(SettingsUiKit.CreateCard("无痕恢复保护", protectConfigBody));
+
+        // 密码双列卡片
+        var pwdGrid = new Grid { ColumnSpacing = 12 };
+        pwdGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        pwdGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var pwd1Wrap = new StackPanel { Spacing = 5 };
+        pwd1Wrap.Children.Add(SettingsUiKit.CreateFieldLabel(
+            settings.IsProtected && settings.ProtectMode == TrayProtectMode.Password
+                ? "新密码（留空保持原密码）"
+                : "设置密码（至少 4 位）"));
+        var pwd1 = new PasswordBox
         {
-            Text = "实现方式：仅调用系统标准托盘接口切换图标显示状态，不向其他进程注入代码、不安装全局钩子；" +
-                   "程序退出时会自动还原被隐藏的图标。个别杀毒软件可能提示读取任务栏信息，请选择信任本程序。",
-            FontSize = 11,
-            LineHeight = 17,
+            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
+            PlaceholderText = "输入密码"
+        };
+        pwd1Wrap.Children.Add(pwd1);
+        Grid.SetColumn(pwd1Wrap, 0);
+        pwdGrid.Children.Add(pwd1Wrap);
+
+        var pwd2Wrap = new StackPanel { Spacing = 5 };
+        pwd2Wrap.Children.Add(SettingsUiKit.CreateFieldLabel("确认密码"));
+        var pwd2 = new PasswordBox
+        {
+            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
+            PlaceholderText = "再次输入密码"
+        };
+        pwd2Wrap.Children.Add(pwd2);
+        Grid.SetColumn(pwd2Wrap, 1);
+        pwdGrid.Children.Add(pwd2Wrap);
+
+        var pwdCard = SettingsUiKit.CreateCard("密码凭据", pwdGrid);
+
+        // 九宫格手势横向卡片（左板 + 右指引与重置）
+        var gestureGrid = new Grid { ColumnSpacing = 20 };
+        gestureGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        gestureGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var pad = new GesturePad();
+        Grid.SetColumn(pad, 0);
+        gestureGrid.Children.Add(pad);
+
+        var gestureInfo = new StackPanel { Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        gestureInfo.Children.Add(SettingsUiKit.CreateFieldLabel("九宫格手势图案"));
+        var txtGesture = new TextBlock
+        {
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.SubtextFontSize,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = s_inkMuted
+        };
+        gestureInfo.Children.Add(txtGesture);
+        gestureInfo.Children.Add(new TextBlock
+        {
+            Text = "按住鼠标滑动或依次点击圆点连接至少 4 个节点",
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.SubtextFontSize,
             TextWrapping = TextWrapping.Wrap,
             Foreground = s_inkMuted
         });
+        var btnResetPad = new Button
+        {
+            Content = "重新录入",
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        if (Application.Current.Resources["RowActionButtonStyle"] is Style rowStyle2)
+            btnResetPad.Style = rowStyle2;
+        btnResetPad.Click += (_, _) => pad.Reset();
+        gestureInfo.Children.Add(btnResetPad);
+        Grid.SetColumn(gestureInfo, 1);
+        gestureGrid.Children.Add(gestureInfo);
+
+        var gestureCard = SettingsUiKit.CreateCard("手势图案", gestureGrid);
+
+        tabProtect.Children.Add(pwdCard);
+        tabProtect.Children.Add(gestureCard);
+
+        void UpdateGestureText()
+        {
+            txtGesture.Text = pad.Count == 0
+                ? (settings.IsProtected && settings.ProtectMode == TrayProtectMode.Gesture ? "当前状态：未重录（保存时保持原手势）" : "当前状态：尚未录入")
+                : $"当前状态：已录入 {pad.Count} 个点";
+        }
+        pad.Changed += UpdateGestureText;
+        UpdateGestureText();
+
+        void UpdateProtectUi()
+        {
+            bool on = tglProtect.IsOn;
+            modeSection.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            pwdCard.Visibility = on && segMode.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+            gestureCard.Visibility = on && segMode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        tglProtect.Toggled += (_, _) => UpdateProtectUi();
+        segMode.SelectionChanged += _ => UpdateProtectUi();
+        UpdateProtectUi();
+
+        var bodyHost = new Grid();
+        bodyHost.Children.Add(tabManage);
+        bodyHost.Children.Add(tabProtect);
+        root.Children.Add(bodyHost);
+
+        tabBar.SelectionChanged += idx =>
+        {
+            tabManage.Visibility = idx == 0 ? Visibility.Visible : Visibility.Collapsed;
+            tabProtect.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
+        };
 
         var err = new TextBlock
         {
             Visibility = Visibility.Collapsed,
-            FontSize = 12,
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.SubtextFontSize,
             TextWrapping = TextWrapping.Wrap,
             Foreground = s_danger
         };
@@ -506,15 +844,18 @@ public static class TrayPrivacyDialogs
 
             void Fail(string msg)
             {
+                tabBar.SetSelectedIndex(1, silent: true);
+                tabManage.Visibility = Visibility.Collapsed;
+                tabProtect.Visibility = Visibility.Visible;
                 err.Text = msg;
                 err.Visibility = Visibility.Visible;
                 args.Cancel = true;
             }
 
-            if (chkProtect.IsChecked != true)
+            if (!tglProtect.IsOn)
                 return;
 
-            if (cmbMode.SelectedIndex == 0)
+            if (segMode.SelectedIndex == 0)
             {
                 newMode = TrayProtectMode.Password;
                 bool keepExisting = settings.IsProtected && settings.ProtectMode == TrayProtectMode.Password;
@@ -547,12 +888,7 @@ public static class TrayPrivacyDialogs
             }
         };
 
-        dlg.Content = new ScrollViewer
-        {
-            MaxHeight = 560,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = root
-        };
+        dlg.Content = root;
 
         var res = await dlg.ShowAsync();
         if (res != ContentDialogResult.Primary)
@@ -574,9 +910,41 @@ public static class TrayPrivacyDialogs
             settings.ProtectMode = newMode;
         }
 
-        settings.Enabled = chkApply.IsChecked == true && selected.Count > 0;
+        settings.Enabled = tglApply.IsOn && selected.Count > 0;
         settings.Normalize();
         return true;
+    }
+
+    private static (byte R, byte G, byte B) ExtractDominantColorFromBgra(byte[]? bgra, (byte R, byte G, byte B) fallback)
+    {
+        if (bgra == null || bgra.Length < 4)
+            return fallback;
+
+        long sumR = 0, sumG = 0, sumB = 0, totalW = 0;
+        for (int i = 0; i + 3 < bgra.Length; i += 4)
+        {
+            byte a = bgra[i + 3];
+            if (a < 100) continue;
+            byte b = bgra[i];
+            byte g = bgra[i + 1];
+            byte r = bgra[i + 2];
+            int max = Math.Max(r, Math.Max(g, b));
+            int min = Math.Min(r, Math.Min(g, b));
+            int sat = max - min;
+            int w = 1 + sat / 12;
+            sumR += r * w;
+            sumG += g * w;
+            sumB += b * w;
+            totalW += w;
+        }
+
+        if (totalW == 0)
+            return fallback;
+
+        return (
+            (byte)Math.Clamp(sumR / totalW, 0, 255),
+            (byte)Math.Clamp(sumG / totalW, 0, 255),
+            (byte)Math.Clamp(sumB / totalW, 0, 255));
     }
 
     private static async Task AssignIconAsync(Image img, TrayIconInfo icon)

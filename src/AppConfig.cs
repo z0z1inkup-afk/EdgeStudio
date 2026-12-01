@@ -21,7 +21,6 @@ public static class PreferenceKeys
     [
         AutoStart,
         Fullscreen,
-        HideTray,
         DesktopDbl,
         PinBorder,
         EdgeBookmark,
@@ -39,8 +38,7 @@ public static class PreferenceKeys
         EdgeBookmark,
         Personalization,
         GlobalSpacing,
-        TrayDeepHide,
-        HideTray
+        TrayDeepHide
     ];
 
     private static readonly HashSet<string> s_valid = new(DefaultMainOrder, StringComparer.OrdinalIgnoreCase);
@@ -76,7 +74,7 @@ public static class PreferenceKeys
 
 public sealed class HotkeySettings
 {
-    public string ToggleTray { get; set; } = "Ctrl+Alt+S";
+    public string ToggleTray { get; set; } = "";
     public string ToggleSlide { get; set; } = "Alt+S";
     public string TogglePause { get; set; } = "";
     public string ToggleBindWindow { get; set; } = "Ctrl+Alt+B";
@@ -94,6 +92,19 @@ public sealed class HotkeySettings
         ToggleDeepHideTray = ToggleDeepHideTray ?? "",
         ToggleMainWindow = ToggleMainWindow ?? ""
     };
+}
+
+public sealed class UpdateSettings
+{
+    public bool AutoCheckOnStartup { get; set; } = true;
+    public bool UseMirrorAccelerator { get; set; } = false;
+    public string IgnoredVersion { get; set; } = "";
+    public DateTimeOffset? LastCheckedUtc { get; set; }
+
+    public void Normalize()
+    {
+        IgnoredVersion = (IgnoredVersion ?? "").Trim();
+    }
 }
 
 public enum DesktopDoubleClickMode
@@ -462,6 +473,7 @@ public sealed class BookmarkGlobalSettings
 
     public int HoverDelayMs { get; set; } = 140;
     public bool HideWindowPeekWhenActive { get; set; } = true;
+    public bool IsBookmarkTopmost { get; set; } = true;
     public BookmarkStyleSettings DefaultStyle { get; set; } = new();
 
     public void Normalize()
@@ -479,6 +491,7 @@ public sealed class BookmarkGlobalSettings
         TriggerMode = TriggerMode,
         HoverDelayMs = HoverDelayMs,
         HideWindowPeekWhenActive = HideWindowPeekWhenActive,
+        IsBookmarkTopmost = IsBookmarkTopmost,
         DefaultStyle = DefaultStyle.Clone()
     };
 }
@@ -509,8 +522,8 @@ public sealed class BookmarkRuleOverride
 
 public sealed class UiWindowSettings
 {
-    public int ManagerWidth { get; set; } = 1040;
-    public int ManagerHeight { get; set; } = 720;
+    public int ManagerWidth { get; set; } = 1256;
+    public int ManagerHeight { get; set; } = 760;
     public int SettingsWidth { get; set; } = 560;
     public int SettingsHeight { get; set; } = 500;
 
@@ -666,6 +679,7 @@ public sealed class AppConfig
     public BookmarkGlobalSettings Bookmark { get; set; } = new();
     public UiWindowSettings Ui { get; set; } = new();
     public HotkeySettings Hotkeys { get; set; } = new();
+    public UpdateSettings Update { get; set; } = new();
     public List<string> FavoritePreferences { get; set; } = [];
     public List<BindTargetRule> Targets { get; set; } = [];
 
@@ -784,8 +798,8 @@ public sealed class AppConfig
         Ui ??= new UiWindowSettings();
         if (!WinUiLayoutUpgraded)
         {
-            if (Ui.ManagerWidth < 1000) Ui.ManagerWidth = 1040;
-            if (Ui.ManagerHeight < 680) Ui.ManagerHeight = 720;
+            if (Ui.ManagerWidth < 1000) Ui.ManagerWidth = 1256;
+            if (Ui.ManagerHeight < 680) Ui.ManagerHeight = 760;
             WinUiLayoutUpgraded = true;
         }
         Ui.Normalize();
@@ -798,6 +812,9 @@ public sealed class AppConfig
         Hotkeys.TogglePinWindow = HotkeyManager.NormalizeString(Hotkeys.TogglePinWindow);
         Hotkeys.ToggleDeepHideTray = HotkeyManager.NormalizeString(Hotkeys.ToggleDeepHideTray);
         Hotkeys.ToggleMainWindow = HotkeyManager.NormalizeString(Hotkeys.ToggleMainWindow);
+
+        Update ??= new UpdateSettings();
+        Update.Normalize();
 
         FavoritePreferences ??= [];
         FavoritePreferences = FavoritePreferences

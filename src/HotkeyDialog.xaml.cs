@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using SteamEdgeHide.UIEffects;
 
 namespace SteamEdgeHide;
 
@@ -13,6 +14,7 @@ public sealed partial class HotkeyDialog : ContentDialog
     public HotkeyDialog(AppConfig config, HotkeyManager hotkeyManager)
     {
         InitializeComponent();
+        SettingsUiKit.ConfigureDialog(this, targetWidth: 680, minWidth: 640, maxWidth: 720, maxHeight: 600);
         ThemeManager.ApplyToDialog(this, config.Personalization);
         _config = config;
         _hotkeyManager = hotkeyManager;
@@ -20,7 +22,6 @@ public sealed partial class HotkeyDialog : ContentDialog
         // Suspend active global hotkeys while recording combinations
         _hotkeyManager.UnregisterAll();
 
-        SetBoxValue(BoxTray, config.Hotkeys.ToggleTray);
         SetBoxValue(BoxSlide, config.Hotkeys.ToggleSlide);
         SetBoxValue(BoxBind, config.Hotkeys.ToggleBindWindow);
         SetBoxValue(BoxPin, config.Hotkeys.TogglePinWindow);
@@ -116,7 +117,6 @@ public sealed partial class HotkeyDialog : ContentDialog
         {
             TextBox? target = tag switch
             {
-                "Tray" => BoxTray,
                 "Slide" => BoxSlide,
                 "Bind" => BoxBind,
                 "Pin" => BoxPin,
@@ -135,7 +135,6 @@ public sealed partial class HotkeyDialog : ContentDialog
     private void OnSecondaryResetClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
         args.Cancel = true; // Keep dialog open after resetting defaults so user can review before saving
-        SetBoxValue(BoxTray, "Ctrl+Alt+S");
         SetBoxValue(BoxSlide, "Alt+S");
         SetBoxValue(BoxBind, "Ctrl+Alt+B");
         SetBoxValue(BoxPin, "Ctrl+Alt+T");
@@ -149,7 +148,7 @@ public sealed partial class HotkeyDialog : ContentDialog
     {
         var candidate = new HotkeySettings
         {
-            ToggleTray = _values.GetValueOrDefault(BoxTray, ""),
+            ToggleTray = "",
             ToggleSlide = _values.GetValueOrDefault(BoxSlide, ""),
             ToggleBindWindow = _values.GetValueOrDefault(BoxBind, ""),
             TogglePinWindow = _values.GetValueOrDefault(BoxPin, ""),

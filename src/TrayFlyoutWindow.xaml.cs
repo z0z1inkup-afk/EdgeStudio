@@ -94,7 +94,6 @@ public sealed partial class TrayFlyoutWindow : Window
         _trayPrefMap[PreferenceKeys.Personalization] = (TrayRowPersonalization, TrayStarBtnPersonalization, TrayStarIconPersonalization);
         _trayPrefMap[PreferenceKeys.GlobalSpacing] = (TrayRowGlobalSpacing, TrayStarBtnGlobalSpacing, TrayStarIconGlobalSpacing);
         _trayPrefMap[PreferenceKeys.TrayDeepHide] = (TrayRowTrayDeepHide, TrayStarBtnTrayDeepHide, TrayStarIconTrayDeepHide);
-        _trayPrefMap[PreferenceKeys.HideTray] = (TrayRowHideTray, TrayStarBtnHideTray, TrayStarIconHideTray);
 
         App.Current.UiStateChanged += OnGlobalStateChanged;
         RefreshView();
@@ -324,13 +323,14 @@ public sealed partial class TrayFlyoutWindow : Window
             if (TglTrayDeepHideFlyout.IsOn != cfg.TrayDeepHide.Enabled) TglTrayDeepHideFlyout.IsOn = cfg.TrayDeepHide.Enabled;
             TxtTrayDeepHideSummary.Text = TrayPrivacyDialogs.DescribeHint(cfg);
 
+            string trayBmHint = cfg.Bookmark.TriggerMode switch
+            {
+                BookmarkTriggerMode.Click => "仅左键点击书签唤出",
+                BookmarkTriggerMode.Hover => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出",
+                _ => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 或点击唤出"
+            };
             TxtTrayBookmarkSummary.Text = cfg.Bookmark.Enabled
-                ? cfg.Bookmark.TriggerMode switch
-                {
-                    BookmarkTriggerMode.Click => "仅左键点击书签唤出",
-                    BookmarkTriggerMode.Hover => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出",
-                    _ => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 或点击唤出"
-                }
+                ? (cfg.Bookmark.IsBookmarkTopmost ? trayBmHint : $"{trayBmHint} · 允许遮挡")
                 : "已关闭 · 传统屏幕边缘唤出";
 
             var (accR, accG, accB) = ThemeManager.ResolveAccentRgb(cfg.Personalization);
@@ -364,10 +364,6 @@ public sealed partial class TrayFlyoutWindow : Window
 
             TxtInlineGap.Text = $"{cfg.GlobalEdgeGap}px";
             TxtInlinePeek.Text = $"{cfg.PeekPixels}px";
-
-            TxtTrayHideWakeHint.Text = string.IsNullOrWhiteSpace(cfg.Hotkeys.ToggleTray)
-                ? "再次双击程序图标即可恢复显示"
-                : $"按 {cfg.Hotkeys.ToggleTray} 或重开程序恢复";
 
             ApplyTrayFavoriteOrder(cfg);
         }
@@ -559,12 +555,6 @@ public sealed partial class TrayFlyoutWindow : Window
     {
         HideFlyout();
         App.Current.OpenGlobalSpacingDialogFromTray();
-    }
-
-    private void OnHideTrayNowClick(object sender, RoutedEventArgs e)
-    {
-        HideFlyout();
-        App.Current.SetTrayHidden(true, notify: false);
     }
 
     private void OnOpenHotkeysClick(object sender, RoutedEventArgs e)

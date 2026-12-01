@@ -171,7 +171,7 @@
                         <FontIcon x:Name="TrayStarIconFullscreen" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
                     </Button>
                     <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="全屏游戏/视频时全部隐藏" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
+                        <TextBlock Text="全屏自动隐藏" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
                         <TextBlock Text="全屏时彻底隐藏贴边软件与系统任务栏" FontSize="11" Foreground="{StaticResource InkMutedBrush}" />
                     </StackPanel>
                     <ToggleSwitch
@@ -204,7 +204,7 @@
                         <FontIcon x:Name="TrayStarIconDesktopDbl" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
                     </Button>
                     <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="桌面双击快捷控制" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
+                        <TextBlock Text="桌面双击控制" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
                         <TextBlock
                             x:Name="TxtTrayDblSummary"
                             Text="双击空白处唤出/收起全部"
@@ -251,7 +251,7 @@
                         <FontIcon x:Name="TrayStarIconPinBorder" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
                     </Button>
                     <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="置顶窗口高亮描边" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
+                        <TextBlock Text="置顶窗口高亮" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
                         <TextBlock
                             x:Name="TxtTrayBorderSummary"
                             Text="粗细 3px · 圆角 4px"
@@ -307,7 +307,7 @@
                         <FontIcon x:Name="TrayStarIconEdgeBookmark" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
                     </Button>
                     <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="边缘书签标签" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
+                        <TextBlock Text="书签设置" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
                         <TextBlock
                             x:Name="TxtTrayBookmarkSummary"
                             Text="隐藏后显示书签 · 点击或悬停唤出"
@@ -401,7 +401,7 @@
                         </Button>
                         <TextBlock
                             Grid.Column="1"
-                            Text="全局边缘间距管理"
+                            Text="全局边缘间距"
                             FontSize="12"
                             FontWeight="Bold"
                             VerticalAlignment="Center"
@@ -489,7 +489,7 @@
                         <FontIcon x:Name="TrayStarIconTrayDeepHide" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
                     </Button>
                     <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="托盘图标深度隐藏" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
+                        <TextBlock Text="隐藏系统托盘" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
                         <TextBlock
                             x:Name="TxtTrayDeepHideSummary"
                             Text="未选择软件 · 点击「管理」添加"
@@ -516,43 +516,6 @@
                         Loaded="OnSwitchLoaded"
                         Toggled="OnTrayDeepHideToggled" />
                 </Grid>
-
-                <!-- Item 7: Hide Tray Icon -->
-                <Grid x:Name="TrayRowHideTray" ColumnSpacing="6" MinHeight="30">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button
-                        x:Name="TrayStarBtnHideTray"
-                        Grid.Column="0"
-                        Style="{StaticResource FavoriteStarButtonStyle}"
-                        Width="22"
-                        Height="22"
-                        Tag="hide_tray"
-                        Click="OnToggleFavoritePrefClick">
-                        <FontIcon x:Name="TrayStarIconHideTray" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
-                    </Button>
-                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="隐藏托盘图标" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
-                        <TextBlock
-                            x:Name="TxtTrayHideWakeHint"
-                            Text="按 Ctrl+Alt+S 或重开程序唤起"
-                            FontSize="11"
-                            TextTrimming="CharacterEllipsis"
-                            Foreground="{StaticResource InkMutedBrush}" />
-                    </StackPanel>
-                    <Button
-                        Grid.Column="2"
-                        Style="{StaticResource RowActionButtonStyle}"
-                        Height="26"
-                        Padding="10,0"
-                        VerticalAlignment="Center"
-                        Click="OnHideTrayNowClick">
-                        <TextBlock Text="立即隐藏" FontSize="11" />
-                    </Button>
-                </Grid>
             </StackPanel>
             </ScrollViewer>
         </Border>
@@ -578,9 +541,9 @@
 
             <Button
                 Grid.Column="1"
-                Background="{StaticResource CardSurfaceBrush}"
-                Foreground="{StaticResource DangerTextBrush}"
-                BorderBrush="{StaticResource DangerBorderBrush}"
+                Background="{StaticResource ExitButtonBgBrush}"
+                Foreground="{StaticResource ExitButtonForegroundBrush}"
+                BorderBrush="{StaticResource ExitButtonBorderBrush}"
                 BorderThickness="1"
                 CornerRadius="8"
                 HorizontalAlignment="Stretch"
@@ -589,6 +552,14 @@
                 FontSize="12"
                 FontWeight="Normal"
                 Click="OnExitAppClick">
+                <Button.Resources>
+                    <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="ExitButtonHoverBgBrush" />
+                    <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="ExitButtonPressedBgBrush" />
+                    <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="ExitButtonHoverBorderBrush" />
+                    <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="ExitButtonHoverBorderBrush" />
+                    <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="ExitButtonHoverForegroundBrush" />
+                    <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="ExitButtonHoverForegroundBrush" />
+                </Button.Resources>
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <FontIcon Glyph="&#xE7E8;" FontSize="11" />
                     <TextBlock Text="退出并还原窗口" FontSize="12" />

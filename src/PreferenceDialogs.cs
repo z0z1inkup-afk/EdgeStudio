@@ -2,6 +2,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using SteamEdgeHide.UIEffects;
 using Windows.UI;
 
 namespace SteamEdgeHide;
@@ -9,12 +10,9 @@ namespace SteamEdgeHide;
 public static class PreferenceDialogs
 {
     private static SolidColorBrush s_inkPrimary => ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
-    private static SolidColorBrush s_inkSecondary => ThemeManager.GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42));
-    private static SolidColorBrush s_inkMuted => ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122));
-    private static SolidColorBrush s_divider => ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 241, 242, 244));
-    private static SolidColorBrush s_hairline => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 228, 228, 231));
-    private static SolidColorBrush s_subtleBg => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 244, 244, 245));
-    private static SolidColorBrush s_white => ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 255, 255, 255));
+    private static SolidColorBrush s_inkMuted => ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112));
+    private static SolidColorBrush s_hairline => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
+    private static SolidColorBrush s_white => ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
 
     internal static ContentDialog CreateStyledDialog(XamlRoot xamlRoot, string primaryText = "保存并应用")
     {
@@ -22,11 +20,11 @@ public static class PreferenceDialogs
         var dlg = new ContentDialog
         {
             XamlRoot = xamlRoot,
-            FontFamily = res["EditorialFontFamily"] as FontFamily ?? new FontFamily("Microsoft YaHei, 微软雅黑"),
+            FontFamily = SettingsUiKit.EditorialFont,
             Background = res["ModalGlassBrush"] as Brush ?? s_white,
             BorderBrush = res["HairlineBorderBrush"] as Brush ?? s_hairline,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(16),
+            CornerRadius = new CornerRadius(SettingsUiKit.DialogCornerRadius),
             PrimaryButtonText = primaryText,
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Primary,
@@ -44,137 +42,107 @@ public static class PreferenceDialogs
         return dlg;
     }
 
-    internal static StackPanel CreateDialogHeader(string title, string subtitle)
-    {
-        var panel = new StackPanel { Spacing = 4 };
-        panel.Children.Add(new TextBlock
-        {
-            Text = title,
-            FontSize = 20,
-            FontWeight = FontWeights.Bold,
-            CharacterSpacing = -15,
-            Foreground = s_inkPrimary
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = subtitle,
-            FontSize = 12,
-            LineHeight = 18,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = s_inkMuted
-        });
-        return panel;
-    }
+    internal static StackPanel CreateDialogHeader(string title, string subtitle) =>
+        SettingsUiKit.CreateDialogHeader(title, subtitle);
 
     public static async Task<bool> ShowDesktopDoubleClickDialogAsync(XamlRoot xamlRoot, AppConfig config)
     {
         var dlg = CreateStyledDialog(xamlRoot);
-        var root = new StackPanel { Width = 448, Spacing = 16, Padding = new Thickness(0, 4, 4, 4) };
-        root.Children.Add(CreateDialogHeader(
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 600, minWidth: 560, maxWidth: 640, maxHeight: 600);
+
+        var root = new StackPanel { Width = 560, Spacing = 14 };
+        root.Children.Add(SettingsUiKit.CreateDialogHeader(
             "桌面空白处双击设置",
-            "双击桌面壁纸空白区域时触发快捷操作（双击桌面图标或文件不会误触）"));
-        root.Children.Add(new Border { Height = 1, Background = s_divider });
+            "双击桌面空白壁纸时触发快捷操作，自动避让桌面图标"));
 
-        var modeSection = new StackPanel { Spacing = 8 };
-        modeSection.Children.Add(new TextBlock
-        {
-            Text = "双击触发动作",
-            FontSize = 12,
-            FontWeight = FontWeights.Bold,
-            Foreground = s_inkSecondary
-        });
-
-        var cmbMode = new ComboBox
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            CornerRadius = new CornerRadius(8)
-        };
-        cmbMode.Items.Add(new ComboBoxItem { Content = "唤出 / 收起所有隐藏的贴边软件（推荐）" });
-        cmbMode.Items.Add(new ComboBoxItem { Content = "让以下勾选的软件进行贴边隐藏 / 唤出" });
-        cmbMode.Items.Add(new ComboBoxItem { Content = "将刚刚选中的上一个活动窗口立即贴边隐藏" });
-        cmbMode.SelectedIndex = config.DesktopDoubleClick.Mode switch
+        int initModeIdx = config.DesktopDoubleClick.Mode switch
         {
             DesktopDoubleClickMode.ToggleSelectedRules => 1,
             DesktopDoubleClickMode.DockLastActiveWindow => 2,
             _ => 0
         };
-        modeSection.Children.Add(cmbMode);
-        root.Children.Add(modeSection);
 
-        var rulesSelectionBox = new Border
-        {
-            Background = s_subtleBg,
-            BorderBrush = s_hairline,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(14, 12, 14, 12),
-            Visibility = cmbMode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed
-        };
+        Border? rulesCard = null;
+        var radioGroup = SettingsUiKit.CreateOptionCardRadioGroup(
+            [
+                ("唤出 / 收起所有隐藏的贴边软件", "一键切换当前已贴边隐藏的全部窗口（推荐）"),
+                ("仅控制以下勾选的指定软件", "批量贴边或唤出下方选中的目标软件规则"),
+                ("快速贴边当前上一个活动窗口", "立即将桌面切换前刚使用的窗口贴靠至屏幕边缘")
+            ],
+            initModeIdx,
+            idx =>
+            {
+                if (rulesCard != null)
+                    rulesCard.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
+            });
 
-        var rulesStack = new StackPanel { Spacing = 8 };
-        rulesStack.Children.Add(new TextBlock
-        {
-            Text = "勾选由桌面双击控制的软件（若不勾选则默认控制全部绑定软件）：",
-            FontSize = 12,
-            FontWeight = FontWeights.Bold,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = s_inkSecondary
-        });
+        root.Children.Add(SettingsUiKit.CreateCard("双击触发动作", radioGroup.Root));
+
+        var rulesBody = new StackPanel { Spacing = 8 };
+        rulesBody.Children.Add(SettingsUiKit.CreateFieldLabel("目标软件", "不勾选时默认控制全部已绑定软件"));
 
         var checkBoxes = new List<(string RuleId, CheckBox Box)>();
         var selectedSet = config.DesktopDoubleClick.SelectedRuleIds.ToHashSet(StringComparer.Ordinal);
 
         if (config.Targets.Count == 0)
         {
-            rulesStack.Children.Add(new TextBlock
+            rulesBody.Children.Add(new TextBlock
             {
                 Text = "当前尚未绑定任何软件规则，请先在主界面添加软件。",
-                FontSize = 12,
+                FontFamily = SettingsUiKit.EditorialFont,
+                Language = "zh-CN",
+                FontSize = SettingsUiKit.SubtextFontSize,
                 Foreground = s_inkMuted
             });
         }
         else
         {
-            var listPanel = new StackPanel { Spacing = 4 };
-            foreach (var r in config.Targets)
+            var gridList = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
+            gridList.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            gridList.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            int rows = (config.Targets.Count + 1) / 2;
+            for (int r = 0; r < rows; r++)
+                gridList.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            for (int i = 0; i < config.Targets.Count; i++)
             {
+                var rule = config.Targets[i];
                 var cb = new CheckBox
                 {
-                    Content = $"{r.DisplayName} ({r.ProcessName}.exe)",
-                    IsChecked = selectedSet.Contains(r.Id),
-                    FontSize = 13
+                    Content = $"{rule.DisplayName} ({rule.ProcessName})",
+                    IsChecked = selectedSet.Contains(rule.Id),
+                    FontFamily = SettingsUiKit.EditorialFont,
+                    Language = "zh-CN",
+                    FontSize = SettingsUiKit.SubtextFontSize,
+                    MinWidth = 0
                 };
-                checkBoxes.Add((r.Id, cb));
-                listPanel.Children.Add(cb);
+                checkBoxes.Add((rule.Id, cb));
+                Grid.SetRow(cb, i / 2);
+                Grid.SetColumn(cb, i % 2);
+                gridList.Children.Add(cb);
             }
-            rulesStack.Children.Add(new ScrollViewer
+
+            rulesBody.Children.Add(new ScrollViewer
             {
-                MaxHeight = 180,
+                MaxHeight = 160,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = listPanel
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = gridList
             });
         }
 
-        rulesSelectionBox.Child = rulesStack;
-        root.Children.Add(rulesSelectionBox);
+        rulesCard = SettingsUiKit.CreateCard("指定控制范围", rulesBody);
+        rulesCard.Visibility = initModeIdx == 1 ? Visibility.Visible : Visibility.Collapsed;
+        root.Children.Add(rulesCard);
 
-        cmbMode.SelectionChanged += (_, _) =>
-        {
-            rulesSelectionBox.Visibility = cmbMode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-        };
-
-        dlg.Content = new ScrollViewer
-        {
-            MaxHeight = 520,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = root
-        };
+        dlg.Content = root;
 
         var res = await dlg.ShowAsync();
         if (res != ContentDialogResult.Primary)
             return false;
 
-        config.DesktopDoubleClick.Mode = cmbMode.SelectedIndex switch
+        config.DesktopDoubleClick.Mode = radioGroup.SelectedIndex switch
         {
             1 => DesktopDoubleClickMode.ToggleSelectedRules,
             2 => DesktopDoubleClickMode.DockLastActiveWindow,
@@ -191,70 +159,43 @@ public static class PreferenceDialogs
     public static async Task<bool> ShowPinBorderStyleDialogAsync(XamlRoot xamlRoot, AppConfig config)
     {
         var dlg = CreateStyledDialog(xamlRoot);
-        var root = new StackPanel { Width = 456, Spacing = 16, Padding = new Thickness(0, 4, 4, 4) };
-        root.Children.Add(CreateDialogHeader(
-            "置顶窗口高亮描边自定义",
-            "为所有「钉在最前端」的窗口添加实时跟随的鼠标穿透边框，清晰区分置顶状态"));
-        root.Children.Add(new Border { Height = 1, Background = s_divider });
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 680, maxWidth: 780, maxHeight: 600);
 
-        // Live Preview Card
-        var previewOuter = new Border
-        {
-            Background = s_subtleBg,
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(20, 16, 20, 16)
-        };
-        var previewMockWindow = new Border
-        {
-            Background = s_white,
-            Height = 68,
-            Padding = new Thickness(16, 12, 16, 12)
-        };
-        var previewContent = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        previewContent.Children.Add(new TextBlock
-        {
-            Text = "置顶窗口描边实时预览",
-            FontSize = 13,
-            FontWeight = FontWeights.Bold,
-            Foreground = s_inkPrimary
-        });
-        var txtPreviewMeta = new TextBlock
-        {
-            FontSize = 11,
-            Foreground = s_inkMuted
-        };
-        previewContent.Children.Add(txtPreviewMeta);
-        previewMockWindow.Child = previewContent;
-        previewOuter.Child = previewMockWindow;
-        root.Children.Add(previewOuter);
+        var root = new StackPanel { Width = 680, Spacing = 14 };
+        root.Children.Add(SettingsUiKit.CreateDialogHeader(
+            "置顶窗口高亮描边",
+            "自定义置顶窗口鼠标穿透外框的色彩、粗细与圆角"));
 
-        // Color Presets + Custom Hex
-        var colorSection = new StackPanel { Spacing = 8 };
-        colorSection.Children.Add(new TextBlock
-        {
-            Text = "描边颜色（点击预设色卡或输入 #RRGGBB 色值）",
-            FontSize = 12,
-            FontWeight = FontWeights.Bold,
-            Foreground = s_inkSecondary
-        });
+        var bodyGrid = new Grid { ColumnSpacing = 20 };
+        bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(248) });
+
+        // ── 左侧控制区 ──
+        var leftStack = new StackPanel { Spacing = 12 };
+
+        var colorBody = new StackPanel { Spacing = 10 };
+        colorBody.Children.Add(SettingsUiKit.CreateFieldLabel("预设色卡"));
 
         var txtHex = new TextBox
         {
             Text = config.PinBorder.ColorHex,
-            Width = 128,
-            CornerRadius = new CornerRadius(8),
-            PlaceholderText = "#F59E0B"
+            Width = 118,
+            Height = 32,
+            FontSize = 12,
+            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
+            PlaceholderText = "#F59E0B",
+            HorizontalAlignment = HorizontalAlignment.Left
         };
 
-        var presetsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var presetsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         (string Name, string Hex)[] presets =
         [
             ("琥珀", "#F59E0B"),
-            ("电光蓝", "#3B82F6"),
-            ("翡翠绿", "#10B981"),
-            ("珊瑚红", "#EF4444"),
-            ("极光紫", "#8B5CF6"),
-            ("曜石黑", "#09090B")
+            ("钴蓝", "#3B82F6"),
+            ("翡翠", "#10B981"),
+            ("珊瑚", "#EF4444"),
+            ("极紫", "#8B5CF6"),
+            ("曜石", "#09090B")
         ];
 
         foreach (var (name, hex) in presets)
@@ -262,26 +203,27 @@ public static class PreferenceDialogs
             var (r, g, b) = PinBorderSettings.ParseRgb(hex);
             var swatchBtn = new Button
             {
-                Padding = new Thickness(8, 0, 10, 0),
-                Height = 32,
-                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(7, 0, 9, 0),
+                Height = 28,
+                CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
                 Background = s_white,
                 BorderBrush = s_hairline,
-                BorderThickness = new Thickness(1),
-                Tag = hex
+                BorderThickness = new Thickness(1)
             };
-            var swRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            var swRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
             swRow.Children.Add(new Border
             {
-                Width = 12,
-                Height = 12,
-                CornerRadius = new CornerRadius(6),
+                Width = 9,
+                Height = 9,
+                CornerRadius = new CornerRadius(5),
                 Background = new SolidColorBrush(Color.FromArgb(255, r, g, b)),
                 VerticalAlignment = VerticalAlignment.Center
             });
             swRow.Children.Add(new TextBlock
             {
                 Text = name,
+                FontFamily = SettingsUiKit.EditorialFont,
+                Language = "zh-CN",
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
                 Foreground = s_inkPrimary
@@ -291,194 +233,100 @@ public static class PreferenceDialogs
             presetsRow.Children.Add(swatchBtn);
         }
 
-        colorSection.Children.Add(presetsRow);
-        var hexRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        hexRow.Children.Add(new TextBlock
+        colorBody.Children.Add(presetsRow);
+
+        var hexRow = new Grid { ColumnSpacing = 10 };
+        hexRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        hexRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var hexLbl = SettingsUiKit.CreateFieldLabel("自定义色值");
+        Grid.SetColumn(hexLbl, 0);
+        Grid.SetColumn(txtHex, 1);
+        hexRow.Children.Add(hexLbl);
+        hexRow.Children.Add(txtHex);
+        colorBody.Children.Add(hexRow);
+
+        leftStack.Children.Add(SettingsUiKit.CreateCard("描边色彩", colorBody));
+
+        // 卡片 2：几何与通透度（3 个 Slider）
+        var geoBody = new StackPanel { Spacing = 8 };
+        var (thRow, sldThickness, _, _) = SettingsUiKit.CreateSliderRow(
+            "描边粗细", null, 1, 8, 1, config.PinBorder.Thickness, v => $"{Math.Round(v):0}px");
+        var (radRow, sldRadius, _, _) = SettingsUiKit.CreateSliderRow(
+            "圆角弧度", null, 0, 20, 1, config.PinBorder.CornerRadius, v => $"{Math.Round(v):0}px");
+        var (opRow, sldOpacity, _, _) = SettingsUiKit.CreateSliderRow(
+            "不透明度", null, 20, 100, 1, config.PinBorder.OpacityPercent, v => $"{Math.Round(v):0}%");
+
+        geoBody.Children.Add(thRow);
+        geoBody.Children.Add(radRow);
+        geoBody.Children.Add(opRow);
+        leftStack.Children.Add(SettingsUiKit.CreateCard("几何与通透度", geoBody));
+
+        Grid.SetColumn(leftStack, 0);
+        bodyGrid.Children.Add(leftStack);
+
+        // ── 右侧 248px 实时预览舞台 ──
+        var previewMockWindow = new Border
         {
-            Text = "自定义十六进制色值：",
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
+            Background = s_white,
+            Height = 136,
+            Margin = new Thickness(14, 30, 14, 30),
+            Padding = new Thickness(14, 12, 14, 12)
+        };
+        var previewContent = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        previewContent.Children.Add(new TextBlock
+        {
+            Text = "置顶窗口模拟边框",
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = 13,
+            FontWeight = FontWeights.Bold,
+            Foreground = s_inkPrimary
+        });
+        previewContent.Children.Add(new TextBlock
+        {
+            Text = "鼠标穿透跟随，不影响窗口内任何操作",
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
             Foreground = s_inkMuted
         });
-        hexRow.Children.Add(txtHex);
-        colorSection.Children.Add(hexRow);
-        root.Children.Add(colorSection);
+        previewMockWindow.Child = previewContent;
 
-        // Numeric Controls: Thickness, CornerRadius, Opacity
-        var gridParams = new Grid { ColumnSpacing = 12 };
-        gridParams.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        gridParams.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        gridParams.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var pillColor = SettingsUiKit.CreateMetaPill("#F59E0B", out var txtPillColor);
+        var pillSpec = SettingsUiKit.CreateMetaPill("3px · 90%", out var txtPillSpec);
+        var previewStage = SettingsUiKit.CreateDesktopPreviewStage(
+            248,
+            previewMockWindow,
+            [pillColor, pillSpec],
+            "拖动滑块或点选色卡即时查看外框效果",
+            out _);
+        Grid.SetColumn(previewStage, 1);
+        bodyGrid.Children.Add(previewStage);
 
-        var numThickness = new NumberBox
-        {
-            Value = config.PinBorder.Thickness,
-            Minimum = 1,
-            Maximum = 8,
-            SmallChange = 1,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
-            CornerRadius = new CornerRadius(8)
-        };
-        var numRadius = new NumberBox
-        {
-            Value = config.PinBorder.CornerRadius,
-            Minimum = 0,
-            Maximum = 20,
-            SmallChange = 2,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
-            CornerRadius = new CornerRadius(8)
-        };
-        var numOpacity = new NumberBox
-        {
-            Value = config.PinBorder.OpacityPercent,
-            Minimum = 20,
-            Maximum = 100,
-            SmallChange = 5,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
-            CornerRadius = new CornerRadius(8)
-        };
-
-        void AddParamCol(int col, string label, NumberBox box)
-        {
-            var sp = new StackPanel { Spacing = 6 };
-            sp.Children.Add(new TextBlock
-            {
-                Text = label,
-                FontSize = 12,
-                FontWeight = FontWeights.Bold,
-                Foreground = s_inkSecondary
-            });
-            sp.Children.Add(box);
-            Grid.SetColumn(sp, col);
-            gridParams.Children.Add(sp);
-        }
-
-        AddParamCol(0, "描边粗细 (1~8px)", numThickness);
-        AddParamCol(1, "圆角弧度 (0~20px)", numRadius);
-        AddParamCol(2, "不透明度 (20~100%)", numOpacity);
-        root.Children.Add(gridParams);
+        root.Children.Add(bodyGrid);
 
         void RefreshPreview()
         {
             string normHex = PinBorderSettings.NormalizeHexColor(txtHex.Text, config.PinBorder.ColorHex);
             var (r, g, b) = PinBorderSettings.ParseRgb(normHex);
-            int th = double.IsNaN(numThickness.Value) ? 3 : Math.Clamp((int)Math.Round(numThickness.Value), 1, 8);
-            int rad = double.IsNaN(numRadius.Value) ? 4 : Math.Clamp((int)Math.Round(numRadius.Value), 0, 20);
-            int op = double.IsNaN(numOpacity.Value) ? 90 : Math.Clamp((int)Math.Round(numOpacity.Value), 20, 100);
+            int th = Math.Clamp((int)Math.Round(sldThickness.Value), 1, 8);
+            int rad = Math.Clamp((int)Math.Round(sldRadius.Value), 0, 20);
+            int op = Math.Clamp((int)Math.Round(sldOpacity.Value), 20, 100);
             byte a = (byte)Math.Round(op / 100.0 * 255.0);
 
             previewMockWindow.BorderBrush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
             previewMockWindow.BorderThickness = new Thickness(th);
             previewMockWindow.CornerRadius = new CornerRadius(rad);
-            txtPreviewMeta.Text = $"颜色 {normHex}  ·  粗细 {th}px  ·  圆角 {rad}px  ·  不透明度 {op}%";
+            txtPillColor.Text = normHex;
+            txtPillSpec.Text = $"{th}px · {op}%";
         }
 
         txtHex.TextChanged += (_, _) => RefreshPreview();
-        numThickness.ValueChanged += (_, _) => RefreshPreview();
-        numRadius.ValueChanged += (_, _) => RefreshPreview();
-        numOpacity.ValueChanged += (_, _) => RefreshPreview();
+        sldThickness.ValueChanged += (_, _) => RefreshPreview();
+        sldRadius.ValueChanged += (_, _) => RefreshPreview();
+        sldOpacity.ValueChanged += (_, _) => RefreshPreview();
         RefreshPreview();
-
-        dlg.Content = new ScrollViewer
-        {
-            MaxHeight = 540,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = root
-        };
-
-        var res = await dlg.ShowAsync();
-        if (res != ContentDialogResult.Primary)
-            return false;
-
-        config.PinBorder.ColorHex = PinBorderSettings.NormalizeHexColor(txtHex.Text, config.PinBorder.ColorHex);
-        config.PinBorder.Thickness = double.IsNaN(numThickness.Value) ? 3 : Math.Clamp((int)Math.Round(numThickness.Value), 1, 8);
-        config.PinBorder.CornerRadius = double.IsNaN(numRadius.Value) ? 4 : Math.Clamp((int)Math.Round(numRadius.Value), 0, 20);
-        config.PinBorder.OpacityPercent = double.IsNaN(numOpacity.Value) ? 90 : Math.Clamp((int)Math.Round(numOpacity.Value), 20, 100);
-        config.PinBorder.Normalize();
-        return true;
-    }
-
-    public static async Task<bool> ShowGlobalEdgeSpacingDialogAsync(XamlRoot xamlRoot, AppConfig config)
-    {
-        var dlg = CreateStyledDialog(xamlRoot);
-        var root = new StackPanel { Width = 448, Spacing = 16, Padding = new Thickness(0, 4, 4, 4) };
-        root.Children.Add(CreateDialogHeader(
-            "全局软件边缘间距管理",
-            "统一管理所有贴边软件展开时距离屏幕边缘的间距与收起后的露边宽度，保存后立即对全部受管窗口生效"));
-        root.Children.Add(new Border { Height = 1, Background = s_divider });
-
-        var grid = new Grid { ColumnSpacing = 16 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        var numGlobalGap = new NumberBox
-        {
-            Value = config.GlobalEdgeGap,
-            Minimum = 0,
-            Maximum = 300,
-            SmallChange = 2,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
-            CornerRadius = new CornerRadius(8)
-        };
-
-        var numGlobalPeek = new NumberBox
-        {
-            Value = config.PeekPixels,
-            Minimum = 2,
-            Maximum = 60,
-            SmallChange = 1,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
-            CornerRadius = new CornerRadius(8)
-        };
-
-        var colGap = new StackPanel { Spacing = 6 };
-        colGap.Children.Add(new TextBlock
-        {
-            Text = "展开时距离屏幕边缘间距 (px)",
-            FontSize = 12,
-            FontWeight = FontWeights.Bold,
-            Foreground = s_inkSecondary
-        });
-        colGap.Children.Add(numGlobalGap);
-        colGap.Children.Add(new TextBlock
-        {
-            Text = "0 = 紧贴屏幕边缘；>0 = 悬浮留白间距",
-            FontSize = 11,
-            Foreground = s_inkMuted
-        });
-        Grid.SetColumn(colGap, 0);
-        grid.Children.Add(colGap);
-
-        var colPeek = new StackPanel { Spacing = 6 };
-        colPeek.Children.Add(new TextBlock
-        {
-            Text = "收起后屏幕边缘露边宽度 (px)",
-            FontSize = 12,
-            FontWeight = FontWeights.Bold,
-            Foreground = s_inkSecondary
-        });
-        colPeek.Children.Add(numGlobalPeek);
-        colPeek.Children.Add(new TextBlock
-        {
-            Text = "推荐 4~16px，控制鼠标移入边缘的触发条宽度",
-            FontSize = 11,
-            Foreground = s_inkMuted
-        });
-        Grid.SetColumn(colPeek, 1);
-        grid.Children.Add(colPeek);
-
-        root.Children.Add(grid);
-
-        int customGapCount = config.Targets.Count(r => r.EdgeGap > 0 || r.PeekPixels >= 2);
-        var chkApplyAll = new CheckBox
-        {
-            Content = customGapCount > 0
-                ? $"同步覆盖全部已绑定软件（清除 {customGapCount} 个软件的单独边距/露边设置，统一跟随全局）"
-                : "让全部已绑定软件统一跟随上述全局间距与露边宽度",
-            IsChecked = true,
-            FontSize = 13
-        };
-        root.Children.Add(chkApplyAll);
 
         dlg.Content = root;
 
@@ -486,10 +334,180 @@ public static class PreferenceDialogs
         if (res != ContentDialogResult.Primary)
             return false;
 
-        config.GlobalEdgeGap = double.IsNaN(numGlobalGap.Value) ? 0 : Math.Clamp((int)Math.Round(numGlobalGap.Value), 0, 300);
-        config.PeekPixels = double.IsNaN(numGlobalPeek.Value) ? 4 : Math.Clamp((int)Math.Round(numGlobalPeek.Value), 2, 60);
+        config.PinBorder.ColorHex = PinBorderSettings.NormalizeHexColor(txtHex.Text, config.PinBorder.ColorHex);
+        config.PinBorder.Thickness = Math.Clamp((int)Math.Round(sldThickness.Value), 1, 8);
+        config.PinBorder.CornerRadius = Math.Clamp((int)Math.Round(sldRadius.Value), 0, 20);
+        config.PinBorder.OpacityPercent = Math.Clamp((int)Math.Round(sldOpacity.Value), 20, 100);
+        config.PinBorder.Normalize();
+        return true;
+    }
 
-        if (chkApplyAll.IsChecked == true)
+    public static async Task<bool> ShowGlobalEdgeSpacingDialogAsync(XamlRoot xamlRoot, AppConfig config)
+    {
+        var dlg = CreateStyledDialog(xamlRoot);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 680, maxWidth: 780, maxHeight: 600);
+
+        var root = new StackPanel { Width = 680, Spacing = 14 };
+        root.Children.Add(SettingsUiKit.CreateDialogHeader(
+            "全局边缘间距管理",
+            "统一管理窗口贴边展开间距与收起露边宽度，保存后立即生效"));
+
+        var bodyGrid = new Grid { ColumnSpacing = 20 };
+        bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(248) });
+
+        // ── 左侧控制区 ──
+        var leftStack = new StackPanel { Spacing = 12 };
+
+        var paramsBody = new StackPanel { Spacing = 12 };
+        var (gapRow, sldGap, _, _) = SettingsUiKit.CreateSliderRow(
+            "展开边缘间距",
+            "0px 时紧贴屏幕边缘，大于 0 则保留悬浮留白",
+            0, 300, 2, config.GlobalEdgeGap, v => $"{Math.Round(v):0}px");
+        var (peekRow, sldPeek, _, _) = SettingsUiKit.CreateSliderRow(
+            "收起露边宽度",
+            "传统贴边模式下的触发热区宽度，推荐 4~16px",
+            2, 60, 1, config.PeekPixels, v => $"{Math.Round(v):0}px");
+
+        paramsBody.Children.Add(gapRow);
+        paramsBody.Children.Add(peekRow);
+        leftStack.Children.Add(SettingsUiKit.CreateCard("全局间距参数", paramsBody));
+
+        int customGapCount = config.Targets.Count(r => r.EdgeGap > 0 || r.PeekPixels >= 2);
+        string applySub = customGapCount > 0
+            ? $"开启将清除 {customGapCount} 项软件的独立间距设置"
+            : "让全部已绑定软件统一跟随全局间距与露边宽度";
+        var (applyRow, tglApplyAll, _) = SettingsUiKit.CreateToggleRow(
+            "同步覆盖全部已绑定软件",
+            applySub,
+            true);
+        leftStack.Children.Add(SettingsUiKit.CreateCard("应用范围", applyRow));
+
+        Grid.SetColumn(leftStack, 0);
+        bodyGrid.Children.Add(leftStack);
+
+        // ── 右侧 248px 双态屏幕边缘示意图 ──
+        var stageStack = new StackPanel { Spacing = 10, Padding = new Thickness(10, 12, 10, 12) };
+
+        // 上半：展开留白示意
+        stageStack.Children.Add(new TextBlock
+        {
+            Text = "展开态 · 边缘留白",
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = 11,
+            Foreground = s_inkMuted
+        });
+        var expandStage = new Grid { Height = 64 };
+        expandStage.Children.Add(new Border
+        {
+            Width = 3,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            CornerRadius = new CornerRadius(1.5),
+            Background = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235)),
+            Opacity = 0.75
+        });
+        var expandMockWindow = new Border
+        {
+            Width = 112,
+            Height = 56,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(6),
+            Background = s_white,
+            BorderBrush = s_hairline,
+            BorderThickness = new Thickness(1),
+            Child = new TextBlock
+            {
+                Text = "展开窗口",
+                FontFamily = SettingsUiKit.EditorialFont,
+                Language = "zh-CN",
+                FontSize = 11,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = s_inkPrimary
+            }
+        };
+        expandStage.Children.Add(expandMockWindow);
+        stageStack.Children.Add(expandStage);
+
+        stageStack.Children.Add(new Border
+        {
+            Height = 1,
+            Background = ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 223, 229, 238))
+        });
+
+        // 下半：收起露边示意
+        stageStack.Children.Add(new TextBlock
+        {
+            Text = "收起态 · 边缘露边热区",
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = 11,
+            Foreground = s_inkMuted
+        });
+        var peekStage = new Grid { Height = 64 };
+        peekStage.Children.Add(new Border
+        {
+            Width = 3,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            CornerRadius = new CornerRadius(1.5),
+            Background = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235)),
+            Opacity = 0.75
+        });
+        var peekMockStrip = new Border
+        {
+            Width = 10,
+            Height = 56,
+            Margin = new Thickness(3, 0, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(0, 4, 4, 0),
+            Background = s_white,
+            BorderBrush = s_hairline,
+            BorderThickness = new Thickness(0, 1, 1, 1)
+        };
+        peekStage.Children.Add(peekMockStrip);
+        stageStack.Children.Add(peekStage);
+
+        var pillGap = SettingsUiKit.CreateMetaPill("留白 0px", out var txtPillGap);
+        var pillPeek = SettingsUiKit.CreateMetaPill("露边 4px", out var txtPillPeek);
+        var previewStage = SettingsUiKit.CreateDesktopPreviewStage(
+            248,
+            stageStack,
+            [pillGap, pillPeek],
+            "拖动滑块实时预览展开留白与露边宽",
+            out _);
+        Grid.SetColumn(previewStage, 1);
+        bodyGrid.Children.Add(previewStage);
+
+        root.Children.Add(bodyGrid);
+
+        void RefreshDiagram()
+        {
+            int g = Math.Clamp((int)Math.Round(sldGap.Value), 0, 300);
+            int p = Math.Clamp((int)Math.Round(sldPeek.Value), 2, 60);
+            double scaledGap = 3.0 + Math.Min(64.0, g * 0.22);
+            expandMockWindow.Margin = new Thickness(scaledGap, 0, 0, 0);
+            peekMockStrip.Width = Math.Clamp(p * 1.15, 4, 68);
+            txtPillGap.Text = $"留白 {g}px";
+            txtPillPeek.Text = $"露边 {p}px";
+        }
+
+        sldGap.ValueChanged += (_, _) => RefreshDiagram();
+        sldPeek.ValueChanged += (_, _) => RefreshDiagram();
+        RefreshDiagram();
+
+        dlg.Content = root;
+
+        var res = await dlg.ShowAsync();
+        if (res != ContentDialogResult.Primary)
+            return false;
+
+        config.GlobalEdgeGap = Math.Clamp((int)Math.Round(sldGap.Value), 0, 300);
+        config.PeekPixels = Math.Clamp((int)Math.Round(sldPeek.Value), 2, 60);
+
+        if (tglApplyAll.IsOn)
         {
             foreach (var r in config.Targets)
             {

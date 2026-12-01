@@ -4,10 +4,14 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using SteamEdgeHide.UIEffects;
 using Windows.Graphics;
 using Windows.UI;
 using WinRT.Interop;
@@ -37,11 +41,25 @@ public sealed class WorkspaceAppRowViewModel : INotifyPropertyChanged
     private bool _hasRule;
     private Brush _deleteIconForeground = null!;
     private string _deleteTooltip = "";
+    private double _deleteGhostOpacity = 0.42;
+    private double _pinGhostOpacity = 0.42;
+    private double _hideGhostOpacity = 0.42;
 
     public required string RowKey { get; init; }
     public string ProcessName { get; set; } = "";
     public BindTargetRule? Rule { get; set; }
     public DesktopWindowCandidate? PrimaryWindow { get; set; }
+
+    internal IntPtr LastWindowHwnd { get; set; }
+    internal string LastWindowTitle { get; set; } = "";
+    internal int LastWindowWidth { get; set; }
+    internal int LastWindowHeight { get; set; }
+    internal bool LastIsPinned { get; set; }
+    internal bool LastTaskHidden { get; set; }
+    internal bool LastTrayHidden { get; set; }
+    internal string LastRuleFilterSignature { get; set; } = "";
+    internal int LastThemeEpoch { get; set; } = -1;
+    internal bool IsInitialized { get; set; }
 
     public string DisplayName { get => _displayName; set => SetField(ref _displayName, value); }
     public string Summary { get => _summary; set => SetField(ref _summary, value); }
@@ -64,6 +82,9 @@ public sealed class WorkspaceAppRowViewModel : INotifyPropertyChanged
     public bool HasRule { get => _hasRule; set => SetField(ref _hasRule, value); }
     public Brush DeleteIconForeground { get => _deleteIconForeground; set => SetField(ref _deleteIconForeground, value); }
     public string DeleteTooltip { get => _deleteTooltip; set => SetField(ref _deleteTooltip, value); }
+    public double DeleteGhostOpacity { get => _deleteGhostOpacity; set => SetField(ref _deleteGhostOpacity, value); }
+    public double PinGhostOpacity { get => _pinGhostOpacity; set => SetField(ref _pinGhostOpacity, value); }
+    public double HideGhostOpacity { get => _hideGhostOpacity; set => SetField(ref _hideGhostOpacity, value); }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -92,6 +113,22 @@ public sealed partial class MainWindow : Window
     private bool _suppressUiEvents;
     private bool _onboardingPromptPending;
 
+    private static readonly TimeSpan AutoRefreshInterval = TimeSpan.FromSeconds(2);
+    private readonly DispatcherQueueTimer _autoRefreshTimer;
+    private bool _isWorkspaceRefreshInFlight;
+    private bool _pendingForceRefresh;
+    private bool _pendingForceRefreshGlobals;
+    private int _themeEpoch;
+    private List<DesktopWindowCandidate>? _lastCandidates;
+
+    private bool ShouldRunAutoRefresh =>
+        !_allowRealClose &&
+        !App.Current.IsExiting &&
+        _appWindow.IsVisible &&
+        !NativeMethods.IsIconic(_hwnd) &&
+        (_appWindow.Presenter is not OverlappedPresenter presenter ||
+         presenter.State != OverlappedPresenterState.Minimized);
+
     private static readonly SolidColorBrush s_activeBlueBrush = new(Color.FromArgb(255, 37, 99, 235));
     private static readonly SolidColorBrush s_pureWhiteBrush = new(Color.FromArgb(255, 255, 255, 255));
     private static SolidColorBrush s_textInkBrush => ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
@@ -99,9 +136,6 @@ public sealed partial class MainWindow : Window
     private static SolidColorBrush s_borderBrush => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 228, 228, 231));
     private static readonly SolidColorBrush s_dotActiveBrush = new(Color.FromArgb(255, 16, 185, 129));
     private static readonly SolidColorBrush s_dotInactiveBrush = new(Color.FromArgb(255, 203, 213, 225));
-    private static readonly SolidColorBrush s_starActiveBrush = new(Color.FromArgb(255, 245, 158, 11));
-    private static SolidColorBrush s_starIdleBrush => ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170));
-    private readonly Dictionary<string, (FrameworkElement Row, Button Btn, FontIcon Icon)> _prefMap = new(StringComparer.OrdinalIgnoreCase);
     private static readonly StringComparer s_zhAlphaComparer =
         StringComparer.Create(CultureInfo.GetCultureInfo("zh-CN"), CompareOptions.IgnoreCase);
 
@@ -123,11 +157,39 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         ApplyCurrentTheme();
 
-        // Connect shared ThemeShadow receiver for soft diffuse multi-layered shadows (shadow-sm)
-        var cardShadow = new ThemeShadow();
-        cardShadow.Receivers.Add(ShadowReceiverCanvas);
-        LeftControlCard.Shadow = cardShadow;
-        WorkspaceCard.Shadow = cardShadow;
+        // Attach MD3 Squircle & Dual-Layer Elevation Shadows (Win10 compatible, subtle 1px border + major panel elevation)
+        Md3SurfaceHelper.AttachToGrid(
+            BrandHeroCard,
+            cornerRadius: 20,
+            fillBrush: ThemeManager.GetBrush("GlassCardBrush", Color.FromArgb(240, 249, 250, 252)),
+            strokeBrush: ThemeManager.GetBrush("PanelBorderBrush", Color.FromArgb(255, 201, 211, 223)),
+            strokeThickness: 1.0,
+            isMajorPanel: false);
+        Md3SurfaceHelper.AttachToGrid(
+            LeftControlCard,
+            cornerRadius: 20,
+            fillBrush: ThemeManager.GetBrush("GlassCardBrush", Color.FromArgb(240, 249, 250, 252)),
+            strokeBrush: ThemeManager.GetBrush("PanelBorderBrush", Color.FromArgb(255, 201, 211, 223)),
+            strokeThickness: 1.0,
+            isMajorPanel: true);
+        Md3SurfaceHelper.AttachToGrid(
+            WorkspaceCard,
+            cornerRadius: 20,
+            fillBrush: ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252)),
+            strokeBrush: ThemeManager.GetBrush("PanelBorderBrush", Color.FromArgb(255, 201, 211, 223)),
+            strokeThickness: 1.0,
+            isMajorPanel: true);
+
+        LoadBrandHeroIllustration();
+
+        // Attach spring micro-interactions to primary & secondary action buttons
+        Md3SurfaceHelper.AttachSpringInteraction(BtnBrowseExe, hoverLiftY: -2.0f, pressScale: 0.975f, magnetRange: 1.5f);
+        Md3SurfaceHelper.AttachSpringInteraction(BtnRefreshWindows, hoverLiftY: -1.8f, pressScale: 0.975f, magnetRange: 1.5f);
+        Md3SurfaceHelper.AttachSpringInteraction(BtnToggleSlide, hoverLiftY: -1.8f, pressScale: 0.975f, magnetRange: 1.5f);
+        Md3SurfaceHelper.AttachSpringInteraction(BtnOpenHotkeys, hoverLiftY: -1.8f, pressScale: 0.975f, magnetRange: 1.5f);
+        Md3SurfaceHelper.AttachSpringInteraction(BtnExitApp, hoverLiftY: -1.8f, pressScale: 0.975f, magnetRange: 1.5f);
+        Md3SurfaceHelper.AttachSpringInteraction(BtnCheckUpdate, hoverLiftY: -1.2f, pressScale: 0.96f, magnetRange: 1.0f);
+        Md3SurfaceHelper.AttachSpringInteraction(BtnOpenPersonalization, hoverLiftY: -1.2f, pressScale: 0.96f, magnetRange: 1.0f);
 
         // Apply custom taskbar & window icon (both WinUI AppWindow and Win32 WM_SETICON for instant taskbar refresh)
         ApplyWindowTaskbarIcon();
@@ -143,27 +205,49 @@ public sealed partial class MainWindow : Window
             Marshal.GetFunctionPointerForDelegate(_subclassProc));
 
         _appWindow.Closing += OnAppWindowClosing;
+        _appWindow.Changed += OnAppWindowChanged;
+        VisibilityChanged += OnWindowVisibilityChanged;
         App.Current.UiStateChanged += OnAppStateChanged;
+        App.Current.UpdateStatusChanged += OnUpdateStatusChanged;
+
+        _autoRefreshTimer = DispatcherQueue.CreateTimer();
+        _autoRefreshTimer.Interval = AutoRefreshInterval;
+        _autoRefreshTimer.IsRepeating = true;
+        _autoRefreshTimer.Tick += OnAutoRefreshTimerTick;
 
         WorkspaceItemsControl.ItemsSource = _workspaceRows;
         OfflineRulesItemsControl.ItemsSource = _offlineRuleRows;
 
-        _prefMap[PreferenceKeys.AutoStart] = (PrefRowAutoStart, StarBtnAutoStart, StarIconAutoStart);
-        _prefMap[PreferenceKeys.Fullscreen] = (PrefRowFullscreen, StarBtnFullscreen, StarIconFullscreen);
-        _prefMap[PreferenceKeys.HideTray] = (PrefRowHideTray, StarBtnHideTray, StarIconHideTray);
-        _prefMap[PreferenceKeys.DesktopDbl] = (PrefRowDesktopDbl, StarBtnDesktopDbl, StarIconDesktopDbl);
-        _prefMap[PreferenceKeys.PinBorder] = (PrefRowPinBorder, StarBtnPinBorder, StarIconPinBorder);
-        _prefMap[PreferenceKeys.EdgeBookmark] = (PrefRowEdgeBookmark, StarBtnEdgeBookmark, StarIconEdgeBookmark);
-        _prefMap[PreferenceKeys.Personalization] = (PrefRowPersonalization, StarBtnPersonalization, StarIconPersonalization);
-        _prefMap[PreferenceKeys.TrayDeepHide] = (PrefRowTrayDeepHide, StarBtnTrayDeepHide, StarIconTrayDeepHide);
-        _prefMap[PreferenceKeys.GlobalSpacing] = (PrefRowGlobalSpacing, StarBtnGlobalSpacing, StarIconGlobalSpacing);
-
+        RefreshUpdateButtonBadge();
         RefreshAllViews();
+        UpdateAutoRefreshTimerState(triggerImmediateRefresh: false);
+    }
+
+    private void LoadBrandHeroIllustration()
+    {
+        try
+        {
+            string imgPath = Path.Combine(AppContext.BaseDirectory, "Assets", "brand_hero_3d.png");
+            if (!File.Exists(imgPath))
+            {
+                imgPath = Path.Combine(AppConfig.BaseDir, "Assets", "brand_hero_3d.png");
+            }
+            if (File.Exists(imgPath))
+            {
+                BrandHero3dImage.Source = new BitmapImage(new Uri(imgPath, UriKind.Absolute));
+            }
+        }
+        catch
+        {
+            // Keep clean tinted frame fallback when asset is missing
+        }
     }
 
     public void ApplyCurrentTheme()
     {
+        _themeEpoch++;
         ThemeManager.ApplyToWindow(this, _hwnd, _appWindow, App.Current.Config.Personalization, customizeTitleBar: true);
+        SyncParticlePalette(_lastCandidates);
     }
 
     private void ApplyWindowTaskbarIcon()
@@ -238,6 +322,10 @@ public sealed partial class MainWindow : Window
                 DispatcherQueue.TryEnqueue(() => App.Current.ApplyThemeSettings(App.Current.Config.Personalization));
             }
         }
+        else if (msg is NativeMethods.WM_SIZE or NativeMethods.WM_SHOWWINDOW)
+        {
+            DispatcherQueue.TryEnqueue(() => UpdateAutoRefreshTimerState(triggerImmediateRefresh: true));
+        }
         return NativeMethods.CallWindowProc(_prevWndProc, hWnd, msg, wParam, lParam);
     }
 
@@ -254,6 +342,7 @@ public sealed partial class MainWindow : Window
         }
         Activate();
         NativeMethods.SetForegroundWindow(_hwnd);
+        UpdateAutoRefreshTimerState(triggerImmediateRefresh: false);
         _ = TryPresentFirstRunGuideAsync();
     }
 
@@ -269,6 +358,7 @@ public sealed partial class MainWindow : Window
         {
             _appWindow.Hide();
         }
+        UpdateAutoRefreshTimerState(triggerImmediateRefresh: false);
     }
 
     private async Task TryPresentFirstRunGuideAsync()
@@ -311,6 +401,51 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void OnCheckUpdateClick(object sender, RoutedEventArgs e) =>
+        await OpenUpdateDialogAsync();
+
+    public async Task OpenUpdateDialogAsync()
+    {
+        if (App.Current.IsModalDialogOpen) return;
+        var root = await EnsureXamlRootReadyAsync();
+        if (root == null) return;
+
+        App.Current.IsModalDialogOpen = true;
+        try
+        {
+            await UpdateDialog.ShowAsync(root, App.Current.LatestUpdateResult);
+        }
+        finally
+        {
+            App.Current.IsModalDialogOpen = false;
+            RefreshUpdateButtonBadge();
+        }
+    }
+
+    private void OnUpdateStatusChanged(UpdateCheckResult? _)
+    {
+        DispatcherQueue.TryEnqueue(RefreshUpdateButtonBadge);
+    }
+
+    private void RefreshUpdateButtonBadge()
+    {
+        var res = App.Current.LatestUpdateResult;
+        string ignored = App.Current.Config.Update.IgnoredVersion;
+        if (res is { Success: true, HasUpdate: true, LatestRelease: not null } &&
+            !string.Equals(ignored, res.LatestRelease.TagName, StringComparison.OrdinalIgnoreCase))
+        {
+            UpdateBadgeDot.Visibility = Visibility.Visible;
+            TxtUpdateBtnLabel.Text = $"发现 {res.LatestRelease.TagName}";
+            ToolTipService.SetToolTip(BtnCheckUpdate, $"发现新版本 {res.LatestRelease.TagName}，点击查看更新日志并一键在线更新");
+        }
+        else
+        {
+            UpdateBadgeDot.Visibility = Visibility.Collapsed;
+            TxtUpdateBtnLabel.Text = UpdateService.CurrentVersionDisplay;
+            ToolTipService.SetToolTip(BtnCheckUpdate, $"当前版本 {UpdateService.CurrentVersionDisplay} · 点击检查更新");
+        }
+    }
+
     private async void OnOpenGuideClick(object sender, RoutedEventArgs e)
     {
         if (App.Current.IsModalDialogOpen) return;
@@ -336,7 +471,13 @@ public sealed partial class MainWindow : Window
     public void CloseForReal()
     {
         _allowRealClose = true;
+        _autoRefreshTimer.Stop();
+        ParticleBackground.SetAnimationsActive(false);
+        _autoRefreshTimer.Tick -= OnAutoRefreshTimerTick;
+        _appWindow.Changed -= OnAppWindowChanged;
+        VisibilityChanged -= OnWindowVisibilityChanged;
         App.Current.UiStateChanged -= OnAppStateChanged;
+        App.Current.UpdateStatusChanged -= OnUpdateStatusChanged;
         Close();
     }
 
@@ -348,6 +489,7 @@ public sealed partial class MainWindow : Window
             // Keep background edge-hide engine running when closing management window
             args.Cancel = true;
             _appWindow.Hide();
+            UpdateAutoRefreshTimerState(triggerImmediateRefresh: false);
         }
     }
 
@@ -375,27 +517,187 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(RefreshAllViews);
     }
 
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (args.DidVisibilityChange || args.DidPresenterChange)
+        {
+            UpdateAutoRefreshTimerState(triggerImmediateRefresh: true);
+        }
+    }
+
+    private void OnWindowVisibilityChanged(object sender, WindowVisibilityChangedEventArgs args)
+    {
+        UpdateAutoRefreshTimerState(triggerImmediateRefresh: true);
+    }
+
+    private void UpdateAutoRefreshTimerState(bool triggerImmediateRefresh = false)
+    {
+        bool active = ShouldRunAutoRefresh;
+        ParticleBackground.SetAnimationsActive(active);
+
+        if (active)
+        {
+            if (!_autoRefreshTimer.IsRunning)
+            {
+                _autoRefreshTimer.Start();
+                if (triggerImmediateRefresh)
+                {
+                    _ = RefreshWorkspaceListAsync(force: false, refreshGlobalSwitches: false);
+                }
+            }
+        }
+        else if (_autoRefreshTimer.IsRunning)
+        {
+            _autoRefreshTimer.Stop();
+        }
+    }
+
+    private void OnAutoRefreshTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        _ = RefreshWorkspaceListAsync(force: false, refreshGlobalSwitches: false);
+    }
+
     public void RefreshAllViews()
     {
         var candidates = NativeMethods.EnumDesktopApplicationWindows();
-        var runningProcs = CollectRunningProcessNames(candidates);
-        RefreshGlobalSwitches();
-        RefreshWorkspaceList(runningProcs, candidates);
+        ApplyWorkspaceRefreshOnUiThread(candidates, refreshGlobalSwitches: true);
     }
 
-    private static HashSet<string> CollectRunningProcessNames(List<DesktopWindowCandidate> candidates)
+    private async Task RefreshWorkspaceListAsync(bool force, bool refreshGlobalSwitches)
     {
-        var running = NativeMethods.GetRunningWindowProcessNames();
-        foreach (var c in candidates)
+        if (_allowRealClose || App.Current.IsExiting)
+            return;
+
+        if (!force && (!ShouldRunAutoRefresh || App.Current.IsModalDialogOpen))
+            return;
+
+        if (_isWorkspaceRefreshInFlight)
         {
-            if (!string.IsNullOrWhiteSpace(c.ProcessName))
-                running.Add(c.ProcessName);
+            if (force)
+            {
+                _pendingForceRefresh = true;
+                _pendingForceRefreshGlobals |= refreshGlobalSwitches;
+            }
+            return;
         }
-        foreach (var sProc in App.Current.Controller.GetActiveSessionProcessNames())
+
+        _isWorkspaceRefreshInFlight = true;
+        try
         {
-            running.Add(sProc);
+            var candidates = await Task.Run(NativeMethods.EnumDesktopApplicationWindows);
+            if (_allowRealClose || App.Current.IsExiting)
+                return;
+
+            if (!force && (!ShouldRunAutoRefresh || App.Current.IsModalDialogOpen))
+                return;
+
+            if (DispatcherQueue.HasThreadAccess)
+            {
+                ApplyWorkspaceRefreshOnUiThread(candidates, refreshGlobalSwitches);
+            }
+            else
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_allowRealClose || App.Current.IsExiting)
+                        return;
+                    if (!force && (!ShouldRunAutoRefresh || App.Current.IsModalDialogOpen))
+                        return;
+                    ApplyWorkspaceRefreshOnUiThread(candidates, refreshGlobalSwitches);
+                });
+            }
         }
-        return running;
+        finally
+        {
+            _isWorkspaceRefreshInFlight = false;
+            if (_pendingForceRefresh && !_allowRealClose && !App.Current.IsExiting)
+            {
+                bool pendingGlobals = _pendingForceRefreshGlobals;
+                _pendingForceRefresh = false;
+                _pendingForceRefreshGlobals = false;
+                _ = RefreshWorkspaceListAsync(force: true, refreshGlobalSwitches: pendingGlobals);
+            }
+        }
+    }
+
+    private void ApplyWorkspaceRefreshOnUiThread(List<DesktopWindowCandidate> candidates, bool refreshGlobalSwitches)
+    {
+        _lastCandidates = candidates;
+        if (refreshGlobalSwitches)
+        {
+            RefreshGlobalSwitches();
+        }
+        RefreshWorkspaceList(candidates);
+        SyncParticlePalette(candidates);
+    }
+
+    private void SyncParticlePalette(List<DesktopWindowCandidate>? candidates)
+    {
+        var cfg = App.Current.Config;
+        bool isDark = ThemeManager.ResolveIsDark(cfg.Personalization);
+        ParticleBackground.UpdatePalette(PoissonParticleCanvas.DefaultPaletteColors, isDark);
+    }
+
+    private void OnRootPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        ParticleBackground.HandlePointerMoved(e.GetCurrentPoint(RootCanvasGrid).Position);
+    }
+
+    private void OnRootPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        ParticleBackground.HandlePointerExited();
+    }
+
+    private void OnWorkspaceRowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Grid rowGrid)
+        {
+            Md3SurfaceHelper.AttachToGrid(
+                rowGrid,
+                cornerRadius: 16,
+                fillBrush: ThemeManager.GetBrush("HoverSurfaceBrush", Color.FromArgb(255, 240, 243, 247)),
+                enableHoverElevation: true,
+                enableSpring: true,
+                hoverLiftY: -2.0f,
+                strokeBrush: ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 223, 229, 238)),
+                strokeThickness: 1.0,
+                isMajorPanel: false);
+        }
+    }
+
+    private void OnGhostButtonLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn)
+        {
+            Md3SurfaceHelper.AttachSpringInteraction(btn, hoverLiftY: -1.8f, pressScale: 0.94f, magnetRange: 1.5f);
+        }
+    }
+
+    private void OnGhostButtonPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is Button btn)
+        {
+            btn.Opacity = 1.0;
+            btn.Background = ThemeManager.GetBrush("GhostHoverBgBrush", Color.FromArgb(20, 9, 9, 11));
+        }
+    }
+
+    private void OnGhostButtonPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is Button btn)
+        {
+            btn.Background = new SolidColorBrush(Colors.Transparent);
+            if (btn.Tag is WorkspaceAppRowViewModel vm)
+            {
+                btn.Opacity = (btn.CommandParameter as string) switch
+                {
+                    "Delete" => vm.DeleteGhostOpacity,
+                    "Pin" => vm.PinGhostOpacity,
+                    "Hide" => vm.HideGhostOpacity,
+                    _ => 0.42
+                };
+            }
+        }
     }
 
     private void RefreshGlobalSwitches()
@@ -409,20 +711,20 @@ public sealed partial class MainWindow : Window
             bool autoStart = app.IsAutoStartEnabled();
             if (TglAutoStart.IsOn != autoStart) TglAutoStart.IsOn = autoStart;
             if (TglFullscreen.IsOn != cfg.BlockOnFullscreen) TglFullscreen.IsOn = cfg.BlockOnFullscreen;
-            if (TglHideTray.IsOn != cfg.HideTrayIcon) TglHideTray.IsOn = cfg.HideTrayIcon;
             if (TglDesktopDblClick.IsOn != cfg.DesktopDoubleClick.Enabled) TglDesktopDblClick.IsOn = cfg.DesktopDoubleClick.Enabled;
             if (TglPinBorder.IsOn != cfg.PinBorder.Enabled) TglPinBorder.IsOn = cfg.PinBorder.Enabled;
             if (TglEdgeBookmark.IsOn != cfg.Bookmark.Enabled) TglEdgeBookmark.IsOn = cfg.Bookmark.Enabled;
             if (TglTrayDeepHide.IsOn != cfg.TrayDeepHide.Enabled) TglTrayDeepHide.IsOn = cfg.TrayDeepHide.Enabled;
             TxtTrayDeepHideHint.Text = TrayPrivacyDialogs.DescribeHint(cfg);
 
+            string bmModeHint = cfg.Bookmark.TriggerMode switch
+            {
+                BookmarkTriggerMode.Click => "仅左键点击书签唤出 · 零误触",
+                BookmarkTriggerMode.Hover => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出 · 自动取色",
+                _ => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 或点击唤出"
+            };
             TxtEdgeBookmarkHint.Text = cfg.Bookmark.Enabled
-                ? cfg.Bookmark.TriggerMode switch
-                {
-                    BookmarkTriggerMode.Click => "仅左键点击书签唤出 · 零误触",
-                    BookmarkTriggerMode.Hover => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出 · 自动取色",
-                    _ => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 或点击唤出"
-                }
+                ? (cfg.Bookmark.IsBookmarkTopmost ? bmModeHint : $"{bmModeHint} · 允许遮挡")
                 : "已关闭 · 使用传统屏幕边缘热区唤出";
 
             var (accR, accG, accB) = ThemeManager.ResolveAccentRgb(cfg.Personalization);
@@ -439,11 +741,7 @@ public sealed partial class MainWindow : Window
                 AppBackdropMode.Solid => "极简纯色",
                 _ => $"亚克力 {cfg.Personalization.PanelOpacityPercent}%"
             };
-            TxtPersonalizationHint.Text = $"{modeLabel} · {matLabel}";
-
-            TxtTrayWakeHint.Text = string.IsNullOrWhiteSpace(cfg.Hotkeys.ToggleTray)
-                ? "再次运行程序即可唤起主界面"
-                : $"按 {cfg.Hotkeys.ToggleTray} 或重开程序恢复";
+            ToolTipService.SetToolTip(BtnOpenPersonalization, $"个性化与主题 · {modeLabel} · {matLabel}");
 
             TxtDesktopDblHint.Text = cfg.DesktopDoubleClick.Mode switch
             {
@@ -465,80 +763,12 @@ public sealed partial class MainWindow : Window
                 : $"立即呼出 / 收起 ({cfg.Hotkeys.ToggleSlide})";
 
             TxtWorkspaceSubtitle.Text = string.IsNullOrWhiteSpace(cfg.Hotkeys.TogglePinWindow)
-                ? "开启右侧开关即收纳贴边，或一键置顶、隐藏图标与单软件定制"
-                : $"开启开关即收纳贴边，置顶快捷键 {cfg.Hotkeys.TogglePinWindow}，支持单软件图标隐身与书签定制";
-
-            ApplyFavoriteOrderAndStars(cfg);
+                ? "开启开关即贴边收纳与置顶"
+                : $"开启开关即贴边 · 置顶 {cfg.Hotkeys.TogglePinWindow}";
         }
         finally
         {
             _suppressUiEvents = false;
-        }
-    }
-
-    private void ApplyFavoriteOrderAndStars(AppConfig cfg)
-    {
-        if (_prefMap.Count == 0) return;
-
-        var favSet = new HashSet<string>(cfg.FavoritePreferences, StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, entry) in _prefMap)
-        {
-            bool fav = favSet.Contains(key);
-            entry.Icon.Glyph = fav ? "\uE735" : "\uE734";
-            entry.Icon.Foreground = fav ? s_starActiveBrush : s_starIdleBrush;
-            ToolTipService.SetToolTip(entry.Btn, fav ? "取消收藏" : "收藏并置顶到首位");
-        }
-
-        var sortedKeys = PreferenceKeys.BuildSortedOrder(cfg.FavoritePreferences, PreferenceKeys.DefaultMainOrder);
-        int favCount = sortedKeys.Count(k => favSet.Contains(k));
-        bool showDivider = favCount > 0 && favCount < sortedKeys.Count;
-        FavoritePrefDivider.Visibility = showDivider ? Visibility.Visible : Visibility.Collapsed;
-
-        var desired = new List<UIElement>(sortedKeys.Count + 1);
-        for (int i = 0; i < sortedKeys.Count; i++)
-        {
-            if (showDivider && i == favCount)
-            {
-                desired.Add(FavoritePrefDivider);
-            }
-            if (_prefMap.TryGetValue(sortedKeys[i], out var item))
-            {
-                desired.Add(item.Row);
-            }
-        }
-        if (!showDivider)
-        {
-            desired.Add(FavoritePrefDivider);
-        }
-
-        bool sameOrder = PreferencesStack.Children.Count == desired.Count;
-        if (sameOrder)
-        {
-            for (int i = 0; i < desired.Count; i++)
-            {
-                if (!ReferenceEquals(PreferencesStack.Children[i], desired[i]))
-                {
-                    sameOrder = false;
-                    break;
-                }
-            }
-        }
-
-        if (!sameOrder)
-        {
-            PreferencesStack.Children.Clear();
-            foreach (var el in desired)
-            {
-                PreferencesStack.Children.Add(el);
-            }
-        }
-    }
-
-    private void OnToggleFavoritePrefClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button btn && btn.Tag is string key)
-        {
-            App.Current.ToggleFavoritePreference(key);
         }
     }
 
@@ -599,7 +829,7 @@ public sealed partial class MainWindow : Window
         int Priority,
         string SortTitle);
 
-    private void RefreshWorkspaceList(HashSet<string>? runningProcs = null, List<DesktopWindowCandidate>? candidates = null)
+    private void RefreshWorkspaceList(List<DesktopWindowCandidate>? candidates = null)
     {
         _suppressUiEvents = true;
         try
@@ -607,7 +837,18 @@ public sealed partial class MainWindow : Window
             var cfg = App.Current.Config;
             var ctrl = App.Current.Controller;
             candidates ??= NativeMethods.EnumDesktopApplicationWindows();
-            _ = runningProcs ?? CollectRunningProcessNames(candidates);
+
+            var existingRowMap = new Dictionary<string, WorkspaceAppRowViewModel>(
+                _workspaceRows.Count + _offlineRuleRows.Count,
+                StringComparer.Ordinal);
+            foreach (var row in _workspaceRows)
+            {
+                existingRowMap[row.RowKey] = row;
+            }
+            foreach (var row in _offlineRuleRows)
+            {
+                existingRowMap.TryAdd(row.RowKey, row);
+            }
 
             var claimedProcs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var activeEntries = new List<WorkspaceEntrySpec>();
@@ -621,17 +862,31 @@ public sealed partial class MainWindow : Window
                 bool isPinned = matchedWin != null && ctrl.IsWindowPinned(matchedWin.Hwnd);
                 claimedProcs.Add(r.ProcessName);
 
-                string title = ResolveRulePrimaryAppTitle(r, matchedWin);
+                string rowKey = $"rule:{r.Id}";
+                string title;
+                if (existingRowMap.TryGetValue(rowKey, out var cachedRow) &&
+                    cachedRow.IsInitialized &&
+                    ReferenceEquals(cachedRow.Rule, r) &&
+                    cachedRow.LastWindowHwnd == (matchedWin?.Hwnd ?? IntPtr.Zero) &&
+                    !string.IsNullOrEmpty(cachedRow.DisplayName))
+                {
+                    title = cachedRow.DisplayName;
+                }
+                else
+                {
+                    title = ResolveRulePrimaryAppTitle(r, matchedWin);
+                }
+
                 if (hasVisibleWindow)
                 {
                     int priority = (r.Enabled || isPinned) ? 0 : 1;
                     activeEntries.Add(new WorkspaceEntrySpec(
-                        $"rule:{r.Id}", r.ProcessName, r, matchedWin, true, isPinned, priority, title));
+                        rowKey, r.ProcessName, r, matchedWin, true, isPinned, priority, title));
                 }
                 else if (r.Enabled)
                 {
                     offlineEntries.Add(new WorkspaceEntrySpec(
-                        $"rule:{r.Id}", r.ProcessName, r, null, false, false, 2, title));
+                        rowKey, r.ProcessName, r, null, false, false, 2, title));
                 }
             }
 
@@ -648,10 +903,24 @@ public sealed partial class MainWindow : Window
                     .First();
 
                 bool isPinned = ctrl.IsWindowPinned(bestWin.Hwnd);
-                string title = NativeMethods.ResolveAppFriendlyName(bestWin.ProcessName, bestWin.ExecutablePath, bestWin.Title);
+                string rowKey = $"proc:{bestWin.ProcessName.ToLowerInvariant()}";
+                string title;
+                if (existingRowMap.TryGetValue(rowKey, out var cachedRow) &&
+                    cachedRow.IsInitialized &&
+                    cachedRow.Rule == null &&
+                    cachedRow.LastWindowHwnd == bestWin.Hwnd &&
+                    !string.IsNullOrEmpty(cachedRow.DisplayName))
+                {
+                    title = cachedRow.DisplayName;
+                }
+                else
+                {
+                    title = NativeMethods.ResolveAppFriendlyName(bestWin.ProcessName, bestWin.ExecutablePath, bestWin.Title);
+                }
+
                 int priority = isPinned ? 0 : 1;
                 activeEntries.Add(new WorkspaceEntrySpec(
-                    $"proc:{bestWin.ProcessName.ToLowerInvariant()}", bestWin.ProcessName, null, bestWin, true, isPinned, priority, title));
+                    rowKey, bestWin.ProcessName, null, bestWin, true, isPinned, priority, title));
             }
 
             int CompareEntries(WorkspaceEntrySpec a, WorkspaceEntrySpec b)
@@ -666,8 +935,12 @@ public sealed partial class MainWindow : Window
             activeEntries.Sort(CompareEntries);
             offlineEntries.Sort(CompareEntries);
 
-            SyncWorkspaceCollection(_workspaceRows, activeEntries, cfg);
-            SyncWorkspaceCollection(_offlineRuleRows, offlineEntries, cfg);
+            // 两阶段增量 Diff：严禁 Clear()，先逆序移除已退出/转移项，再原位更新或插入新项
+            RemoveStaleRows(_workspaceRows, activeEntries);
+            RemoveStaleRows(_offlineRuleRows, offlineEntries);
+
+            UpsertAndOrderRows(_workspaceRows, activeEntries, cfg, _themeEpoch);
+            UpsertAndOrderRows(_offlineRuleRows, offlineEntries, cfg, _themeEpoch);
 
             SyncOfflineSectionUi();
 
@@ -681,10 +954,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static void SyncWorkspaceCollection(
+    private static void RemoveStaleRows(
         ObservableCollection<WorkspaceAppRowViewModel> target,
-        List<WorkspaceEntrySpec> entries,
-        AppConfig cfg)
+        List<WorkspaceEntrySpec> entries)
     {
         var validKeys = entries.Select(e => e.RowKey).ToHashSet(StringComparer.Ordinal);
         for (int i = target.Count - 1; i >= 0; i--)
@@ -694,15 +966,32 @@ public sealed partial class MainWindow : Window
                 target.RemoveAt(i);
             }
         }
+    }
 
+    private static void UpsertAndOrderRows(
+        ObservableCollection<WorkspaceAppRowViewModel> target,
+        List<WorkspaceEntrySpec> entries,
+        AppConfig cfg,
+        int themeEpoch)
+    {
         for (int i = 0; i < entries.Count; i++)
         {
             var e = entries[i];
-            var existing = target.FirstOrDefault(vm => vm.RowKey == e.RowKey);
+            WorkspaceAppRowViewModel? existing = null;
+            int curIdx = -1;
+            for (int j = 0; j < target.Count; j++)
+            {
+                if (string.Equals(target[j].RowKey, e.RowKey, StringComparison.Ordinal))
+                {
+                    existing = target[j];
+                    curIdx = j;
+                    break;
+                }
+            }
+
             if (existing != null)
             {
-                ApplyWorkspaceRow(existing, e.ProcessName, e.Rule, e.Win, e.IsRunning, e.IsPinned, cfg);
-                int curIdx = target.IndexOf(existing);
+                ApplyWorkspaceRow(existing, e.ProcessName, e.Rule, e.Win, e.IsRunning, e.IsPinned, cfg, themeEpoch, e.SortTitle);
                 if (curIdx != i && i < target.Count)
                 {
                     target.Move(curIdx, i);
@@ -711,7 +1000,7 @@ public sealed partial class MainWindow : Window
             else
             {
                 var vm = new WorkspaceAppRowViewModel { RowKey = e.RowKey };
-                ApplyWorkspaceRow(vm, e.ProcessName, e.Rule, e.Win, e.IsRunning, e.IsPinned, cfg);
+                ApplyWorkspaceRow(vm, e.ProcessName, e.Rule, e.Win, e.IsRunning, e.IsPinned, cfg, themeEpoch, e.SortTitle);
                 if (i <= target.Count)
                     target.Insert(i, vm);
                 else
@@ -763,22 +1052,55 @@ public sealed partial class MainWindow : Window
         DesktopWindowCandidate? win,
         bool isRunning,
         bool isPinned,
-        AppConfig cfg)
+        AppConfig cfg,
+        int themeEpoch,
+        string? cachedPrimaryTitle = null)
     {
-        string primaryTitle = rule != null
-            ? ResolveRulePrimaryAppTitle(rule, win)
-            : NativeMethods.ResolveAppFriendlyName(processName, win?.ExecutablePath, win?.Title);
-
+        bool normalizedRunning = isRunning && win != null;
         bool isEdgeEnabled = rule is { Enabled: true };
         bool taskHidden = rule is { HideFromTaskbar: true };
         bool trayHidden = cfg.TrayDeepHide.Enabled &&
                           cfg.TrayDeepHide.ProcessNames.Contains(processName, StringComparer.OrdinalIgnoreCase);
+
+        IntPtr winHwnd = win?.Hwnd ?? IntPtr.Zero;
+        string winTitle = win?.Title ?? "";
+        int winWidth = win?.Width ?? 0;
+        int winHeight = win?.Height ?? 0;
+        string filterSummary = rule != null
+            ? rule.DescribeFilter(cfg.PeekPixels, cfg.GlobalEdgeGap)
+            : string.Empty;
+
+        // 全状态指纹短路：已存在行且所有状态、窗口句柄、标题、尺寸与主题均未变化时直接复用，零重算、零 UI 通知
+        if (vm.IsInitialized &&
+            vm.LastThemeEpoch == themeEpoch &&
+            vm.LastWindowHwnd == winHwnd &&
+            string.Equals(vm.ProcessName, processName, StringComparison.OrdinalIgnoreCase) &&
+            ReferenceEquals(vm.Rule, rule) &&
+            vm.IsRunning == normalizedRunning &&
+            vm.IsEdgeEnabled == isEdgeEnabled &&
+            vm.LastIsPinned == isPinned &&
+            vm.LastTaskHidden == taskHidden &&
+            vm.LastTrayHidden == trayHidden &&
+            vm.LastWindowWidth == winWidth &&
+            vm.LastWindowHeight == winHeight &&
+            string.Equals(vm.LastWindowTitle, winTitle, StringComparison.Ordinal) &&
+            string.Equals(vm.LastRuleFilterSignature, filterSummary, StringComparison.Ordinal))
+        {
+            vm.PrimaryWindow = win;
+            return;
+        }
+
+        string primaryTitle = !string.IsNullOrEmpty(cachedPrimaryTitle)
+            ? cachedPrimaryTitle
+            : (rule != null
+                ? ResolveRulePrimaryAppTitle(rule, win)
+                : NativeMethods.ResolveAppFriendlyName(processName, win?.ExecutablePath, win?.Title));
+
         bool anyIconHidden = taskHidden || trayHidden;
 
         string summary;
         if (rule != null)
         {
-            string filterSummary = rule.DescribeFilter(cfg.PeekPixels, cfg.GlobalEdgeGap);
             bool hasDistinctTitle = win != null &&
                                     !IsWindowTitleRedundantWithAppTitle(win.Title, primaryTitle, processName);
             summary = hasDistinctTitle
@@ -812,30 +1134,31 @@ public sealed partial class MainWindow : Window
         vm.PrimaryWindow = win;
         vm.DisplayName = primaryTitle;
         vm.Summary = summary;
-        vm.IsRunning = isRunning && win != null;
-        vm.RowOpacity = vm.IsRunning ? 1.0 : 0.65;
+        vm.IsRunning = normalizedRunning;
+        vm.RowOpacity = normalizedRunning ? 1.0 : 0.65;
         vm.HasRule = rule != null;
         vm.DeleteIconForeground = rule != null
             ? ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122))
-            : s_starIdleBrush;
+            : ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170));
         vm.DeleteTooltip = rule != null ? "删除此软件规则并还原窗口" : "尚未保存贴边规则";
         vm.IsEdgeEnabled = isEdgeEnabled;
         vm.StatusDotBrush = isActive ? s_dotActiveBrush : s_dotInactiveBrush;
         vm.StatusDotTooltip = dotTip;
 
+        var accentBrush = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
         vm.PinGlyph = isPinned ? "\uE77A" : "\uE718";
-        vm.PinBtnBackground = isPinned ? s_activeBlueBrush : s_softBgBrush;
+        vm.PinBtnBackground = new SolidColorBrush(Colors.Transparent);
         vm.PinBtnForeground = isPinned
-            ? s_pureWhiteBrush
-            : (vm.IsRunning ? s_textInkBrush : s_starIdleBrush);
-        vm.PinBtnBorder = isPinned ? s_activeBlueBrush : s_borderBrush;
-        vm.PinTooltip = !vm.IsRunning
+            ? accentBrush
+            : (normalizedRunning ? s_textInkBrush : ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170)));
+        vm.PinBtnBorder = new SolidColorBrush(Colors.Transparent);
+        vm.PinTooltip = !normalizedRunning
             ? "软件未运行（启动后可置顶）"
             : (isPinned ? "已钉在最前端，点击取消置顶" : "点击将窗口钉在最前端");
 
-        vm.HideIconBtnBackground = anyIconHidden ? s_activeBlueBrush : s_softBgBrush;
-        vm.HideIconBtnForeground = anyIconHidden ? s_pureWhiteBrush : s_textInkBrush;
-        vm.HideIconBtnBorder = anyIconHidden ? s_activeBlueBrush : s_borderBrush;
+        vm.HideIconBtnBackground = new SolidColorBrush(Colors.Transparent);
+        vm.HideIconBtnForeground = anyIconHidden ? accentBrush : s_textInkBrush;
+        vm.HideIconBtnBorder = new SolidColorBrush(Colors.Transparent);
         vm.EyeOpenVisibility = anyIconHidden ? Visibility.Collapsed : Visibility.Visible;
         vm.EyeClosedVisibility = anyIconHidden ? Visibility.Visible : Visibility.Collapsed;
         vm.HideIconTooltip = (taskHidden, trayHidden) switch
@@ -845,6 +1168,21 @@ public sealed partial class MainWindow : Window
             (false, true) => "已隐藏：仅系统托盘图标（点击一键隐身/恢复，或在配置中微调）",
             _ => "点击一键隐藏该软件的任务栏与系统托盘图标"
         };
+
+        vm.DeleteGhostOpacity = 0.42;
+        vm.PinGhostOpacity = isPinned ? 0.88 : 0.42;
+        vm.HideGhostOpacity = anyIconHidden ? 0.88 : 0.42;
+
+        vm.LastWindowHwnd = winHwnd;
+        vm.LastWindowTitle = winTitle;
+        vm.LastWindowWidth = winWidth;
+        vm.LastWindowHeight = winHeight;
+        vm.LastIsPinned = isPinned;
+        vm.LastTaskHidden = taskHidden;
+        vm.LastTrayHidden = trayHidden;
+        vm.LastRuleFilterSignature = filterSummary;
+        vm.LastThemeEpoch = themeEpoch;
+        vm.IsInitialized = true;
     }
 
     private void OnAutoStartToggled(object sender, RoutedEventArgs e)
@@ -857,12 +1195,6 @@ public sealed partial class MainWindow : Window
     {
         if (_suppressUiEvents) return;
         App.Current.SetFullscreenBlock(TglFullscreen.IsOn);
-    }
-
-    private void OnHideTrayToggled(object sender, RoutedEventArgs e)
-    {
-        if (_suppressUiEvents) return;
-        App.Current.SetTrayHidden(TglHideTray.IsOn, notify: false);
     }
 
     private void OnDesktopDblToggled(object sender, RoutedEventArgs e)
@@ -1035,7 +1367,10 @@ public sealed partial class MainWindow : Window
         App.Current.IsModalDialogOpen = true;
         try
         {
-            if (await PersonalizationDialogs.ShowBookmarkSettingsDialogAsync(root, App.Current.Config))
+            if (await PersonalizationDialogs.ShowBookmarkSettingsDialogAsync(
+                root,
+                App.Current.Config,
+                isTopmost => App.Current.Controller.SetBookmarkTopmostPreview(isTopmost)))
             {
                 App.Current.NotifyRulesMutated();
                 RefreshAllViews();
@@ -1043,6 +1378,7 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
+            App.Current.Controller.SetBookmarkTopmostPreview(null);
             App.Current.IsModalDialogOpen = false;
         }
     }
@@ -1179,7 +1515,7 @@ public sealed partial class MainWindow : Window
 
     private void OnRefreshWindowsClick(object sender, RoutedEventArgs e)
     {
-        RefreshAllViews();
+        _ = RefreshWorkspaceListAsync(force: true, refreshGlobalSwitches: true);
     }
 
     private void OnPinRowClick(object sender, RoutedEventArgs e)

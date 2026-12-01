@@ -95,6 +95,8 @@ internal static class NativeMethods
     public const uint WM_CONTEXTMENU = 0x007B;
     public const uint WM_QUERYENDSESSION = 0x0011;
     public const uint WM_ENDSESSION = 0x0016;
+    public const uint WM_SIZE = 0x0005;
+    public const uint WM_SHOWWINDOW = 0x0018;
     public const uint WM_GETMINMAXINFO = 0x0024;
     public const uint WM_SETTINGCHANGE = 0x001A;
     public const uint WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
@@ -986,6 +988,10 @@ internal static class NativeMethods
 
             int exStyle = GetWindowLong(hWnd, GWL_EXSTYLE);
             if ((exStyle & WS_EX_TRANSPARENT) != 0 || (exStyle & WS_EX_TOOLWINDOW) != 0)
+                return true;
+
+            // 过滤 Windows 10/11 被 DWM 隐藏的 UWP 挂起进程、小组件及非当前虚拟桌面“幽灵窗口”
+            if (IsWindowCloaked(hWnd))
                 return true;
 
             string cls = GetWindowClass(hWnd);

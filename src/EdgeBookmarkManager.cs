@@ -43,6 +43,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
         public long HoverSinceTick;
         public DockEdge Edge;
         public IntPtr MonitorHandle;
+        public bool? AppliedTopmost;
     }
 
     private readonly Dictionary<IntPtr, BookmarkEntry> _entries = [];
@@ -213,7 +214,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
         int hoverDelayMs,
         NativeMethods.POINT cursor,
         bool isMouseDown,
-        long nowTick)
+        long nowTick,
+        bool isBookmarkTopmost = true)
     {
         var triggered = new List<IntPtr>();
 
@@ -226,13 +228,25 @@ internal sealed class EdgeBookmarkManager : IDisposable
             }
         }
 
-        if (triggerMode == BookmarkTriggerMode.Click)
-            return triggered;
-
         foreach (IntPtr targetHwnd in activeTargets)
         {
             if (!_entries.TryGetValue(targetHwnd, out var entry) || !entry.IsShown)
                 continue;
+
+            bool occluded = !isBookmarkTopmost && NativeMethods.WindowFromPoint(cursor) != entry.BookmarkHwnd;
+
+            if (triggerMode == BookmarkTriggerMode.Click)
+            {
+                if (!isBookmarkTopmost && !isMouseDown && occluded && IsCursorOnBookmarkScreenEdge(entry, cursor))
+                {
+                    NativeMethods.SetWindowPos(
+                        entry.BookmarkHwnd,
+                        IntPtr.Zero,
+                        0, 0, 0, 0,
+                        NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+                }
+                continue;
+            }
 
             var bounds = new NativeMethods.RECT
             {
@@ -241,7 +255,9 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 Right = entry.X + entry.Width,
                 Bottom = entry.Y + entry.Height
             };
-            bool cursorInside = bounds.Contains(cursor);
+            bool cursorInside = occluded
+                ? IsCursorOnBookmarkScreenEdge(entry, cursor)
+                : bounds.Contains(cursor);
 
             if (!cursorInside)
             {
@@ -279,11 +295,51 @@ internal sealed class EdgeBookmarkManager : IDisposable
         return triggered;
     }
 
+    private static bool IsCursorOnBookmarkScreenEdge(BookmarkEntry entry, NativeMethods.POINT cursor)
+    {
+        const int edgeBand = 2;
+        return entry.Edge switch
+        {
+            DockEdge.Left => cursor.X <= entry.X + edgeBand && cursor.Y >= entry.Y && cursor.Y <= entry.Y + entry.Height,
+            DockEdge.Right => cursor.X >= entry.X + entry.Width - edgeBand && cursor.Y >= entry.Y && cursor.Y <= entry.Y + entry.Height,
+            DockEdge.Top => cursor.Y <= entry.Y + edgeBand && cursor.X >= entry.X && cursor.X <= entry.X + entry.Width,
+            DockEdge.Bottom => cursor.Y >= entry.Y + entry.Height - edgeBand && cursor.X >= entry.X && cursor.X <= entry.X + entry.Width,
+            _ => false
+        };
+    }
+
+    public void ApplyTopmostState(bool isTopmost)
+    {
+        foreach (var entry in _entries.Values)
+        {
+            if (entry.BookmarkHwnd == IntPtr.Zero || !NativeMethods.IsWindow(entry.BookmarkHwnd))
+                continue;
+
+            if (entry.IsShown || entry.AppliedTopmost != isTopmost)
+            {
+                ApplyBookmarkZOrder(entry, isTopmost);
+            }
+        }
+    }
+
+    private static void ApplyBookmarkZOrder(BookmarkEntry entry, bool isTopmost)
+    {
+        IntPtr insertAfter = isTopmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST;
+        const uint flags = NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING;
+        NativeMethods.SetWindowPos(entry.BookmarkHwnd, insertAfter, 0, 0, 0, 0, flags);
+        if (entry.TooltipHwnd != IntPtr.Zero && NativeMethods.IsWindow(entry.TooltipHwnd))
+        {
+            NativeMethods.SetWindowPos(entry.TooltipHwnd, insertAfter, 0, 0, 0, 0, flags);
+        }
+        entry.AppliedTopmost = isTopmost;
+    }
+
     public void SyncBookmarks(
         IReadOnlyList<BookmarkRenderRequest> requests,
         PersonalizationSettings personalization,
         bool isPaused,
-        IntPtr activeFullscreenMonitor)
+        IntPtr activeFullscreenMonitor,
+        bool isBookmarkTopmost = true)
     {
         if (isPaused || requests.Count == 0)
         {
@@ -325,7 +381,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
         var groups = visibleRequests.GroupBy(r => (r.MonitorHandle, r.Edge));
         foreach (var group in groups)
         {
-            LayoutAndRenderGroup(group.Key.MonitorHandle, group.Key.Edge, group.ToList(), isDark, (accentR, accentG, accentB));
+            LayoutAndRenderGroup(group.Key.MonitorHandle, group.Key.Edge, group.ToList(), isDark, (accentR, accentG, accentB), isBookmarkTopmost);
         }
     }
 
@@ -334,7 +390,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
         DockEdge edge,
         List<BookmarkRenderRequest> items,
         bool isDark,
-        (byte R, byte G, byte B) themeAccent)
+        (byte R, byte G, byte B) themeAccent,
+        bool isBookmarkTopmost)
     {
         var areas = NativeMethods.GetMonitorAreas(monitorHandle);
         if (areas == null) return;
@@ -437,7 +494,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
                     continue;
             }
 
-            ApplyBookmarkEntry(req, x, y, pw, ph, scale, isDark, themeAccent);
+            ApplyBookmarkEntry(req, x, y, pw, ph, scale, isDark, themeAccent, isBookmarkTopmost);
         }
     }
 
@@ -507,18 +564,20 @@ internal sealed class EdgeBookmarkManager : IDisposable
         int height,
         double scale,
         bool isDark,
-        (byte R, byte G, byte B) themeAccent)
+        (byte R, byte G, byte B) themeAccent,
+        bool isBookmarkTopmost)
     {
         if (!_entries.TryGetValue(req.TargetHwnd, out var entry))
         {
-            IntPtr bmHwnd = CreateBookmarkWindow();
+            IntPtr bmHwnd = CreateBookmarkWindow(isBookmarkTopmost);
             if (bmHwnd == IntPtr.Zero) return;
-            IntPtr tipHwnd = CreateTooltipWindow(bmHwnd);
+            IntPtr tipHwnd = CreateTooltipWindow(bmHwnd, isBookmarkTopmost);
             entry = new BookmarkEntry
             {
                 TargetHwnd = req.TargetHwnd,
                 BookmarkHwnd = bmHwnd,
-                TooltipHwnd = tipHwnd
+                TooltipHwnd = tipHwnd,
+                AppliedTopmost = isBookmarkTopmost
             };
             _entries[req.TargetHwnd] = entry;
             s_hwndToManager[bmHwnd] = this;
@@ -578,9 +637,9 @@ internal sealed class EdgeBookmarkManager : IDisposable
         {
             NativeMethods.SetWindowPos(
                 entry.BookmarkHwnd,
-                NativeMethods.HWND_TOPMOST,
+                IntPtr.Zero,
                 x, y, 0, 0,
-                NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
             entry.X = x;
             entry.Y = y;
         }
@@ -594,12 +653,12 @@ internal sealed class EdgeBookmarkManager : IDisposable
         if (!entry.IsShown)
         {
             NativeMethods.ShowWindow(entry.BookmarkHwnd, NativeMethods.SW_SHOWNOACTIVATE);
-            NativeMethods.SetWindowPos(
-                entry.BookmarkHwnd,
-                NativeMethods.HWND_TOPMOST,
-                0, 0, 0, 0,
-                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+            ApplyBookmarkZOrder(entry, isBookmarkTopmost);
             entry.IsShown = true;
+        }
+        else if (entry.AppliedTopmost != isBookmarkTopmost)
+        {
+            ApplyBookmarkZOrder(entry, isBookmarkTopmost);
         }
     }
 
@@ -643,14 +702,14 @@ internal sealed class EdgeBookmarkManager : IDisposable
         return (softBgR, softBgG, softBgB, txtR, txtG, txtB, barR, barG, barB);
     }
 
-    private static IntPtr CreateBookmarkWindow()
+    private static IntPtr CreateBookmarkWindow(bool isTopmost)
     {
         IntPtr hInst = NativeMethods.GetModuleHandleW(null);
         uint exStyle = (uint)(
             NativeMethods.WS_EX_LAYERED |
             NativeMethods.WS_EX_TOOLWINDOW |
             NativeMethods.WS_EX_NOACTIVATE |
-            NativeMethods.WS_EX_TOPMOST);
+            (isTopmost ? NativeMethods.WS_EX_TOPMOST : 0));
 
         return NativeMethods.CreateWindowExW(
             exStyle,
@@ -664,7 +723,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
             IntPtr.Zero);
     }
 
-    private static IntPtr CreateTooltipWindow(IntPtr ownerBookmarkHwnd)
+    private static IntPtr CreateTooltipWindow(IntPtr ownerBookmarkHwnd, bool isTopmost)
     {
         const uint TTS_ALWAYSTIP = 0x01;
         const uint TTS_NOPREFIX = 0x02;
@@ -674,7 +733,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
         IntPtr hInst = NativeMethods.GetModuleHandleW(null);
         IntPtr tip = NativeMethods.CreateWindowExW(
-            (uint)(NativeMethods.WS_EX_TOPMOST | NativeMethods.WS_EX_NOACTIVATE),
+            (uint)(NativeMethods.WS_EX_NOACTIVATE | (isTopmost ? NativeMethods.WS_EX_TOPMOST : 0)),
             "tooltips_class32",
             "",
             NativeMethods.WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,

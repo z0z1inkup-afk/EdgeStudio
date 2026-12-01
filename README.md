@@ -13,7 +13,7 @@
 > [!IMPORTANT]
 > **免费声明与防盗卖提示**：本软件由作者 **[1inkup](https://space.bilibili.com/482191845)** 独立开发并**永久完全免费开源分享**，未授权任何网店、个人或平台收费售卖、付费代装或捆绑引流。若你通过闲鱼、淘宝、拼多多等渠道付费购得本软件，请直接截取软件内置声明界面申请**全额仅退款**并举报卖家！
 
-- **[下载最新版 v3.1.2](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)**  |  **[查看完整更新日志 (CHANGELOG)](./CHANGELOG.md)**
+- **[下载最新版 v3.2.0](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)**  |  **[查看完整更新日志 (CHANGELOG)](./CHANGELOG.md)**
 
 ---
 
@@ -21,7 +21,7 @@
 
 普通用户**无需编译源码，也无需安装任何 `.NET` 运行库**：
 
-1. 前往本仓库右侧 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载最新免安装压缩包 **`EdgeStudio_v3.1.2_win-x64_portable.zip`**；
+1. 前往本仓库右侧 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载最新免安装压缩包 **`EdgeStudio_v3.2.0_win-x64_portable.zip`**；
 2. 将压缩包**完整解压**到任意文件夹（请勿直接在压缩软件预览窗口内双击）；
 3. 双击运行 **`EdgeStudio.exe`** 即可打开主工作台（支持 64 位 Windows 10 `1809+` 及 Windows 11）。
 
@@ -52,6 +52,10 @@
 ### 5. 全屏游戏沉浸全隐 & 桌面空白双击快捷操控
 - **全屏游戏零干扰**：开启「全屏游戏/视频时全部隐藏」后，检测到无边框全屏游戏或全屏视频时自动彻底隐藏同屏贴边窗口、边缘书签与系统任务栏，切出瞬时恢复。
 - **桌面空白处双击**：支持双击桌面壁纸空白处一键唤出/收起贴边软件（基于桌面 `SysListView32` 选中态检测，双击桌面图标绝不误触）。
+
+### 6. 应用内自动检测更新与一键在线升级
+- **静默感知 & 一键更新**：启动后每 24 小时后台静默检查一次 GitHub Releases 新版（也可点击主界面顶部版本徽章手动检测），弹窗内直接展示更新日志、下载进度与实时网速。
+- **镜像加速 & 安全回滚**：支持 **GitHub 直连** 与 **国内加速镜像** 切换，强制校验 **SHA-256** 完整性；升级前自动无损还原贴边窗口与托盘图标，替换失败自动回滚旧版且个人配置（`%LocalAppData%\EdgeStudio\config.json`）零丢失。
 
 ---
 
@@ -89,6 +93,10 @@ EdgeStudio/
 │   ├── DesktopDoubleClickWatcher.cs # 桌面空白双击检测与桌面图标防误触
 │   ├── MainWindow.xaml(.cs)         # 单列表工作台界面与个性化控制中心
 │   ├── TrayFlyoutWindow.xaml(.cs)   # 任务栏托盘右键毛玻璃 Bento 控制面板
+│   ├── UpdateService.cs             # GitHub Releases 检测、SHA-256 校验与原地自更新引擎
+│   ├── UpdateDialog.cs              # 软件内检查更新与下载安装弹窗
+│   ├── UIEffects/                   # MD3 超椭圆表面、泊松圆盘粒子场与统一设置组件库
+│   ├── Assets/                      # 品牌 3D 磨砂玻璃插画资源
 │   └── ...                          # 个性化弹窗、无痕验证、全局热键与原生 Win32 互操作
 ├── LICENSE                          # MIT 开源许可与附加诚信声明
 └── README.md                        # 项目说明文档
@@ -103,7 +111,7 @@ EdgeStudio/
 # 1. 本地编译并输出到 .\app 与根目录启动器
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
 
-# 2. 打包零依赖全自包含免安装发布版（输出至 .\release\EdgeStudio_v3.1.2_win-x64_portable.zip）
+# 2. 打包零依赖全自包含免安装发布版（输出至 .\release\EdgeStudio_v3.2.0_win-x64_portable.zip）
 powershell -ExecutionPolicy Bypass -File .\src\package.ps1
 ```
 

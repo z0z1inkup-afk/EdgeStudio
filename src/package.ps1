@@ -3,13 +3,21 @@
 $rootDir    = Split-Path -Parent $PSScriptRoot
 $srcDir     = $PSScriptRoot
 $releaseDir = Join-Path $rootDir "release"
+
+[xml]$csproj = Get-Content (Join-Path $srcDir "EdgeStudio.csproj") -Encoding UTF8
+$appVersion = $csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+if ([string]::IsNullOrWhiteSpace($appVersion)) {
+    throw "Could not read <Version> from EdgeStudio.csproj"
+}
+$appVersion = $appVersion.Trim()
+
 $stageRoot  = Join-Path $env:TEMP ("EdgeStudio_PkgStage_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 $pkgFolder  = Join-Path $stageRoot "EdgeStudio"
 $pkgAppDir  = Join-Path $pkgFolder "app"
-$zipPath    = Join-Path $releaseDir "EdgeStudio_v3.1.2_win-x64_portable.zip"
+$zipPath    = Join-Path $releaseDir "EdgeStudio_v${appVersion}_win-x64_portable.zip"
 
 try {
-    Write-Host "[1/5] Preparing clean staging directory..."
+    Write-Host "[1/5] Preparing clean staging directory for v${appVersion}..."
     New-Item -ItemType Directory -Path $pkgAppDir -Force | Out-Null
     New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
 
@@ -41,12 +49,13 @@ try {
 
     $userReadme = @"
 ====================================================================
-  EdgeStudio · 窗口贴边隐藏、边缘书签与个性化桌面工作台 (v3.1.2)
+  EdgeStudio · 窗口贴边隐藏、边缘书签与个性化桌面工作台 (v${appVersion})
 ====================================================================
 
 【作者与官方免费声明】
 • 软件作者：1inkup
 • B 站官方主页：https://space.bilibili.com/482191845
+• GitHub 开源仓库：https://github.com/z0z1inkup-afk/EdgeStudio
 • 重要声明：本软件永久完全免费公开分享，严禁任何形式盗卖！
   若你通过闲鱼、淘宝、拼多多等任何渠道付费购买获得本软件，请打开软
   件截取首次启动声明界面作为凭证，直接向平台申请全额退款并举报卖家！
@@ -65,16 +74,18 @@ try {
 • 窗口四边丝滑贴边 & 边缘书签：在右侧主列表打开软件贴边开关即可收纳
   至屏幕左/右/上/下边缘；启用「边缘书签标签」后，隐藏态自动生成抗锯
   齿书签（默认顶端对齐并自动提取软件主色调），支持悬停防误触延迟或左
-  键点击唤出，多窗同边自动错开防重叠。
+  键点击唤出，多窗同边自动错开防重叠；支持配置「允许被其他窗口遮挡」。
 • 单窗口钉在最前端：点击行内「置顶」按钮或按 Ctrl+Alt+T 置顶任意窗
   口，支持自定义穿透彩色高亮描边。
 • 任务栏 + 托盘图标一键隐身与深度隐藏（已全面支持 Win10 与 Win11）：
   行内点击眼睛图标可一键同步隐藏或恢复该软件的任务栏与托盘图标；也可
-  在左侧「托盘图标深度隐藏 -> 管理」勾选软件或点击「一键恢复全部」，支持
+  在左侧「隐藏系统托盘 -> 管理」勾选软件或点击「一键恢复全部」，支持
   密码或九宫格手势保护（程序退出时自动无损还原图标；Win11 折叠区图标
   可先展开一次右下角「^」后刷新）。
 • 个性化与外观中心：支持跟随系统/浅色/深色主题、自定义强调色、亚克
   力/云母材质及书签大小圆角透明度实时预览定制。
+• 软件内检测与一键在线更新：点击主界面顶部栏版本徽章即可检查更新、
+  查看更新日志并一键下载安装新版（支持国内加速镜像与 SHA-256 校验）。
 • 全屏游戏沉浸全隐：全屏游戏/视频时自动彻底隐藏贴边窗口、书签与系统
   任务栏。
 • 默认全局快捷键（均可在界面左下角「快捷键设置...」中修改或清除）：
@@ -90,11 +101,17 @@ try {
     [System.IO.File]::WriteAllText((Join-Path $pkgFolder "使用说明（必读）.txt"), $userReadme, (New-Object System.Text.UTF8Encoding($true)))
 
     Write-Host "[4/5] Running privacy & self-containment verification..."
+    if (-not (Test-Path (Join-Path $pkgFolder "EdgeStudio.exe"))) {
+        throw "Verification failed: root EdgeStudio.exe missing!"
+    }
     if (-not (Test-Path (Join-Path $pkgAppDir "coreclr.dll"))) {
         throw "Verification failed: coreclr.dll missing (package is not self-contained)!"
     }
     if (-not (Test-Path (Join-Path $pkgAppDir "resources.pri"))) {
         throw "Verification failed: resources.pri missing!"
+    }
+    if (-not (Test-Path (Join-Path $pkgAppDir "Assets\brand_hero_3d.png"))) {
+        throw "Verification failed: Assets\brand_hero_3d.png missing!"
     }
     $strayConfigs = @(Get-ChildItem $pkgFolder -Recurse -Filter "config.json" -Force -ErrorAction SilentlyContinue)
     if ($strayConfigs.Count -gt 0) {
@@ -114,7 +131,9 @@ try {
 
     $zipInfo = Get-Item $zipPath
     $sizeMb = [math]::Round($zipInfo.Length / 1MB, 2)
+    $sha256 = (Get-FileHash $zipPath -Algorithm SHA256).Hash
     Write-Host "Package complete: $zipPath ($sizeMb MB)"
+    Write-Host "SHA-256: $sha256"
 }
 finally {
     Remove-Item (Join-Path $srcDir "bin"), (Join-Path $srcDir "obj") -Recurse -Force -ErrorAction SilentlyContinue
