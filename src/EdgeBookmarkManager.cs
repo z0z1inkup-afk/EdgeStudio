@@ -10,13 +10,51 @@ internal sealed record BookmarkRenderRequest(
     DockEdge Edge,
     NativeMethods.RECT WindowRect,
     IntPtr MonitorHandle,
-    BookmarkStyleSettings Style);
+    BookmarkStyleSettings Style,
+    string RuleId = "",
+    int RuleOrder = 0,
+    double? EdgeOffsetPercent = null,
+    int? MiniDockSlotOrder = null,
+    bool IsActiveLocked = false,
+    bool IsPinnedCompare = false,
+    bool HasUnreadPulse = false,
+    long UnreadPulseStartTick = 0,
+    BookmarkSlotState SlotState = BookmarkSlotState.Hidden,
+    string ExePath = "",
+    bool IsWindowPinned = false);
+
+internal enum BookmarkInteractionKind
+{
+    LeftClick,
+    MiddleClick,
+    ContextPinCompare,
+    ContextToggleTopmost,
+    ContextUndock,
+    ContextOpenRuleSettings,
+    DragOffsetChanged,
+    MiniDockOffsetChanged,
+    MiniDockReorder,
+    WheelSwitch,
+    XButtonPeekDown,
+    XButtonPeekUp
+}
+
+internal sealed record BookmarkInteractionEvent(
+    BookmarkInteractionKind Kind,
+    IntPtr TargetHwnd = default,
+    string RuleId = "",
+    double OffsetPercent = 0,
+    List<string>? OrderedRuleIds = null,
+    IntPtr MonitorHandle = default,
+    DockEdge Edge = DockEdge.None,
+    int WheelDeltaSign = 0,
+    List<IntPtr>? AffectedHwnds = null);
 
 /// <summary>
 /// 贴边隐藏「边缘书签」管理器：
-/// - 基于原生 WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW 窗口实现，不抢焦点、不入 Alt+Tab 与任务栏；
-/// - 使用系统原生 gdiplus.dll Flat API 进行 32bpp PARGB 抗锯齿圆角、图标与微软雅黑文字绘制；
-/// - 自动按显示器工作区避让任务栏并执行同边多窗防重叠排布。
+/// - 支持 LiquidEar / LuminousThread / IndexTab / MiniDock / ClassicCapsule 五套形态；
+/// - 基于原生分层窗口 + GDI+ Flat API 渲染，零 Win11 专属 API；
+/// - 支持三段式按需启停插值动画（Idle / Peek / Expanded）、拖拽调位/调序、底座滚轮切窗与原生右键菜单。
 /// </summary>
 internal sealed class EdgeBookmarkManager : IDisposable
 {
@@ -25,12 +63,17 @@ internal sealed class EdgeBookmarkManager : IDisposable
     private static bool s_classRegistered;
     private static readonly Dictionary<IntPtr, EdgeBookmarkManager> s_hwndToManager = [];
     private static NativeMethods.WndProcDelegate? s_wndProcDelegate;
-    private static IntPtr s_gdiplusToken;
-    private static bool s_gdiplusInitialized;
 
     private sealed class BookmarkEntry
     {
         public IntPtr TargetHwnd;
+        public string RuleId = "";
+        public string AppName = "";
+        public uint Pid;
+        public string ProcessName = "";
+        public string ExePath = "";
+        public BookmarkSlotState SlotState = BookmarkSlotState.Hidden;
+        public bool IsWindowPinned;
         public IntPtr BookmarkHwnd;
         public IntPtr TooltipHwnd;
         public string LastTipText = "";
@@ -41,29 +84,104 @@ internal sealed class EdgeBookmarkManager : IDisposable
         public bool IsPressedInside;
         public bool SuppressHoverUntilLeave;
         public long HoverSinceTick;
+        public long LastMouseLeaveTick;
+        public float ExpandProgress;
+        public float AnimStartProgress;
+        public float AnimTargetProgress;
+        public long AnimStartTick;
+        public int AnimDurationMs;
+        public float HoverGlow;
         public DockEdge Edge;
         public IntPtr MonitorHandle;
         public bool? AppliedTopmost;
+        public bool IsPinnedCompare;
+        public int SpanStart;
+        public int SpanEnd;
+        public bool IsDragging;
+        public NativeMethods.POINT DragStartCursor;
+        public int DragStartPos;
+        public double? DragTempPercent;
+        public DockEdge OriginEdge;
+        public DockEdge PreviewEdge;
+        public IntPtr PreviewMonitor;
+        public DockEdge PendingDropEdge;
+        public IntPtr PendingDropMonitor;
+        public int DragAnchorX;
+        public int DragAnchorY;
+        public int DragPreviewX;
+        public int DragPreviewY;
+        public int DragPreviewW;
+        public int DragPreviewH;
+        public BookmarkStyleSettings? LastStyle;
+    }
+
+    private sealed class MiniDockEntry
+    {
+        public (IntPtr MonitorHandle, DockEdge Edge) Key;
+        public IntPtr DockHwnd;
+        public IntPtr BubbleHwnd;
+        public int X, Y, Width, Height;
+        public int BubbleX, BubbleY, BubbleW, BubbleH;
+        public string LastRenderKey = "";
+        public string LastBubbleKey = "";
+        public bool IsShown;
+        public bool BubbleShown;
+        public bool IsHovered;
+        public int HoveredSlotIndex = -1;
+        public int PressedSlotIndex = -1;
+        public bool IsPressedInside;
+        public long LastMouseLeaveTick;
+        public long LastWheelTick;
+        public bool? AppliedTopmost;
+        public double Scale = 1.0;
+        public int SpanStart;
+        public int SpanEnd;
+        public bool IsDraggingSlot;
+        public bool IsDraggingPosition;
+        public bool IsShiftReorderMode;
+        public int DragStartPos;
+        public double? DragTempPercent;
+        public DockEdge OriginEdge;
+        public DockEdge PreviewEdge;
+        public IntPtr PreviewMonitor;
+        public DockEdge PendingDropEdge;
+        public IntPtr PendingDropMonitor;
+        public int DragAnchorX;
+        public int DragAnchorY;
+        public int DragPreviewX;
+        public int DragPreviewY;
+        public int DragPreviewW;
+        public int DragPreviewH;
+        public int DragSourceIndex = -1;
+        public int DragInsertIndex = -1;
+        public NativeMethods.POINT DragStartCursor;
+        public List<BookmarkRenderRequest> CurrentSlots = [];
+        public BookmarkStyleSettings LastStyle = new();
+        public long HoverSinceTick;
+        public int LastHoveredSlotForTimer = -1;
+        public IntPtr SuppressHoverTargetHwnd;
     }
 
     private readonly Dictionary<IntPtr, BookmarkEntry> _entries = [];
-    private readonly Queue<IntPtr> _pendingClickHwnds = [];
-    private readonly object _clickLock = new();
+    private readonly Dictionary<(IntPtr MonitorHandle, DockEdge Edge), MiniDockEntry> _miniDocks = [];
+    private readonly Queue<BookmarkInteractionEvent> _interactions = [];
+    private readonly object _interactLock = new();
+    private bool _contextMenuOpen;
+    private bool _lastIsDark;
+    private (byte R, byte G, byte B) _lastThemeAccent = (37, 99, 235);
+    private IntPtr _contextMenuHwnd;
+    private BookmarkContextMenuModel? _contextMenuModel;
+    private IntPtr _contextMenuTargetHwnd;
+    private string _contextMenuRuleId = "";
+    private int _contextMenuX, _contextMenuY, _contextMenuW, _contextMenuH;
+    private long _contextMenuShownTick;
+
+    public bool IsContextMenuOpen => _contextMenuOpen;
 
     public EdgeBookmarkManager()
     {
-        EnsureGdiPlusInitialized();
+        BookmarkGdiPlus.EnsureInitialized();
         EnsureClassRegistered();
-    }
-
-    private static void EnsureGdiPlusInitialized()
-    {
-        if (s_gdiplusInitialized) return;
-        var input = new GdiPlusStartupInput { GdiplusVersion = 1 };
-        if (GdiplusStartup(out s_gdiplusToken, ref input, IntPtr.Zero) == 0)
-        {
-            s_gdiplusInitialized = true;
-        }
     }
 
     private static void EnsureClassRegistered()
@@ -91,8 +209,170 @@ internal sealed class EdgeBookmarkManager : IDisposable
         return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
+    public bool IsBookmarkWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        if (_contextMenuOpen) return true;
+        return s_hwndToManager.ContainsKey(hwnd);
+    }
+
+    public int GetTopmostDockReserveThicknessPx(IntPtr monitorHandle, DockEdge edge)
+    {
+        if (monitorHandle == IntPtr.Zero || edge == DockEdge.None)
+            return 0;
+
+        bool horiz = edge is DockEdge.Top or DockEdge.Bottom;
+        if (_miniDocks.TryGetValue((monitorHandle, edge), out var dock) &&
+            dock.IsShown &&
+            dock.AppliedTopmost != false)
+        {
+            return horiz ? dock.Height : dock.Width;
+        }
+
+        int maxReserve = 0;
+        foreach (var entry in _entries.Values)
+        {
+            if (entry.IsShown &&
+                entry.MonitorHandle == monitorHandle &&
+                entry.Edge == edge &&
+                entry.AppliedTopmost != false &&
+                entry.IsPinnedCompare)
+            {
+                int thickness = horiz ? entry.Height : entry.Width;
+                if (thickness > maxReserve) maxReserve = thickness;
+            }
+        }
+        return maxReserve;
+    }
+
+    public bool HasActiveAnimation(long nowTick)
+    {
+        foreach (var entry in _entries.Values)
+        {
+            if (entry.IsDragging)
+                return true;
+            if (entry.AnimDurationMs > 0 && Math.Abs(entry.ExpandProgress - entry.AnimTargetProgress) > 0.005f)
+                return true;
+            if (entry.LastMouseLeaveTick > 0 && nowTick - entry.LastMouseLeaveTick <= 1300)
+                return true;
+        }
+        foreach (var dock in _miniDocks.Values)
+        {
+            if (dock.IsDraggingPosition)
+                return true;
+        }
+        return false;
+    }
+
+    private readonly record struct CrossEdgeDragResult(
+        IntPtr TargetMonitor,
+        DockEdge NearestEdge,
+        DockEdge PreviewEdge,
+        bool IsSnapped,
+        int X,
+        int Y,
+        int W,
+        int H,
+        double NearestOffsetPercent);
+
+    private static CrossEdgeDragResult EvaluateCrossEdgeDrag(
+        NativeMethods.POINT cur,
+        int anchorX,
+        int anchorY,
+        DockEdge originEdge,
+        int currentW,
+        int currentH,
+        Func<DockEdge, double, (int Pw, int Ph)> measureForEdge)
+    {
+        IntPtr mon = NativeMethods.MonitorFromPoint(cur, NativeMethods.MONITOR_DEFAULTTONEAREST);
+        var areas = NativeMethods.GetMonitorAreas(mon);
+        if (areas == null)
+        {
+            return new CrossEdgeDragResult(mon, originEdge, originEdge, false, cur.X - anchorX, cur.Y - anchorY, currentW, currentH, 0.5);
+        }
+
+        var work = areas.Value.WorkArea;
+        uint dpi = NativeMethods.GetMonitorDpi(mon);
+        double scale = Math.Max(1.0, dpi / 96.0);
+
+        int dLeft = Math.Max(0, cur.X - work.Left);
+        int dRight = Math.Max(0, work.Right - cur.X);
+        int dTop = Math.Max(0, cur.Y - work.Top);
+        int dBottom = Math.Max(0, work.Bottom - cur.Y);
+
+        int dMin = dLeft;
+        DockEdge nearestEdge = DockEdge.Left;
+        if (dRight < dMin) { dMin = dRight; nearestEdge = DockEdge.Right; }
+        if (dTop < dMin) { dMin = dTop; nearestEdge = DockEdge.Top; }
+        if (dBottom < dMin) { dMin = dBottom; nearestEdge = DockEdge.Bottom; }
+
+        var (snapW, snapH) = measureForEdge(nearestEdge, scale);
+        bool snapHoriz = nearestEdge is DockEdge.Top or DockEdge.Bottom;
+        int edgeMargin = (int)Math.Round(8 * scale);
+        int spanStart = (snapHoriz ? work.Left : work.Top) + edgeMargin;
+        int spanEnd = (snapHoriz ? work.Right : work.Bottom) - edgeMargin;
+        int len = snapHoriz ? snapW : snapH;
+        int avail = Math.Max(1, spanEnd - spanStart - len);
+        int rawPos = (snapHoriz ? cur.X : cur.Y) - len / 2;
+        int clampedPos = Math.Clamp(rawPos, spanStart, spanStart + avail);
+        double nearestPct = Math.Clamp((double)(clampedPos - spanStart) / avail, 0.0, 1.0);
+
+        int snapThreshold = (int)Math.Round(64 * scale);
+        if (dMin <= snapThreshold)
+        {
+            int sx = nearestEdge switch
+            {
+                DockEdge.Left => work.Left,
+                DockEdge.Right => work.Right - snapW,
+                _ => clampedPos
+            };
+            int sy = nearestEdge switch
+            {
+                DockEdge.Top => work.Top,
+                DockEdge.Bottom => work.Bottom - snapH,
+                _ => clampedPos
+            };
+            return new CrossEdgeDragResult(mon, nearestEdge, nearestEdge, true, sx, sy, snapW, snapH, nearestPct);
+        }
+
+        return new CrossEdgeDragResult(
+            mon,
+            nearestEdge,
+            originEdge,
+            false,
+            cur.X - anchorX,
+            cur.Y - anchorY,
+            currentW,
+            currentH,
+            nearestPct);
+    }
+
+    private void EnqueueInteraction(BookmarkInteractionEvent ev)
+    {
+        lock (_interactLock)
+        {
+            _interactions.Enqueue(ev);
+        }
+    }
+
+    public List<BookmarkInteractionEvent> DrainInteractions()
+    {
+        var list = new List<BookmarkInteractionEvent>();
+        lock (_interactLock)
+        {
+            while (_interactions.Count > 0)
+            {
+                list.Add(_interactions.Dequeue());
+            }
+        }
+        return list;
+    }
+
     private IntPtr HandleWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
+        if (_contextMenuHwnd != IntPtr.Zero && hWnd == _contextMenuHwnd)
+            return HandleContextMenuWndProc(hWnd, msg, wParam, lParam);
+
         BookmarkEntry? entry = null;
         foreach (var kv in _entries.Values)
         {
@@ -103,84 +383,824 @@ internal sealed class EdgeBookmarkManager : IDisposable
             }
         }
 
+        if (entry != null)
+            return HandleSingleBookmarkWndProc(entry, hWnd, msg, wParam, lParam);
+
+        MiniDockEntry? dock = null;
+        foreach (var d in _miniDocks.Values)
+        {
+            if (d.DockHwnd == hWnd)
+            {
+                dock = d;
+                break;
+            }
+        }
+
+        if (dock != null)
+            return HandleMiniDockWndProc(dock, hWnd, msg, wParam, lParam);
+
+        return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    private IntPtr HandleSingleBookmarkWndProc(BookmarkEntry entry, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
         switch (msg)
         {
             case NativeMethods.WM_MOUSEACTIVATE:
                 return new IntPtr(NativeMethods.MA_NOACTIVATE);
 
             case NativeMethods.WM_SETCURSOR:
-                if (entry != null)
+                bool useMoveCursor = entry.IsDragging || NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) < 0;
+                IntPtr cursorH = NativeMethods.LoadCursorW(IntPtr.Zero, new IntPtr(useMoveCursor ? NativeMethods.IDC_SIZEALL : NativeMethods.IDC_HAND));
+                if (cursorH != IntPtr.Zero)
                 {
-                    IntPtr hand = NativeMethods.LoadCursorW(IntPtr.Zero, new IntPtr(NativeMethods.IDC_HAND));
-                    if (hand != IntPtr.Zero)
-                    {
-                        NativeMethods.SetCursor(hand);
-                        return new IntPtr(1);
-                    }
+                    NativeMethods.SetCursor(cursorH);
+                    return new IntPtr(1);
                 }
                 break;
 
             case NativeMethods.WM_MOUSEMOVE:
-                if (entry != null)
+                var tme = new NativeMethods.TRACKMOUSEEVENT
                 {
-                    var tme = new NativeMethods.TRACKMOUSEEVENT
-                    {
-                        cbSize = (uint)Marshal.SizeOf<NativeMethods.TRACKMOUSEEVENT>(),
-                        dwFlags = NativeMethods.TME_LEAVE,
-                        hwndTrack = hWnd,
-                        dwHoverTime = 0
-                    };
-                    NativeMethods.TrackMouseEvent(ref tme);
+                    cbSize = (uint)Marshal.SizeOf<NativeMethods.TRACKMOUSEEVENT>(),
+                    dwFlags = NativeMethods.TME_LEAVE,
+                    hwndTrack = hWnd,
+                    dwHoverTime = 0
+                };
+                NativeMethods.TrackMouseEvent(ref tme);
 
-                    if (!entry.IsHovered)
+                if (!entry.IsHovered)
+                {
+                    entry.IsHovered = true;
+                    entry.HoverSinceTick = Environment.TickCount64;
+                    entry.LastMouseLeaveTick = 0;
+                    entry.LastRenderKey = "";
+                }
+
+                if (entry.IsDragging)
+                {
+                    if ((NativeMethods.GetAsyncKeyState(0x1B) & 0x8000) != 0)
                     {
-                        entry.IsHovered = true;
-                        entry.HoverSinceTick = Environment.TickCount64;
+                        entry.IsDragging = false;
+                        entry.IsPressedInside = false;
+                        entry.PreviewEdge = entry.OriginEdge;
+                        entry.DragTempPercent = null;
                         entry.LastRenderKey = "";
+                        NativeMethods.ReleaseCapture();
+                        return IntPtr.Zero;
+                    }
+
+                    NativeMethods.GetCursorPos(out var cur);
+                    var res = EvaluateCrossEdgeDrag(
+                        cur, entry.DragAnchorX, entry.DragAnchorY,
+                        entry.OriginEdge, entry.Width, entry.Height,
+                        (e, sc) =>
+                        {
+                            var style = entry.LastStyle ?? new BookmarkStyleSettings();
+                            var renderer = BookmarkRendererFactory.Get(style.ShapeStyle);
+                            var (lw, lh) = renderer.MeasureIdleSize(new BookmarkRenderContext { DockEdge = e, Scale = sc, Style = style });
+                            return (Math.Max(14, (int)Math.Round(lw * sc)), Math.Max(14, (int)Math.Round(lh * sc)));
+                        });
+
+                    bool needResizeRedraw = res.PreviewEdge != entry.PreviewEdge || res.W != entry.DragPreviewW || res.H != entry.DragPreviewH;
+                    entry.PreviewEdge = res.PreviewEdge;
+                    entry.PreviewMonitor = res.TargetMonitor;
+                    entry.PendingDropEdge = res.NearestEdge;
+                    entry.PendingDropMonitor = res.TargetMonitor;
+                    entry.DragTempPercent = res.NearestOffsetPercent;
+                    entry.DragPreviewX = res.X;
+                    entry.DragPreviewY = res.Y;
+                    entry.DragPreviewW = res.W;
+                    entry.DragPreviewH = res.H;
+
+                    if (needResizeRedraw)
+                    {
+                        entry.LastRenderKey = "";
+                    }
+                    else
+                    {
+                        NativeMethods.SetWindowPos(hWnd, IntPtr.Zero, res.X, res.Y, 0, 0,
+                            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+                        entry.X = res.X;
+                        entry.Y = res.Y;
                     }
                 }
                 return IntPtr.Zero;
 
             case NativeMethods.WM_MOUSELEAVE:
-                if (entry != null)
+                if (!entry.IsDragging)
                 {
                     entry.IsHovered = false;
                     entry.IsPressedInside = false;
                     entry.SuppressHoverUntilLeave = false;
                     entry.HoverSinceTick = 0;
+                    entry.LastMouseLeaveTick = Environment.TickCount64;
                     entry.LastRenderKey = "";
                 }
                 return IntPtr.Zero;
 
             case NativeMethods.WM_LBUTTONDOWN:
-                if (entry != null)
+                NativeMethods.GetCursorPos(out entry.DragStartCursor);
+                entry.DragStartPos = entry.Edge is DockEdge.Top or DockEdge.Bottom ? entry.X : entry.Y;
+                if (NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) < 0)
+                {
+                    entry.IsDragging = true;
+                    entry.IsPressedInside = false;
+                    entry.OriginEdge = entry.Edge;
+                    entry.PreviewEdge = entry.Edge;
+                    entry.PreviewMonitor = entry.MonitorHandle;
+                    entry.PendingDropEdge = entry.Edge;
+                    entry.PendingDropMonitor = entry.MonitorHandle;
+                    entry.DragAnchorX = Math.Clamp(entry.DragStartCursor.X - entry.X, 0, Math.Max(1, entry.Width));
+                    entry.DragAnchorY = Math.Clamp(entry.DragStartCursor.Y - entry.Y, 0, Math.Max(1, entry.Height));
+                    entry.DragPreviewX = entry.X;
+                    entry.DragPreviewY = entry.Y;
+                    entry.DragPreviewW = entry.Width;
+                    entry.DragPreviewH = entry.Height;
+                    entry.LastRenderKey = "";
+                    NativeMethods.SetCapture(hWnd);
+                }
+                else
                 {
                     entry.IsPressedInside = true;
+                    entry.IsDragging = false;
                 }
                 return IntPtr.Zero;
 
             case NativeMethods.WM_LBUTTONUP:
-                if (entry != null)
+                bool wasPressed = entry.IsPressedInside;
+                bool wasDragging = entry.IsDragging;
+                entry.IsPressedInside = false;
+                entry.IsDragging = false;
+                if (wasDragging)
                 {
-                    bool wasPressed = entry.IsPressedInside;
-                    entry.IsPressedInside = false;
-                    if (wasPressed && NativeMethods.GetClientRect(hWnd, out var rc))
-                    {
-                        int lx = unchecked((short)(lParam.ToInt64() & 0xFFFF));
-                        int ly = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
-                        if (lx >= rc.Left && lx <= rc.Right && ly >= rc.Top && ly <= rc.Bottom)
+                    NativeMethods.ReleaseCapture();
+                    NativeMethods.GetCursorPos(out var dropCur);
+                    var dropRes = EvaluateCrossEdgeDrag(
+                        dropCur, entry.DragAnchorX, entry.DragAnchorY,
+                        entry.OriginEdge, entry.Width, entry.Height,
+                        (e, sc) =>
                         {
-                            lock (_clickLock)
-                            {
-                                _pendingClickHwnds.Enqueue(entry.TargetHwnd);
-                            }
+                            var style = entry.LastStyle ?? new BookmarkStyleSettings();
+                            var renderer = BookmarkRendererFactory.Get(style.ShapeStyle);
+                            var (lw, lh) = renderer.MeasureIdleSize(new BookmarkRenderContext { DockEdge = e, Scale = sc, Style = style });
+                            return (Math.Max(14, (int)Math.Round(lw * sc)), Math.Max(14, (int)Math.Round(lh * sc)));
+                        });
+
+                    entry.LastRenderKey = "";
+                    entry.DragTempPercent = null;
+                    EnqueueInteraction(new BookmarkInteractionEvent(
+                        BookmarkInteractionKind.DragOffsetChanged,
+                        TargetHwnd: entry.TargetHwnd,
+                        RuleId: entry.RuleId,
+                        OffsetPercent: dropRes.NearestOffsetPercent,
+                        MonitorHandle: dropRes.TargetMonitor,
+                        Edge: dropRes.NearestEdge));
+                }
+                else if (wasPressed && NativeMethods.GetClientRect(hWnd, out var rc))
+                {
+                    int lx = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+                    int ly = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+                    if (lx >= rc.Left && lx <= rc.Right && ly >= rc.Top && ly <= rc.Bottom)
+                    {
+                        EnqueueInteraction(new BookmarkInteractionEvent(BookmarkInteractionKind.LeftClick, TargetHwnd: entry.TargetHwnd));
+                    }
+                }
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_CAPTURECHANGED:
+                entry.IsPressedInside = false;
+                if (entry.IsDragging)
+                {
+                    entry.IsDragging = false;
+                    entry.PreviewEdge = entry.OriginEdge;
+                    entry.DragTempPercent = null;
+                    entry.LastRenderKey = "";
+                }
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_MBUTTONUP:
+                EnqueueInteraction(new BookmarkInteractionEvent(BookmarkInteractionKind.MiddleClick, TargetHwnd: entry.TargetHwnd));
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_RBUTTONUP:
+                NativeMethods.GetCursorPos(out var rpt);
+                ShowContextMenu(
+                    rpt,
+                    entry.TargetHwnd,
+                    entry.RuleId,
+                    entry.AppName,
+                    entry.Pid,
+                    entry.ProcessName,
+                    entry.ExePath,
+                    entry.SlotState,
+                    entry.IsPinnedCompare,
+                    entry.IsWindowPinned);
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_XBUTTONDOWN:
+                EnqueueInteraction(new BookmarkInteractionEvent(BookmarkInteractionKind.XButtonPeekDown, TargetHwnd: entry.TargetHwnd));
+                return new IntPtr(1);
+
+            case NativeMethods.WM_XBUTTONUP:
+                EnqueueInteraction(new BookmarkInteractionEvent(BookmarkInteractionKind.XButtonPeekUp, TargetHwnd: entry.TargetHwnd));
+                return new IntPtr(1);
+        }
+
+        return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    private IntPtr HandleMiniDockWndProc(MiniDockEntry dock, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        switch (msg)
+        {
+            case NativeMethods.WM_MOUSEACTIVATE:
+                return new IntPtr(NativeMethods.MA_NOACTIVATE);
+
+            case NativeMethods.WM_SETCURSOR:
+                bool useMove = dock.IsDraggingPosition || NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) < 0;
+                IntPtr dockCursor = NativeMethods.LoadCursorW(IntPtr.Zero, new IntPtr(useMove ? NativeMethods.IDC_SIZEALL : NativeMethods.IDC_HAND));
+                if (dockCursor != IntPtr.Zero)
+                {
+                    NativeMethods.SetCursor(dockCursor);
+                    return new IntPtr(1);
+                }
+                break;
+
+            case NativeMethods.WM_MOUSEMOVE:
+                var tme = new NativeMethods.TRACKMOUSEEVENT
+                {
+                    cbSize = (uint)Marshal.SizeOf<NativeMethods.TRACKMOUSEEVENT>(),
+                    dwFlags = NativeMethods.TME_LEAVE,
+                    hwndTrack = hWnd,
+                    dwHoverTime = 0
+                };
+                NativeMethods.TrackMouseEvent(ref tme);
+
+                int lx = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+                int ly = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+                int slotIdx = HitTestMiniDockSlot(dock, lx, ly);
+
+                if (!dock.IsHovered || dock.HoveredSlotIndex != slotIdx)
+                {
+                    dock.IsHovered = true;
+                    dock.HoveredSlotIndex = slotIdx;
+                    dock.LastMouseLeaveTick = 0;
+                    dock.LastRenderKey = "";
+                }
+
+                if (dock.IsDraggingPosition)
+                {
+                    if ((NativeMethods.GetAsyncKeyState(0x1B) & 0x8000) != 0)
+                    {
+                        dock.IsDraggingPosition = false;
+                        dock.PreviewEdge = dock.OriginEdge;
+                        dock.DragTempPercent = null;
+                        dock.LastRenderKey = "";
+                        NativeMethods.ReleaseCapture();
+                        return IntPtr.Zero;
+                    }
+
+                    NativeMethods.GetCursorPos(out var cur);
+                    int slotCount = Math.Max(1, dock.CurrentSlots.Count);
+                    var res = EvaluateCrossEdgeDrag(
+                        cur, dock.DragAnchorX, dock.DragAnchorY,
+                        dock.OriginEdge, dock.Width, dock.Height,
+                        (e, sc) => MeasureMiniDockPx(e, slotCount, sc, dock.LastStyle));
+
+                    bool needResizeRedraw = res.PreviewEdge != dock.PreviewEdge || res.W != dock.DragPreviewW || res.H != dock.DragPreviewH;
+                    dock.PreviewEdge = res.PreviewEdge;
+                    dock.PreviewMonitor = res.TargetMonitor;
+                    dock.PendingDropEdge = res.NearestEdge;
+                    dock.PendingDropMonitor = res.TargetMonitor;
+                    dock.DragTempPercent = res.NearestOffsetPercent;
+                    dock.DragPreviewX = res.X;
+                    dock.DragPreviewY = res.Y;
+                    dock.DragPreviewW = res.W;
+                    dock.DragPreviewH = res.H;
+
+                    if (needResizeRedraw)
+                    {
+                        dock.LastRenderKey = "";
+                    }
+                    else
+                    {
+                        NativeMethods.SetWindowPos(hWnd, IntPtr.Zero, res.X, res.Y, 0, 0,
+                            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+                        dock.X = res.X;
+                        dock.Y = res.Y;
+                    }
+                }
+                else if (dock.IsShiftReorderMode && dock.PressedSlotIndex >= 0)
+                {
+                    NativeMethods.GetCursorPos(out var cur);
+                    bool horiz = dock.Key.Edge is DockEdge.Top or DockEdge.Bottom;
+                    int delta = horiz ? (cur.X - dock.DragStartCursor.X) : (cur.Y - dock.DragStartCursor.Y);
+                    if (!dock.IsDraggingSlot && Math.Abs(delta) >= 6)
+                    {
+                        dock.IsDraggingSlot = true;
+                        dock.DragSourceIndex = dock.PressedSlotIndex;
+                        NativeMethods.SetCapture(hWnd);
+                    }
+                    if (dock.IsDraggingSlot)
+                    {
+                        int insertIdx = HitTestMiniDockInsertIndex(dock, lx, ly);
+                        if (dock.DragInsertIndex != insertIdx)
+                        {
+                            dock.DragInsertIndex = insertIdx;
+                            dock.LastRenderKey = "";
                         }
                     }
                 }
                 return IntPtr.Zero;
+
+            case NativeMethods.WM_MOUSELEAVE:
+                if (!dock.IsDraggingSlot && !dock.IsDraggingPosition)
+                {
+                    dock.IsHovered = false;
+                    dock.HoveredSlotIndex = -1;
+                    dock.IsPressedInside = false;
+                    dock.PressedSlotIndex = -1;
+                    dock.IsShiftReorderMode = false;
+                    dock.HoverSinceTick = 0;
+                    dock.LastHoveredSlotForTimer = -1;
+                    dock.SuppressHoverTargetHwnd = IntPtr.Zero;
+                    dock.LastMouseLeaveTick = Environment.TickCount64;
+                    dock.LastRenderKey = "";
+                }
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_LBUTTONDOWN:
+                int dx = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+                int dy = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+                int hitSlot = HitTestMiniDockSlot(dock, dx, dy);
+                NativeMethods.GetCursorPos(out dock.DragStartCursor);
+                dock.DragStartPos = dock.Key.Edge is DockEdge.Top or DockEdge.Bottom ? dock.X : dock.Y;
+
+                if (NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) < 0)
+                {
+                    dock.IsDraggingPosition = true;
+                    dock.IsPressedInside = false;
+                    dock.IsShiftReorderMode = false;
+                    dock.IsDraggingSlot = false;
+                    dock.OriginEdge = dock.Key.Edge;
+                    dock.PreviewEdge = dock.Key.Edge;
+                    dock.PreviewMonitor = dock.Key.MonitorHandle;
+                    dock.PendingDropEdge = dock.Key.Edge;
+                    dock.PendingDropMonitor = dock.Key.MonitorHandle;
+                    dock.DragAnchorX = Math.Clamp(dock.DragStartCursor.X - dock.X, 0, Math.Max(1, dock.Width));
+                    dock.DragAnchorY = Math.Clamp(dock.DragStartCursor.Y - dock.Y, 0, Math.Max(1, dock.Height));
+                    dock.DragPreviewX = dock.X;
+                    dock.DragPreviewY = dock.Y;
+                    dock.DragPreviewW = dock.Width;
+                    dock.DragPreviewH = dock.Height;
+                    dock.LastRenderKey = "";
+                    if (dock.BubbleShown && dock.BubbleHwnd != IntPtr.Zero)
+                    {
+                        NativeMethods.ShowWindow(dock.BubbleHwnd, NativeMethods.SW_HIDE);
+                        dock.BubbleShown = false;
+                    }
+                    NativeMethods.SetCapture(hWnd);
+                }
+                else if (NativeMethods.GetKeyState(NativeMethods.VK_SHIFT) < 0)
+                {
+                    dock.IsShiftReorderMode = true;
+                    dock.IsPressedInside = false;
+                    dock.IsDraggingPosition = false;
+                    dock.PressedSlotIndex = hitSlot;
+                    dock.IsDraggingSlot = false;
+                    dock.DragSourceIndex = -1;
+                    dock.DragInsertIndex = -1;
+                }
+                else
+                {
+                    dock.IsPressedInside = true;
+                    dock.IsDraggingPosition = false;
+                    dock.IsShiftReorderMode = false;
+                    dock.PressedSlotIndex = hitSlot;
+                    dock.IsDraggingSlot = false;
+                    dock.DragSourceIndex = -1;
+                    dock.DragInsertIndex = -1;
+                }
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_LBUTTONUP:
+                bool wasPressed = dock.IsPressedInside;
+                bool wasDragPos = dock.IsDraggingPosition;
+                bool wasDragging = dock.IsDraggingSlot;
+                int srcIdx = dock.DragSourceIndex;
+                int insIdx = dock.DragInsertIndex;
+                dock.IsPressedInside = false;
+                dock.IsDraggingPosition = false;
+                dock.IsShiftReorderMode = false;
+                dock.IsDraggingSlot = false;
+                dock.DragSourceIndex = -1;
+                dock.DragInsertIndex = -1;
+                dock.LastRenderKey = "";
+
+                if (wasDragPos)
+                {
+                    NativeMethods.ReleaseCapture();
+                    NativeMethods.GetCursorPos(out var dropCur);
+                    int slotCount = Math.Max(1, dock.CurrentSlots.Count);
+                    var dropRes = EvaluateCrossEdgeDrag(
+                        dropCur, dock.DragAnchorX, dock.DragAnchorY,
+                        dock.OriginEdge, dock.Width, dock.Height,
+                        (e, sc) => MeasureMiniDockPx(e, slotCount, sc, dock.LastStyle));
+
+                    var affectedHwnds = dock.CurrentSlots.Select(s => s.TargetHwnd).ToList();
+                    var ruleIds = dock.CurrentSlots.Select(s => s.RuleId).Where(id => !string.IsNullOrEmpty(id)).ToList();
+                    dock.DragTempPercent = null;
+                    EnqueueInteraction(new BookmarkInteractionEvent(
+                        BookmarkInteractionKind.MiniDockOffsetChanged,
+                        OffsetPercent: dropRes.NearestOffsetPercent,
+                        OrderedRuleIds: ruleIds,
+                        MonitorHandle: dropRes.TargetMonitor,
+                        Edge: dropRes.NearestEdge,
+                        AffectedHwnds: affectedHwnds));
+                }
+                else if (wasDragging)
+                {
+                    NativeMethods.ReleaseCapture();
+                    if (srcIdx >= 0 && srcIdx < dock.CurrentSlots.Count && insIdx >= 0 && insIdx <= dock.CurrentSlots.Count)
+                    {
+                        var reordered = new List<BookmarkRenderRequest>(dock.CurrentSlots);
+                        var moved = reordered[srcIdx];
+                        reordered.RemoveAt(srcIdx);
+                        int targetIdx = insIdx > srcIdx ? insIdx - 1 : insIdx;
+                        targetIdx = Math.Clamp(targetIdx, 0, reordered.Count);
+                        reordered.Insert(targetIdx, moved);
+                        var ruleIds = reordered.Select(r => r.RuleId).Where(id => !string.IsNullOrEmpty(id)).ToList();
+                        if (ruleIds.Count > 0)
+                        {
+                            EnqueueInteraction(new BookmarkInteractionEvent(
+                                BookmarkInteractionKind.MiniDockReorder,
+                                OrderedRuleIds: ruleIds,
+                                MonitorHandle: dock.Key.MonitorHandle,
+                                Edge: dock.Key.Edge));
+                        }
+                    }
+                }
+                else if (wasPressed)
+                {
+                    int ux = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+                    int uy = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+                    int hit = HitTestMiniDockSlot(dock, ux, uy);
+                    if (hit >= 0 && hit < dock.CurrentSlots.Count)
+                    {
+                        EnqueueInteraction(new BookmarkInteractionEvent(
+                            BookmarkInteractionKind.LeftClick,
+                            TargetHwnd: dock.CurrentSlots[hit].TargetHwnd));
+                    }
+                }
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_CAPTURECHANGED:
+                dock.IsPressedInside = false;
+                dock.IsShiftReorderMode = false;
+                if (dock.IsDraggingPosition || dock.IsDraggingSlot)
+                {
+                    dock.IsDraggingPosition = false;
+                    dock.IsDraggingSlot = false;
+                    dock.PreviewEdge = dock.OriginEdge;
+                    dock.DragTempPercent = null;
+                    dock.LastRenderKey = "";
+                }
+                dock.DragSourceIndex = -1;
+                dock.DragInsertIndex = -1;
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_MBUTTONUP:
+                int mx = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+                int my = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+                int mHit = HitTestMiniDockSlot(dock, mx, my);
+                if (mHit >= 0 && mHit < dock.CurrentSlots.Count)
+                {
+                    EnqueueInteraction(new BookmarkInteractionEvent(
+                        BookmarkInteractionKind.MiddleClick,
+                        TargetHwnd: dock.CurrentSlots[mHit].TargetHwnd));
+                }
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_RBUTTONUP:
+                int rx = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+                int ry = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+                int rHit = HitTestMiniDockSlot(dock, rx, ry);
+                if (rHit >= 0 && rHit < dock.CurrentSlots.Count)
+                {
+                    var slotReq = dock.CurrentSlots[rHit];
+                    NativeMethods.GetCursorPos(out var rpt);
+                    ShowContextMenu(
+                        rpt,
+                        slotReq.TargetHwnd,
+                        slotReq.RuleId,
+                        slotReq.AppName,
+                        slotReq.Pid,
+                        slotReq.ProcessName,
+                        slotReq.ExePath,
+                        slotReq.SlotState,
+                        slotReq.IsPinnedCompare,
+                        slotReq.IsWindowPinned);
+                }
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_MOUSEWHEEL:
+                long now = Environment.TickCount64;
+                if (now - dock.LastWheelTick >= 120)
+                {
+                    dock.LastWheelTick = now;
+                    short wheelDelta = unchecked((short)((wParam.ToInt64() >> 16) & 0xFFFF));
+                    int sign = wheelDelta > 0 ? -1 : 1; // 向上滚动切换上一个，向下切换下一个
+                    EnqueueInteraction(new BookmarkInteractionEvent(
+                        BookmarkInteractionKind.WheelSwitch,
+                        MonitorHandle: dock.Key.MonitorHandle,
+                        Edge: dock.Key.Edge,
+                        WheelDeltaSign: sign));
+                }
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_XBUTTONDOWN:
+            case NativeMethods.WM_XBUTTONUP:
+                if (dock.HoveredSlotIndex >= 0 && dock.HoveredSlotIndex < dock.CurrentSlots.Count)
+                {
+                    EnqueueInteraction(new BookmarkInteractionEvent(
+                        msg == NativeMethods.WM_XBUTTONDOWN ? BookmarkInteractionKind.XButtonPeekDown : BookmarkInteractionKind.XButtonPeekUp,
+                        TargetHwnd: dock.CurrentSlots[dock.HoveredSlotIndex].TargetHwnd));
+                    return new IntPtr(1);
+                }
+                break;
         }
 
         return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    private static int HitTestMiniDockSlot(MiniDockEntry dock, int clientX, int clientY)
+    {
+        if (dock.CurrentSlots.Count == 0) return -1;
+        bool horiz = dock.Key.Edge is DockEdge.Top or DockEdge.Bottom;
+        double pos = horiz ? clientX : clientY;
+        var (_, slotExtDip) = MiniDockRenderer.ResolveSlotMetrics(dock.LastStyle, dock.Key.Edge);
+        double pad = MiniDockRenderer.DockPaddingDip * dock.Scale;
+        double step = (slotExtDip + MiniDockRenderer.SlotDividerDip) * dock.Scale;
+        int idx = (int)Math.Floor((pos - pad) / step);
+        return idx >= 0 && idx < dock.CurrentSlots.Count ? idx : -1;
+    }
+
+    private static int HitTestMiniDockInsertIndex(MiniDockEntry dock, int clientX, int clientY)
+    {
+        if (dock.CurrentSlots.Count == 0) return 0;
+        bool horiz = dock.Key.Edge is DockEdge.Top or DockEdge.Bottom;
+        double pos = horiz ? clientX : clientY;
+        var (_, slotExtDip) = MiniDockRenderer.ResolveSlotMetrics(dock.LastStyle, dock.Key.Edge);
+        double pad = MiniDockRenderer.DockPaddingDip * dock.Scale;
+        double step = (slotExtDip + MiniDockRenderer.SlotDividerDip) * dock.Scale;
+        int idx = (int)Math.Round((pos - pad) / step);
+        return Math.Clamp(idx, 0, dock.CurrentSlots.Count);
+    }
+
+    private void ShowContextMenu(
+        NativeMethods.POINT screenPt,
+        IntPtr targetHwnd,
+        string ruleId,
+        string appName,
+        uint pid,
+        string processName,
+        string exePath,
+        BookmarkSlotState slotState,
+        bool isPinnedCompare,
+        bool isWindowTopmost)
+    {
+        CloseContextMenu();
+
+        IntPtr mon = NativeMethods.MonitorFromPoint(screenPt, NativeMethods.MONITOR_DEFAULTTONEAREST);
+        var areas = NativeMethods.GetMonitorAreas(mon);
+        uint dpi = mon != IntPtr.Zero ? NativeMethods.GetMonitorDpi(mon) : 96;
+        double scale = Math.Max(1.0, dpi / 96.0);
+
+        var items = new List<BookmarkContextMenuItem>
+        {
+            new()
+            {
+                Action = BookmarkInteractionKind.ContextPinCompare,
+                Label = "临时钉住对照",
+                Icon = ContextMenuIconKind.Pin,
+                IsChecked = isPinnedCompare
+            },
+            new()
+            {
+                Action = BookmarkInteractionKind.ContextToggleTopmost,
+                Label = "切换窗口置顶",
+                Icon = ContextMenuIconKind.Topmost,
+                IsChecked = isWindowTopmost,
+                IsDisabled = slotState == BookmarkSlotState.TrayResident && !NativeMethods.IsWindow(targetHwnd)
+            }
+        };
+
+        if (!string.IsNullOrEmpty(ruleId))
+        {
+            items.Add(new BookmarkContextMenuItem
+            {
+                Action = BookmarkInteractionKind.ContextOpenRuleSettings,
+                Label = "独立规则设置...",
+                Icon = ContextMenuIconKind.Settings,
+                SeparatorBefore = true
+            });
+        }
+
+        items.Add(new BookmarkContextMenuItem
+        {
+            Action = BookmarkInteractionKind.ContextUndock,
+            Label = "取消贴边隐藏",
+            Icon = ContextMenuIconKind.Undock,
+            IsDanger = true,
+            SeparatorBefore = string.IsNullOrEmpty(ruleId)
+        });
+
+        var visual = AppIconColorExtractor.GetVisual(
+            targetHwnd,
+            pid,
+            processName,
+            string.IsNullOrWhiteSpace(exePath) ? null : exePath);
+
+        var model = new BookmarkContextMenuModel
+        {
+            AppTitle = string.IsNullOrWhiteSpace(appName) ? processName : appName,
+            SlotState = slotState,
+            Visual = visual,
+            IsDarkTheme = _lastIsDark,
+            ThemeAccent = _lastThemeAccent,
+            Scale = scale,
+            HoveredIndex = -1,
+            Items = items
+        };
+
+        var (w, h) = BookmarkContextMenuRenderer.MeasureSizePx(model);
+        int padPx = (int)Math.Round(BookmarkContextMenuRenderer.ShadowPadDip * scale);
+        int x = screenPt.X - padPx;
+        int y = screenPt.Y - padPx;
+
+        if (areas != null)
+        {
+            var work = areas.Value.WorkArea;
+            if (x + w - padPx > work.Right - 4)
+                x = screenPt.X - w + padPx;
+            if (y + h - padPx > work.Bottom - 4)
+                y = screenPt.Y - h + padPx;
+            x = Math.Clamp(x, work.Left - padPx + 4, Math.Max(work.Left - padPx + 4, work.Right - w + padPx - 4));
+            y = Math.Clamp(y, work.Top - padPx + 4, Math.Max(work.Top - padPx + 4, work.Bottom - h + padPx - 4));
+        }
+
+        IntPtr hwnd = CreateBookmarkWindow(isTopmost: true);
+        if (hwnd == IntPtr.Zero) return;
+
+        _contextMenuHwnd = hwnd;
+        _contextMenuModel = model;
+        _contextMenuTargetHwnd = targetHwnd;
+        _contextMenuRuleId = ruleId;
+        _contextMenuX = x;
+        _contextMenuY = y;
+        _contextMenuW = w;
+        _contextMenuH = h;
+        _contextMenuShownTick = Environment.TickCount64;
+        _contextMenuOpen = true;
+        s_hwndToManager[hwnd] = this;
+
+        RenderContextMenu();
+        NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+        NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_TOPMOST,
+            0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+    }
+
+    private void RenderContextMenu()
+    {
+        if (_contextMenuHwnd == IntPtr.Zero || _contextMenuModel == null) return;
+        var model = _contextMenuModel;
+        RenderLayeredBitmap(_contextMenuHwnd, _contextMenuX, _contextMenuY, _contextMenuW, _contextMenuH, g =>
+            BookmarkContextMenuRenderer.Render(g, _contextMenuW, _contextMenuH, model));
+    }
+
+    public void PollContextMenuDismiss(long nowTick)
+    {
+        if (!_contextMenuOpen) return;
+
+        if ((NativeMethods.GetAsyncKeyState(0x1B) & 0x8000) != 0)
+        {
+            CloseContextMenu();
+            return;
+        }
+
+        if (nowTick - _contextMenuShownTick < 140)
+            return;
+
+        bool mouseDown = NativeMethods.IsKeyDown(NativeMethods.VK_LBUTTON) ||
+                         NativeMethods.IsKeyDown(NativeMethods.VK_RBUTTON) ||
+                         NativeMethods.IsKeyDown(0x04);
+        if (!mouseDown) return;
+
+        NativeMethods.GetCursorPos(out var pt);
+        if (pt.X < _contextMenuX || pt.X > _contextMenuX + _contextMenuW ||
+            pt.Y < _contextMenuY || pt.Y > _contextMenuY + _contextMenuH)
+        {
+            CloseContextMenu();
+        }
+    }
+
+    public void CloseContextMenu()
+    {
+        _contextMenuOpen = false;
+        _contextMenuModel = null;
+        if (_contextMenuHwnd != IntPtr.Zero)
+        {
+            s_hwndToManager.Remove(_contextMenuHwnd);
+            NativeMethods.DestroyWindow(_contextMenuHwnd);
+            _contextMenuHwnd = IntPtr.Zero;
+        }
+    }
+
+    private IntPtr HandleContextMenuWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        switch (msg)
+        {
+            case NativeMethods.WM_MOUSEACTIVATE:
+                return new IntPtr(NativeMethods.MA_NOACTIVATE);
+
+            case NativeMethods.WM_SETCURSOR:
+                int cursorId = _contextMenuModel is { HoveredIndex: >= 0 } ? NativeMethods.IDC_HAND : 32512;
+                IntPtr ch = NativeMethods.LoadCursorW(IntPtr.Zero, new IntPtr(cursorId));
+                if (ch != IntPtr.Zero)
+                {
+                    NativeMethods.SetCursor(ch);
+                    return new IntPtr(1);
+                }
+                break;
+
+            case NativeMethods.WM_MOUSEMOVE:
+                var tme = new NativeMethods.TRACKMOUSEEVENT
+                {
+                    cbSize = (uint)Marshal.SizeOf<NativeMethods.TRACKMOUSEEVENT>(),
+                    dwFlags = NativeMethods.TME_LEAVE,
+                    hwndTrack = hWnd,
+                    dwHoverTime = 0
+                };
+                NativeMethods.TrackMouseEvent(ref tme);
+                if (_contextMenuModel != null)
+                {
+                    int lx = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+                    int ly = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+                    int hit = BookmarkContextMenuRenderer.HitTestItemIndex(_contextMenuModel, lx, ly);
+                    if (_contextMenuModel.HoveredIndex != hit)
+                    {
+                        _contextMenuModel.HoveredIndex = hit;
+                        RenderContextMenu();
+                    }
+                }
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_MOUSELEAVE:
+                if (_contextMenuModel != null && _contextMenuModel.HoveredIndex != -1)
+                {
+                    _contextMenuModel.HoveredIndex = -1;
+                    RenderContextMenu();
+                }
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_LBUTTONUP:
+            case NativeMethods.WM_RBUTTONUP:
+                if (_contextMenuModel != null)
+                {
+                    int cx = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+                    int cy = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+                    int idx = BookmarkContextMenuRenderer.HitTestItemIndex(_contextMenuModel, cx, cy);
+                    if (idx >= 0 && idx < _contextMenuModel.Items.Count)
+                    {
+                        var action = _contextMenuModel.Items[idx].Action;
+                        IntPtr target = _contextMenuTargetHwnd;
+                        string ruleId = _contextMenuRuleId;
+                        CloseContextMenu();
+                        EnqueueInteraction(new BookmarkInteractionEvent(action, TargetHwnd: target, RuleId: ruleId));
+                    }
+                }
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_MOUSEWHEEL:
+                CloseContextMenu();
+                return IntPtr.Zero;
+        }
+        return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    public void InvalidateRenderCache()
+    {
+        foreach (var entry in _entries.Values)
+            entry.LastRenderKey = "";
+        foreach (var dock in _miniDocks.Values)
+        {
+            dock.LastRenderKey = "";
+            dock.LastBubbleKey = "";
+        }
     }
 
     public void MarkSuppressHoverUntilLeave(IntPtr targetHwnd)
@@ -190,23 +1210,18 @@ internal sealed class EdgeBookmarkManager : IDisposable
             entry.SuppressHoverUntilLeave = true;
             entry.HoverSinceTick = 0;
         }
-    }
-
-    public List<IntPtr> DrainClickedTargets()
-    {
-        var list = new List<IntPtr>();
-        lock (_clickLock)
+        foreach (var dock in _miniDocks.Values)
         {
-            while (_pendingClickHwnds.Count > 0)
+            if (dock.CurrentSlots.Any(s => s.TargetHwnd == targetHwnd))
             {
-                list.Add(_pendingClickHwnds.Dequeue());
+                dock.SuppressHoverTargetHwnd = targetHwnd;
+                dock.HoverSinceTick = 0;
             }
         }
-        return list;
     }
 
     /// <summary>
-    /// 评估需要触发唤出的书签目标（同时兼顾悬停延迟防误触与点击唤出）。
+    /// 评估需要触发唤出的书签目标（仅传统 HoverClassic 模式使用；ClickAutoHide 由单击驱动）。
     /// </summary>
     public List<IntPtr> EvaluateTriggeredTargets(
         IReadOnlyCollection<IntPtr> activeTargets,
@@ -218,14 +1233,39 @@ internal sealed class EdgeBookmarkManager : IDisposable
         bool isBookmarkTopmost = true)
     {
         var triggered = new List<IntPtr>();
+        var activeSet = activeTargets as HashSet<IntPtr> ?? new HashSet<IntPtr>(activeTargets);
 
-        var clicked = DrainClickedTargets();
-        foreach (IntPtr hwnd in clicked)
+        if (triggerMode != BookmarkTriggerMode.HoverClassic)
         {
-            if (activeTargets.Contains(hwnd) && !triggered.Contains(hwnd))
+            // 仅处理被遮挡时边缘 <= 2px 保底提层
+            if (!isBookmarkTopmost && !isMouseDown)
             {
-                triggered.Add(hwnd);
+                foreach (IntPtr targetHwnd in activeTargets)
+                {
+                    if (_entries.TryGetValue(targetHwnd, out var entry) && entry.IsShown)
+                    {
+                        bool occluded = NativeMethods.WindowFromPoint(cursor) != entry.BookmarkHwnd;
+                        if (occluded && IsCursorOnRectScreenEdge(entry.Edge, entry.X, entry.Y, entry.Width, entry.Height, cursor))
+                        {
+                            NativeMethods.SetWindowPos(
+                                entry.BookmarkHwnd, IntPtr.Zero, 0, 0, 0, 0,
+                                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+                        }
+                    }
+                }
+                foreach (var dock in _miniDocks.Values)
+                {
+                    if (!dock.IsShown) continue;
+                    bool occluded = NativeMethods.WindowFromPoint(cursor) != dock.DockHwnd;
+                    if (occluded && IsCursorOnRectScreenEdge(dock.Key.Edge, dock.X, dock.Y, dock.Width, dock.Height, cursor))
+                    {
+                        NativeMethods.SetWindowPos(
+                            dock.DockHwnd, IntPtr.Zero, 0, 0, 0, 0,
+                            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+                    }
+                }
             }
+            return triggered;
         }
 
         foreach (IntPtr targetHwnd in activeTargets)
@@ -234,20 +1274,6 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 continue;
 
             bool occluded = !isBookmarkTopmost && NativeMethods.WindowFromPoint(cursor) != entry.BookmarkHwnd;
-
-            if (triggerMode == BookmarkTriggerMode.Click)
-            {
-                if (!isBookmarkTopmost && !isMouseDown && occluded && IsCursorOnBookmarkScreenEdge(entry, cursor))
-                {
-                    NativeMethods.SetWindowPos(
-                        entry.BookmarkHwnd,
-                        IntPtr.Zero,
-                        0, 0, 0, 0,
-                        NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
-                }
-                continue;
-            }
-
             var bounds = new NativeMethods.RECT
             {
                 Left = entry.X,
@@ -256,7 +1282,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 Bottom = entry.Y + entry.Height
             };
             bool cursorInside = occluded
-                ? IsCursorOnBookmarkScreenEdge(entry, cursor)
+                ? IsCursorOnRectScreenEdge(entry.Edge, entry.X, entry.Y, entry.Width, entry.Height, cursor)
                 : bounds.Contains(cursor);
 
             if (!cursorInside)
@@ -264,6 +1290,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 if (entry.IsHovered)
                 {
                     entry.IsHovered = false;
+                    entry.LastMouseLeaveTick = nowTick;
                     entry.LastRenderKey = "";
                 }
                 entry.SuppressHoverUntilLeave = false;
@@ -274,6 +1301,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
             if (!entry.IsHovered)
             {
                 entry.IsHovered = true;
+                entry.LastMouseLeaveTick = 0;
                 entry.LastRenderKey = "";
             }
 
@@ -292,18 +1320,81 @@ internal sealed class EdgeBookmarkManager : IDisposable
             }
         }
 
+        foreach (var dock in _miniDocks.Values)
+        {
+            if (!dock.IsShown || dock.CurrentSlots.Count == 0) continue;
+
+            bool occluded = !isBookmarkTopmost && NativeMethods.WindowFromPoint(cursor) != dock.DockHwnd;
+            var bounds = new NativeMethods.RECT
+            {
+                Left = dock.X,
+                Top = dock.Y,
+                Right = dock.X + dock.Width,
+                Bottom = dock.Y + dock.Height
+            };
+            bool edgeHit = occluded && IsCursorOnRectScreenEdge(dock.Key.Edge, dock.X, dock.Y, dock.Width, dock.Height, cursor);
+            bool cursorInside = occluded ? edgeHit : bounds.Contains(cursor);
+
+            if (!cursorInside)
+            {
+                dock.HoverSinceTick = 0;
+                dock.LastHoveredSlotForTimer = -1;
+                dock.SuppressHoverTargetHwnd = IntPtr.Zero;
+                continue;
+            }
+
+            if (edgeHit)
+            {
+                NativeMethods.SetWindowPos(
+                    dock.DockHwnd, IntPtr.Zero, 0, 0, 0, 0,
+                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+            }
+
+            int slotIdx = HitTestMiniDockSlot(dock, cursor.X - dock.X, cursor.Y - dock.Y);
+            if (slotIdx < 0 || slotIdx >= dock.CurrentSlots.Count)
+            {
+                dock.HoverSinceTick = 0;
+                dock.LastHoveredSlotForTimer = -1;
+                continue;
+            }
+
+            IntPtr slotHwnd = dock.CurrentSlots[slotIdx].TargetHwnd;
+            if (dock.LastHoveredSlotForTimer != slotIdx)
+            {
+                dock.LastHoveredSlotForTimer = slotIdx;
+                dock.HoverSinceTick = nowTick;
+                if (dock.SuppressHoverTargetHwnd != slotHwnd)
+                    dock.SuppressHoverTargetHwnd = IntPtr.Zero;
+                continue;
+            }
+
+            if (isMouseDown || dock.SuppressHoverTargetHwnd == slotHwnd || !activeSet.Contains(slotHwnd))
+                continue;
+
+            if (dock.HoverSinceTick == 0)
+            {
+                dock.HoverSinceTick = nowTick;
+                continue;
+            }
+
+            if (nowTick - dock.HoverSinceTick >= hoverDelayMs && !triggered.Contains(slotHwnd))
+            {
+                triggered.Add(slotHwnd);
+            }
+        }
+
         return triggered;
     }
 
-    private static bool IsCursorOnBookmarkScreenEdge(BookmarkEntry entry, NativeMethods.POINT cursor)
+    private static bool IsCursorOnRectScreenEdge(DockEdge edge, int x, int y, int w, int h, NativeMethods.POINT cursor)
     {
         const int edgeBand = 2;
-        return entry.Edge switch
+        return edge switch
         {
-            DockEdge.Left => cursor.X <= entry.X + edgeBand && cursor.Y >= entry.Y && cursor.Y <= entry.Y + entry.Height,
-            DockEdge.Right => cursor.X >= entry.X + entry.Width - edgeBand && cursor.Y >= entry.Y && cursor.Y <= entry.Y + entry.Height,
-            DockEdge.Top => cursor.Y <= entry.Y + edgeBand && cursor.X >= entry.X && cursor.X <= entry.X + entry.Width,
-            DockEdge.Bottom => cursor.Y >= entry.Y + entry.Height - edgeBand && cursor.X >= entry.X && cursor.X <= entry.X + entry.Width,
+            DockEdge.Left => cursor.X <= x + edgeBand && cursor.Y >= y && cursor.Y <= y + h,
+            DockEdge.Right => cursor.X >= x + w - edgeBand && cursor.Y >= y && cursor.Y <= y + h,
+            DockEdge.Top => cursor.Y <= y + edgeBand && cursor.X >= x && cursor.X <= x + w,
+            DockEdge.Bottom => cursor.Y >= y + h - edgeBand && cursor.X >= x && cursor.X <= x + w,
             _ => false
         };
     }
@@ -314,29 +1405,34 @@ internal sealed class EdgeBookmarkManager : IDisposable
         {
             if (entry.BookmarkHwnd == IntPtr.Zero || !NativeMethods.IsWindow(entry.BookmarkHwnd))
                 continue;
-
             if (entry.IsShown || entry.AppliedTopmost != isTopmost)
-            {
-                ApplyBookmarkZOrder(entry, isTopmost);
-            }
+                ApplyWindowZOrder(entry.BookmarkHwnd, entry.TooltipHwnd, isTopmost, ref entry.AppliedTopmost);
+        }
+        foreach (var dock in _miniDocks.Values)
+        {
+            if (dock.DockHwnd == IntPtr.Zero || !NativeMethods.IsWindow(dock.DockHwnd))
+                continue;
+            if (dock.IsShown || dock.AppliedTopmost != isTopmost)
+                ApplyWindowZOrder(dock.DockHwnd, dock.BubbleHwnd, isTopmost, ref dock.AppliedTopmost);
         }
     }
 
-    private static void ApplyBookmarkZOrder(BookmarkEntry entry, bool isTopmost)
+    private static void ApplyWindowZOrder(IntPtr mainHwnd, IntPtr auxHwnd, bool isTopmost, ref bool? appliedTopmost)
     {
         IntPtr insertAfter = isTopmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST;
         const uint flags = NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING;
-        NativeMethods.SetWindowPos(entry.BookmarkHwnd, insertAfter, 0, 0, 0, 0, flags);
-        if (entry.TooltipHwnd != IntPtr.Zero && NativeMethods.IsWindow(entry.TooltipHwnd))
+        NativeMethods.SetWindowPos(mainHwnd, insertAfter, 0, 0, 0, 0, flags);
+        if (auxHwnd != IntPtr.Zero && NativeMethods.IsWindow(auxHwnd))
         {
-            NativeMethods.SetWindowPos(entry.TooltipHwnd, insertAfter, 0, 0, 0, 0, flags);
+            NativeMethods.SetWindowPos(auxHwnd, insertAfter, 0, 0, 0, 0, flags);
         }
-        entry.AppliedTopmost = isTopmost;
+        appliedTopmost = isTopmost;
     }
 
     public void SyncBookmarks(
         IReadOnlyList<BookmarkRenderRequest> requests,
         PersonalizationSettings personalization,
+        BookmarkGlobalSettings bookmarkSettings,
         bool isPaused,
         IntPtr activeFullscreenMonitor,
         bool isBookmarkTopmost = true)
@@ -347,51 +1443,344 @@ internal sealed class EdgeBookmarkManager : IDisposable
             return;
         }
 
-        var wanted = new HashSet<IntPtr>();
         var visibleRequests = new List<BookmarkRenderRequest>(requests.Count);
         foreach (var req in requests)
         {
             if (req.TargetHwnd == IntPtr.Zero ||
-                !NativeMethods.IsWindow(req.TargetHwnd) ||
-                req.Edge == DockEdge.None)
+                req.Edge == DockEdge.None ||
+                (req.SlotState != BookmarkSlotState.TrayResident && !NativeMethods.IsWindow(req.TargetHwnd)))
             {
                 continue;
             }
-
             if (activeFullscreenMonitor != IntPtr.Zero && req.MonitorHandle == activeFullscreenMonitor)
                 continue;
 
-            wanted.Add(req.TargetHwnd);
             visibleRequests.Add(req);
         }
 
-        var stale = _entries.Keys.Where(h => !wanted.Contains(h)).ToList();
-        foreach (IntPtr h in stale)
+        if (visibleRequests.Count == 0)
         {
-            RemoveEntry(h);
+            DestroyAll();
+            return;
         }
 
-        if (visibleRequests.Count == 0)
-            return;
-
         bool isDark = ThemeManager.ResolveIsDark(personalization);
-        var (accentR, accentG, accentB) = ThemeManager.ResolveAccentRgb(personalization);
+        var themeAccent = ThemeManager.ResolveAccentRgb(personalization);
+        _lastIsDark = isDark;
+        _lastThemeAccent = themeAccent;
+        long nowTick = Environment.TickCount64;
 
-        // 按 (MonitorHandle, Edge) 分组执行防重叠布局
+        var singleWanted = new HashSet<IntPtr>();
+        var dockWanted = new HashSet<(IntPtr, DockEdge)>();
+
         var groups = visibleRequests.GroupBy(r => (r.MonitorHandle, r.Edge));
         foreach (var group in groups)
         {
-            LayoutAndRenderGroup(group.Key.MonitorHandle, group.Key.Edge, group.ToList(), isDark, (accentR, accentG, accentB), isBookmarkTopmost);
+            var sorted = group
+                .OrderBy(r => r.MiniDockSlotOrder ?? int.MaxValue)
+                .ThenBy(r => r.RuleOrder)
+                .ThenBy(r => r.TargetHwnd.ToInt64())
+                .ToList();
+
+            var dockItems = sorted.Where(r => r.Style.ShapeStyle != BookmarkShapeStyle.LuminousThread).ToList();
+            var singleItems = sorted.Where(r => r.Style.ShapeStyle == BookmarkShapeStyle.LuminousThread).ToList();
+
+            if (dockItems.Count > 0)
+            {
+                dockWanted.Add(group.Key);
+                LayoutAndRenderMiniDock(group.Key.MonitorHandle, group.Key.Edge, dockItems, isDark, themeAccent, bookmarkSettings, isBookmarkTopmost, nowTick);
+            }
+            if (singleItems.Count > 0)
+            {
+                foreach (var r in singleItems) singleWanted.Add(r.TargetHwnd);
+                LayoutAndRenderSingleGroup(group.Key.MonitorHandle, group.Key.Edge, singleItems, isDark, themeAccent, bookmarkSettings, isBookmarkTopmost, nowTick);
+            }
+        }
+
+        foreach (IntPtr h in _entries.Keys.Where(k => !singleWanted.Contains(k) && !_entries[k].IsDragging).ToList())
+            RemoveEntry(h);
+
+        foreach (var k in _miniDocks.Keys.Where(k => !dockWanted.Contains(k) && !_miniDocks[k].IsDraggingPosition).ToList())
+            RemoveMiniDock(k);
+    }
+
+    private static (int Pw, int Ph) MeasureMiniDockPx(DockEdge edge, int slotCount, double scale, BookmarkStyleSettings style)
+    {
+        int count = Math.Max(1, slotCount);
+        var (thick, slotExt) = MiniDockRenderer.ResolveSlotMetrics(style, edge);
+        int length = MiniDockRenderer.DockPaddingDip * 2 + count * slotExt + Math.Max(0, count - 1) * MiniDockRenderer.SlotDividerDip;
+        int lw = edge is DockEdge.Top or DockEdge.Bottom ? length : thick;
+        int lh = edge is DockEdge.Top or DockEdge.Bottom ? thick : length;
+        return (Math.Max(26, (int)Math.Round(lw * scale)), Math.Max(26, (int)Math.Round(lh * scale)));
+    }
+
+    private void LayoutAndRenderMiniDock(
+        IntPtr monitorHandle,
+        DockEdge edge,
+        List<BookmarkRenderRequest> sortedItems,
+        bool isDark,
+        (byte R, byte G, byte B) themeAccent,
+        BookmarkGlobalSettings bookmarkSettings,
+        bool isBookmarkTopmost,
+        long nowTick)
+    {
+        var areas = NativeMethods.GetMonitorAreas(monitorHandle);
+        if (areas == null) return;
+
+        var work = areas.Value.WorkArea;
+        uint dpi = NativeMethods.GetMonitorDpi(monitorHandle);
+        double scale = Math.Max(1.0, dpi / 96.0);
+        var key = (monitorHandle, edge);
+
+        if (!_miniDocks.TryGetValue(key, out var dock))
+        {
+            IntPtr dockHwnd = CreateBookmarkWindow(isBookmarkTopmost);
+            if (dockHwnd == IntPtr.Zero) return;
+            IntPtr bubbleHwnd = CreateBookmarkWindow(isBookmarkTopmost);
+            dock = new MiniDockEntry
+            {
+                Key = key,
+                DockHwnd = dockHwnd,
+                BubbleHwnd = bubbleHwnd,
+                AppliedTopmost = isBookmarkTopmost
+            };
+            _miniDocks[key] = dock;
+            s_hwndToManager[dockHwnd] = this;
+        }
+
+        dock.Scale = scale;
+        dock.CurrentSlots = sortedItems;
+
+        DockEdge effectiveEdge = dock.IsDraggingPosition ? dock.PreviewEdge : edge;
+        var baseStyle = sortedItems[0].Style.Clone();
+        baseStyle.ShapeStyle = BookmarkShapeStyle.MiniDock;
+        dock.LastStyle = baseStyle;
+        var ctx = new BookmarkRenderContext
+        {
+            DockEdge = effectiveEdge,
+            Scale = scale,
+            Style = baseStyle,
+            IsDarkTheme = isDark,
+            ThemeAccent = themeAccent,
+            HoveredSlotIndex = dock.HoveredSlotIndex,
+            DragSourceSlotIndex = dock.DragSourceIndex,
+            DragInsertSlotIndex = dock.DragInsertIndex,
+            IsDraggingPosition = dock.IsDraggingPosition
+        };
+
+        foreach (var item in sortedItems)
+        {
+            var visual = AppIconColorExtractor.GetVisual(
+                item.TargetHwnd,
+                item.Pid,
+                item.ProcessName,
+                string.IsNullOrWhiteSpace(item.ExePath) ? null : item.ExePath);
+            var (_, _, _, _, _, _, barR, barG, barB) =
+                ResolveColors(item.Style, visual, isDark, themeAccent);
+            float unreadInt = ComputeUnreadIntensity(item.HasUnreadPulse, item.UnreadPulseStartTick, nowTick);
+            ctx.Slots.Add(new BookmarkSlotInfo
+            {
+                TargetHwnd = item.TargetHwnd,
+                RuleId = item.RuleId,
+                Title = item.AppName,
+                Visual = visual,
+                AccentRgb = (barR, barG, barB),
+                IsActiveLocked = item.IsActiveLocked,
+                IsPinnedCompare = item.IsPinnedCompare,
+                SlotState = item.SlotState,
+                HasUnreadPulse = item.HasUnreadPulse,
+                UnreadPulseIntensity = unreadInt
+            });
+        }
+        ctx.Visual = ctx.Slots.FirstOrDefault(s => s.Visual != null)?.Visual;
+
+        var renderer = BookmarkRendererFactory.Get(BookmarkShapeStyle.MiniDock);
+        var (lw, lh) = renderer.MeasureIdleSize(ctx);
+        int pw = Math.Max(26, (int)Math.Round(lw * scale));
+        int ph = Math.Max(26, (int)Math.Round(lh * scale));
+
+        bool horizontalEdge = edge is DockEdge.Top or DockEdge.Bottom;
+        int edgeMargin = (int)Math.Round(8 * scale);
+        int alignInset = (int)Math.Round(4 * scale);
+        int spanStart = (horizontalEdge ? work.Left : work.Top) + edgeMargin;
+        int spanEnd = (horizontalEdge ? work.Right : work.Bottom) - edgeMargin;
+        dock.SpanStart = spanStart;
+        dock.SpanEnd = spanEnd;
+
+        int dockLen = horizontalEdge ? pw : ph;
+        int pos = baseStyle.Alignment switch
+        {
+            BookmarkAlignment.Start => Math.Clamp(spanStart + alignInset, spanStart, Math.Max(spanStart, spanEnd - dockLen)),
+            BookmarkAlignment.End => Math.Max(spanStart, spanEnd - dockLen - alignInset),
+            _ => spanStart + Math.Max(0, (spanEnd - spanStart - dockLen) / 2)
+        };
+        double? customPct = dock.DragTempPercent;
+        if (!customPct.HasValue && bookmarkSettings.MiniDockEdgeOffsets.TryGetValue(edge.ToString(), out double savedDockPct))
+        {
+            customPct = savedDockPct;
+        }
+        else if (!customPct.HasValue)
+        {
+            customPct = sortedItems.FirstOrDefault(r => r.EdgeOffsetPercent.HasValue)?.EdgeOffsetPercent;
+        }
+        if (customPct.HasValue)
+        {
+            int avail = Math.Max(0, spanEnd - spanStart - dockLen);
+            pos = spanStart + (int)Math.Round(avail * Math.Clamp(customPct.Value, 0.0, 1.0));
+        }
+
+        int x = edge switch
+        {
+            DockEdge.Left => work.Left,
+            DockEdge.Right => work.Right - pw,
+            _ => pos
+        };
+        int y = edge switch
+        {
+            DockEdge.Top => work.Top,
+            DockEdge.Bottom => work.Bottom - ph,
+            _ => pos
+        };
+
+        ctx.OpacityPercent = dock.IsDraggingPosition
+            ? 85
+            : (dock.IsHovered
+                ? baseStyle.HoverOpacityPercent
+                : baseStyle.IdleOpacityPercent);
+
+        int targetW = dock.IsDraggingPosition ? dock.DragPreviewW : pw;
+        int targetH = dock.IsDraggingPosition ? dock.DragPreviewH : ph;
+        string slotKey = string.Join(';', ctx.Slots.Select(s => $"{s.TargetHwnd}:{s.Title}:{s.SlotState}:{s.IsActiveLocked}:{s.IsPinnedCompare}:{s.HasUnreadPulse}:{Math.Round(s.UnreadPulseIntensity, 2)}"));
+        string renderKey = $"{effectiveEdge}|{targetW}x{targetH}|{Math.Round(scale, 2)}|{isDark}|{themeAccent}|{baseStyle.ColorAccentMode}|{baseStyle.ShowIcon}|{baseStyle.ShowName}|{baseStyle.Alignment}|{ctx.OpacityPercent}|{dock.HoveredSlotIndex}|{dock.DragInsertIndex}|{dock.IsDraggingPosition}|{ctx.Visual != null}|{slotKey}";
+
+        if (dock.LastRenderKey != renderKey)
+        {
+            int rx = dock.IsDraggingPosition ? dock.DragPreviewX : x;
+            int ry = dock.IsDraggingPosition ? dock.DragPreviewY : y;
+            RenderViaRenderer(dock.DockHwnd, rx, ry, targetW, targetH, renderer, ctx, expandProgress: dock.IsHovered ? 1f : 0f, hoverGlow: dock.IsHovered ? 1f : 0f);
+            dock.X = rx;
+            dock.Y = ry;
+            dock.Width = targetW;
+            dock.Height = targetH;
+            dock.LastRenderKey = renderKey;
+        }
+        else if (!dock.IsDraggingPosition && (dock.X != x || dock.Y != y))
+        {
+            NativeMethods.SetWindowPos(
+                dock.DockHwnd, IntPtr.Zero, x, y, 0, 0,
+                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+            dock.X = x;
+            dock.Y = y;
+        }
+
+        if (!dock.IsShown)
+        {
+            NativeMethods.ShowWindow(dock.DockHwnd, NativeMethods.SW_SHOWNOACTIVATE);
+            ApplyWindowZOrder(dock.DockHwnd, dock.BubbleHwnd, isBookmarkTopmost, ref dock.AppliedTopmost);
+            dock.IsShown = true;
+        }
+        else if (dock.AppliedTopmost != isBookmarkTopmost)
+        {
+            ApplyWindowZOrder(dock.DockHwnd, dock.BubbleHwnd, isBookmarkTopmost, ref dock.AppliedTopmost);
+        }
+
+        SyncMiniDockBubble(dock, ctx, scale, isDark, isBookmarkTopmost);
+    }
+
+    private static void SyncMiniDockBubble(MiniDockEntry dock, BookmarkRenderContext ctx, double scale, bool isDark, bool isBookmarkTopmost)
+    {
+        if (dock.BubbleHwnd == IntPtr.Zero) return;
+        int idx = dock.HoveredSlotIndex;
+        if (!dock.IsHovered || dock.IsDraggingSlot || dock.IsDraggingPosition || idx < 0 || idx >= ctx.Slots.Count)
+        {
+            if (dock.BubbleShown)
+            {
+                NativeMethods.ShowWindow(dock.BubbleHwnd, NativeMethods.SW_HIDE);
+                dock.BubbleShown = false;
+                dock.LastBubbleKey = "";
+            }
+            return;
+        }
+
+        var slot = ctx.Slots[idx];
+        if (ctx.Style.ShowName && slot.SlotState == BookmarkSlotState.Hidden && !slot.IsPinnedCompare)
+        {
+            if (dock.BubbleShown)
+            {
+                NativeMethods.ShowWindow(dock.BubbleHwnd, NativeMethods.SW_HIDE);
+                dock.BubbleShown = false;
+                dock.LastBubbleKey = "";
+            }
+            return;
+        }
+
+        string bubbleLabel = BookmarkGdiPlus.FormatSlotTooltip(slot.Title, slot.SlotState, slot.IsPinnedCompare);
+        int bw = (int)Math.Round(Math.Clamp(bubbleLabel.Length * 13 + 28, 86, 260) * scale);
+        int bh = (int)Math.Round(30 * scale);
+        int gap = (int)Math.Round(6 * scale);
+        var (_, slotExtDip) = MiniDockRenderer.ResolveSlotMetrics(dock.LastStyle, ctx.DockEdge);
+        double slotCenterOffset = (MiniDockRenderer.DockPaddingDip + idx * (slotExtDip + MiniDockRenderer.SlotDividerDip) + slotExtDip * 0.5) * scale;
+
+        int bx, by;
+        switch (ctx.DockEdge)
+        {
+            case DockEdge.Right:
+                bx = dock.X - bw - gap;
+                by = (int)Math.Round(dock.Y + slotCenterOffset - bh * 0.5);
+                break;
+            case DockEdge.Top:
+                bx = (int)Math.Round(dock.X + slotCenterOffset - bw * 0.5);
+                by = dock.Y + dock.Height + gap;
+                break;
+            case DockEdge.Bottom:
+                bx = (int)Math.Round(dock.X + slotCenterOffset - bw * 0.5);
+                by = dock.Y - bh - gap;
+                break;
+            default:
+                bx = dock.X + dock.Width + gap;
+                by = (int)Math.Round(dock.Y + slotCenterOffset - bh * 0.5);
+                break;
+        }
+
+        var monAreas = NativeMethods.GetMonitorAreas(dock.Key.MonitorHandle);
+        if (monAreas != null)
+        {
+            var work = monAreas.Value.WorkArea;
+            bx = Math.Clamp(bx, work.Left + 4, Math.Max(work.Left + 4, work.Right - bw - 4));
+            by = Math.Clamp(by, work.Top + 4, Math.Max(work.Top + 4, work.Bottom - bh - 4));
+        }
+
+        string bKey = $"{slot.Title}|{slot.SlotState}|{slot.IsPinnedCompare}|{isDark}|{bw}x{bh}";
+        if (dock.LastBubbleKey != bKey || dock.BubbleX != bx || dock.BubbleY != by)
+        {
+            RenderLayeredBitmap(dock.BubbleHwnd, bx, by, bw, bh, g =>
+                MiniDockRenderer.RenderSlotTitleBubble(g, bw, bh, scale, slot.Title, isDark, slot.AccentRgb, slot.IsPinnedCompare, slot.SlotState));
+            dock.BubbleX = bx;
+            dock.BubbleY = by;
+            dock.BubbleW = bw;
+            dock.BubbleH = bh;
+            dock.LastBubbleKey = bKey;
+        }
+
+        if (!dock.BubbleShown)
+        {
+            NativeMethods.ShowWindow(dock.BubbleHwnd, NativeMethods.SW_SHOWNOACTIVATE);
+            IntPtr insertAfter = isBookmarkTopmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST;
+            NativeMethods.SetWindowPos(dock.BubbleHwnd, insertAfter, 0, 0, 0, 0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+            dock.BubbleShown = true;
         }
     }
 
-    private void LayoutAndRenderGroup(
+    private void LayoutAndRenderSingleGroup(
         IntPtr monitorHandle,
         DockEdge edge,
         List<BookmarkRenderRequest> items,
         bool isDark,
         (byte R, byte G, byte B) themeAccent,
-        bool isBookmarkTopmost)
+        BookmarkGlobalSettings bookmarkSettings,
+        bool isBookmarkTopmost,
+        long nowTick)
     {
         var areas = NativeMethods.GetMonitorAreas(monitorHandle);
         if (areas == null) return;
@@ -402,61 +1791,107 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
         bool horizontalEdge = edge is DockEdge.Top or DockEdge.Bottom;
         int edgeMargin = (int)Math.Round(8 * scale);
-        int itemGap = (int)Math.Round(6 * scale);
+        int itemGap = (int)Math.Round(8 * scale);
         int alignInset = (int)Math.Round(4 * scale);
 
         int spanStart = (horizontalEdge ? work.Left : work.Top) + edgeMargin;
         int spanEnd = (horizontalEdge ? work.Right : work.Bottom) - edgeMargin;
-        int availableSpan = Math.Max(40, spanEnd - spanStart);
 
-        var rawLayouts = new List<(BookmarkRenderRequest Req, int W, int H, int Desired)>(items.Count);
-        int totalLength = 0;
+        var rawLayouts = new List<(BookmarkRenderRequest Req, BookmarkEntry? Existing, IBookmarkRenderer Renderer, BookmarkRenderContext Ctx, int W, int H, int Desired, float Progress, float Glow)>(items.Count);
+
         for (int i = 0; i < items.Count; i++)
         {
-            var (lw, lh) = items[i].Style.ResolveDimensions(edge);
-            int pw = Math.Max(22, (int)Math.Round(lw * scale));
-            int ph = Math.Max(22, (int)Math.Round(lh * scale));
-            totalLength += (horizontalEdge ? pw : ph) + (i > 0 ? itemGap : 0);
-            rawLayouts.Add((items[i], pw, ph, 0));
-        }
+            var req = items[i];
+            _entries.TryGetValue(req.TargetHwnd, out var existing);
+            var visual = AppIconColorExtractor.GetVisual(
+                req.TargetHwnd,
+                req.Pid,
+                req.ProcessName,
+                string.IsNullOrWhiteSpace(req.ExePath) ? null : req.ExePath);
+            float unreadInt = ComputeUnreadIntensity(req.HasUnreadPulse, req.UnreadPulseStartTick, nowTick);
 
-        // 若同一边缘堆叠过多导致超出工作区，则等比收缩长度避免截断
-        if (totalLength > availableSpan && rawLayouts.Count > 0)
-        {
-            int usable = Math.Max(rawLayouts.Count * 24, availableSpan - itemGap * (rawLayouts.Count - 1));
-            int rawLengths = Math.Max(1, totalLength - itemGap * (rawLayouts.Count - 1));
-            double ratio = (double)usable / rawLengths;
-            for (int i = 0; i < rawLayouts.Count; i++)
+            float targetProg = 0f;
+            float hoverGlow = 0f;
+            int opacityPct = req.Style.IdleOpacityPercent;
+
+            if (existing != null)
             {
-                var cur = rawLayouts[i];
-                if (horizontalEdge)
-                    cur.W = Math.Max((int)Math.Round(26 * scale), (int)Math.Floor(cur.W * ratio));
-                else
-                    cur.H = Math.Max((int)Math.Round(26 * scale), (int)Math.Floor(cur.H * ratio));
-                rawLayouts[i] = cur;
+                bool hovered = existing.IsHovered;
+                targetProg = hovered ? 1f : 0f;
+                hoverGlow = hovered ? 1f : 0f;
+                opacityPct = hovered ? req.Style.HoverOpacityPercent : req.Style.IdleOpacityPercent;
+
+                if (Math.Abs(existing.AnimTargetProgress - targetProg) > 0.01f)
+                {
+                    existing.AnimStartProgress = existing.ExpandProgress;
+                    existing.AnimTargetProgress = targetProg;
+                    existing.AnimStartTick = nowTick;
+                    existing.AnimDurationMs = hovered ? 160 : 120;
+                }
+
+                if (existing.AnimDurationMs > 0)
+                {
+                    float t = Math.Clamp((float)(nowTick - existing.AnimStartTick) / existing.AnimDurationMs, 0f, 1f);
+                    float eased = 1f - MathF.Pow(1f - t, 3f); // Ease-Out Cubic
+                    existing.ExpandProgress = existing.AnimStartProgress + (existing.AnimTargetProgress - existing.AnimStartProgress) * eased;
+                    if (t >= 1f)
+                    {
+                        existing.ExpandProgress = existing.AnimTargetProgress;
+                        existing.AnimDurationMs = 0;
+                    }
+                }
             }
+
+            float curProg = existing?.ExpandProgress ?? 0f;
+            var ctx = new BookmarkRenderContext
+            {
+                DockEdge = edge,
+                Scale = scale,
+                Style = req.Style,
+                Title = req.AppName,
+                Visual = visual,
+                ThemeAccent = themeAccent,
+                IsDarkTheme = isDark,
+                IsActiveLocked = req.IsActiveLocked,
+                IsPinnedCompare = req.IsPinnedCompare,
+                SlotState = req.SlotState,
+                HasUnreadPulse = req.HasUnreadPulse,
+                UnreadPulseIntensity = unreadInt,
+                OpacityPercent = opacityPct,
+                IsDraggingPosition = existing?.IsDragging ?? false
+            };
+
+            var renderer = BookmarkRendererFactory.Get(req.Style.ShapeStyle);
+            var (iw, ih) = renderer.MeasureIdleSize(ctx);
+            var (ew, eh) = renderer.MeasureExpandedSize(ctx);
+
+            int lw = (int)Math.Round(iw + (ew - iw) * curProg);
+            int lh = (int)Math.Round(ih + (eh - ih) * curProg);
+            int pw = Math.Max(14, (int)Math.Round(lw * scale));
+            int ph = Math.Max(14, (int)Math.Round(lh * scale));
+
+            int len = horizontalEdge ? pw : ph;
+            int desired;
+            if (req.EdgeOffsetPercent.HasValue)
+            {
+                int avail = Math.Max(0, spanEnd - spanStart - len);
+                desired = spanStart + (int)Math.Round(avail * Math.Clamp(req.EdgeOffsetPercent.Value, 0.0, 1.0));
+            }
+            else
+            {
+                int winStart = horizontalEdge ? req.WindowRect.Left : req.WindowRect.Top;
+                int winLen = horizontalEdge ? req.WindowRect.Width : req.WindowRect.Height;
+                desired = ComputeDesiredAxisPosition(winStart, winLen, len, req.Style.Alignment, spanStart, spanEnd, alignInset);
+            }
+
+            rawLayouts.Add((req, existing, renderer, ctx, pw, ph, desired, curProg, hoverGlow));
         }
 
-        for (int i = 0; i < rawLayouts.Count; i++)
-        {
-            var cur = rawLayouts[i];
-            int len = horizontalEdge ? cur.W : cur.H;
-            int winStart = horizontalEdge ? cur.Req.WindowRect.Left : cur.Req.WindowRect.Top;
-            int winLen = horizontalEdge ? cur.Req.WindowRect.Width : cur.Req.WindowRect.Height;
-            int desired = ComputeDesiredAxisPosition(winStart, winLen, len, cur.Req.Style.Alignment, spanStart, spanEnd, alignInset);
-            cur.Desired = desired;
-            rawLayouts[i] = cur;
-        }
-
-        // 稳定排序：优先按目标对齐后的基准坐标升序，再按窗口原坐标与句柄作 tie-breaker
         rawLayouts.Sort((a, b) =>
         {
             int cmp = a.Desired.CompareTo(b.Desired);
             if (cmp != 0) return cmp;
-            int posA = horizontalEdge ? a.Req.WindowRect.Left : a.Req.WindowRect.Top;
-            int posB = horizontalEdge ? b.Req.WindowRect.Left : b.Req.WindowRect.Top;
-            cmp = posA.CompareTo(posB);
-            return cmp != 0 ? cmp : a.Req.TargetHwnd.ToInt64().CompareTo(b.Req.TargetHwnd.ToInt64());
+            return a.Req.TargetHwnd.ToInt64().CompareTo(b.Req.TargetHwnd.ToInt64());
         });
 
         var packedSpecs = new (int Desired, int Length)[rawLayouts.Count];
@@ -468,44 +1903,234 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
         for (int i = 0; i < rawLayouts.Count; i++)
         {
-            var req = rawLayouts[i].Req;
-            int pw = rawLayouts[i].W;
-            int ph = rawLayouts[i].H;
-            int x, y;
-            switch (edge)
+            var item = rawLayouts[i];
+            int x = edge switch
             {
-                case DockEdge.Left:
-                    x = work.Left;
-                    y = positions[i];
-                    break;
-                case DockEdge.Right:
-                    x = work.Right - pw;
-                    y = positions[i];
-                    break;
-                case DockEdge.Top:
-                    x = positions[i];
-                    y = work.Top;
-                    break;
-                case DockEdge.Bottom:
-                    x = positions[i];
-                    y = work.Bottom - ph;
-                    break;
-                default:
-                    continue;
+                DockEdge.Left => work.Left,
+                DockEdge.Right => work.Right - item.W,
+                _ => positions[i]
+            };
+            int y = edge switch
+            {
+                DockEdge.Top => work.Top,
+                DockEdge.Bottom => work.Bottom - item.H,
+                _ => positions[i]
+            };
+
+            ApplySingleBookmarkEntry(item.Req, item.Renderer, item.Ctx, x, y, item.W, item.H, spanStart, spanEnd, item.Progress, item.Glow, isBookmarkTopmost);
+        }
+    }
+
+    private void ApplySingleBookmarkEntry(
+        BookmarkRenderRequest req,
+        IBookmarkRenderer renderer,
+        BookmarkRenderContext ctx,
+        int x, int y, int width, int height,
+        int spanStart, int spanEnd,
+        float expandProgress, float hoverGlow,
+        bool isBookmarkTopmost)
+    {
+        if (!_entries.TryGetValue(req.TargetHwnd, out var entry))
+        {
+            IntPtr bmHwnd = CreateBookmarkWindow(isBookmarkTopmost);
+            if (bmHwnd == IntPtr.Zero) return;
+            IntPtr tipHwnd = CreateTooltipWindow(bmHwnd, isBookmarkTopmost);
+            entry = new BookmarkEntry
+            {
+                TargetHwnd = req.TargetHwnd,
+                BookmarkHwnd = bmHwnd,
+                TooltipHwnd = tipHwnd,
+                AppliedTopmost = isBookmarkTopmost
+            };
+            _entries[req.TargetHwnd] = entry;
+            s_hwndToManager[bmHwnd] = this;
+        }
+
+        entry.RuleId = req.RuleId;
+        entry.AppName = req.AppName;
+        entry.Pid = req.Pid;
+        entry.ProcessName = req.ProcessName;
+        entry.ExePath = req.ExePath;
+        entry.SlotState = req.SlotState;
+        entry.IsWindowPinned = req.IsWindowPinned;
+        entry.LastStyle = req.Style;
+        entry.Edge = entry.IsDragging ? entry.PreviewEdge : req.Edge;
+        entry.MonitorHandle = req.MonitorHandle;
+        entry.IsPinnedCompare = req.IsPinnedCompare;
+        entry.SpanStart = spanStart;
+        entry.SpanEnd = spanEnd;
+        entry.HoverGlow = hoverGlow;
+
+        if (entry.IsDragging)
+        {
+            ctx.DockEdge = entry.PreviewEdge;
+            ctx.OpacityPercent = 85;
+        }
+        int targetW = entry.IsDragging ? entry.DragPreviewW : width;
+        int targetH = entry.IsDragging ? entry.DragPreviewH : height;
+
+        string renderKey = string.Join('|',
+            req.AppName, ctx.DockEdge, req.Style.ShapeStyle, req.Style.ColorAccentMode,
+            req.Style.ShowIcon, req.Style.ShowName, req.Style.FontSize, req.Style.Alignment,
+            req.Style.ColorMode, req.Style.ColorScope, req.Style.CustomColorHex, ctx.ThemeAccent,
+            targetW, targetH, Math.Round(ctx.Scale, 2), ctx.IsDarkTheme,
+            ctx.OpacityPercent, Math.Round(expandProgress, 2), Math.Round(hoverGlow, 2),
+            req.SlotState, req.IsPinnedCompare, req.HasUnreadPulse, Math.Round(ctx.UnreadPulseIntensity, 2),
+            ctx.IsDraggingPosition, ctx.Visual != null);
+
+        bool needRedraw = entry.LastRenderKey != renderKey;
+        bool needMove = !entry.IsDragging && (entry.X != x || entry.Y != y || entry.Width != targetW || entry.Height != targetH);
+
+        if (needRedraw)
+        {
+            int rx = entry.IsDragging ? entry.DragPreviewX : x;
+            int ry = entry.IsDragging ? entry.DragPreviewY : y;
+            RenderViaRenderer(entry.BookmarkHwnd, rx, ry, targetW, targetH, renderer, ctx, expandProgress, hoverGlow);
+            entry.X = rx;
+            entry.Y = ry;
+            entry.Width = targetW;
+            entry.Height = targetH;
+            entry.LastRenderKey = renderKey;
+        }
+        else if (needMove)
+        {
+            NativeMethods.SetWindowPos(
+                entry.BookmarkHwnd, IntPtr.Zero, x, y, 0, 0,
+                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+            entry.X = x;
+            entry.Y = y;
+        }
+
+        string tipText = BookmarkGdiPlus.FormatSlotTooltip(req.AppName, req.SlotState, req.IsPinnedCompare);
+        if (needMove || entry.LastTipText != tipText)
+        {
+            UpdateTooltip(entry, tipText, width, height);
+            entry.LastTipText = tipText;
+        }
+
+        if (!entry.IsShown)
+        {
+            NativeMethods.ShowWindow(entry.BookmarkHwnd, NativeMethods.SW_SHOWNOACTIVATE);
+            ApplyWindowZOrder(entry.BookmarkHwnd, entry.TooltipHwnd, isBookmarkTopmost, ref entry.AppliedTopmost);
+            entry.IsShown = true;
+        }
+        else if (entry.AppliedTopmost != isBookmarkTopmost)
+        {
+            ApplyWindowZOrder(entry.BookmarkHwnd, entry.TooltipHwnd, isBookmarkTopmost, ref entry.AppliedTopmost);
+        }
+    }
+
+    private static float ComputeUnreadIntensity(bool hasUnread, long startTick, long nowTick)
+    {
+        if (!hasUnread) return 0f;
+        long elapsed = nowTick - startTick;
+        if (elapsed > 3600) return 0.7f; // 3 周期呼吸后定格常亮，确保 0% CPU
+        double phase = (elapsed % 1200) / 1200.0 * Math.PI * 2.0;
+        return (float)(0.5 + 0.5 * Math.Sin(phase));
+    }
+
+    private static void RenderViaRenderer(
+        IntPtr hwnd,
+        int screenX, int screenY, int width, int height,
+        IBookmarkRenderer renderer,
+        BookmarkRenderContext ctx,
+        float expandProgress, float hoverGlow)
+    {
+        byte winAlpha = (byte)Math.Clamp(Math.Round(255.0 * ctx.OpacityPercent / 100.0), 40, 255);
+        RenderLayeredBitmap(hwnd, screenX, screenY, width, height, g =>
+        {
+            renderer.Render(g, width, height, ctx, expandProgress, hoverGlow);
+            if (ctx.IsDraggingPosition)
+            {
+                BookmarkGdiPlus.DrawDragHighlightBorder(g, width, height, ctx.Scale);
+            }
+        }, winAlpha);
+    }
+
+    private static void RenderLayeredBitmap(IntPtr hwnd, int screenX, int screenY, int width, int height, Action<IntPtr> drawAction, byte windowAlpha = 255)
+    {
+        if (!BookmarkGdiPlus.IsInitialized || width <= 0 || height <= 0) return;
+
+        var bih = new NativeMethods.BITMAPINFOHEADER
+        {
+            biSize = (uint)Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>(),
+            biWidth = width,
+            biHeight = -height,
+            biPlanes = 1,
+            biBitCount = 32,
+            biCompression = 0
+        };
+
+        IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
+        if (screenDc == IntPtr.Zero) return;
+
+        IntPtr memDc = NativeMethods.CreateCompatibleDC(screenDc);
+        IntPtr hDib = IntPtr.Zero;
+        IntPtr oldBmp = IntPtr.Zero;
+
+        try
+        {
+            if (memDc == IntPtr.Zero) return;
+            hDib = NativeMethods.CreateDIBSection(memDc, ref bih, 0, out IntPtr bits, IntPtr.Zero, 0);
+            if (hDib == IntPtr.Zero || bits == IntPtr.Zero) return;
+
+            int stride = width * 4;
+            if (BookmarkGdiPlus.GdipCreateBitmapFromScan0(width, height, stride, 0xE200B, bits, out IntPtr gdipBmp) == 0 && gdipBmp != IntPtr.Zero)
+            {
+                try
+                {
+                    if (BookmarkGdiPlus.GdipGetImageGraphicsContext(gdipBmp, out IntPtr g) == 0 && g != IntPtr.Zero)
+                    {
+                        try
+                        {
+                            BookmarkGdiPlus.GdipSetSmoothingMode(g, 4);
+                            BookmarkGdiPlus.GdipSetInterpolationMode(g, 7);
+                            BookmarkGdiPlus.GdipSetTextRenderingHint(g, 4);
+                            drawAction(g);
+                        }
+                        finally
+                        {
+                            BookmarkGdiPlus.GdipDeleteGraphics(g);
+                        }
+                    }
+                }
+                finally
+                {
+                    BookmarkGdiPlus.GdipDisposeImage(gdipBmp);
+                }
             }
 
-            ApplyBookmarkEntry(req, x, y, pw, ph, scale, isDark, themeAccent, isBookmarkTopmost);
+            oldBmp = NativeMethods.SelectObject(memDc, hDib);
+
+            var dstPt = new NativeMethods.POINT { X = screenX, Y = screenY };
+            var size = new NativeMethods.SIZE { cx = width, cy = height };
+            var srcPt = new NativeMethods.POINT { X = 0, Y = 0 };
+            var blend = new NativeMethods.BLENDFUNCTION
+            {
+                BlendOp = NativeMethods.AC_SRC_OVER,
+                BlendFlags = 0,
+                SourceConstantAlpha = windowAlpha,
+                AlphaFormat = NativeMethods.AC_SRC_ALPHA
+            };
+
+            NativeMethods.UpdateLayeredWindow(
+                hwnd, screenDc, ref dstPt, ref size, memDc, ref srcPt, 0, ref blend, NativeMethods.ULW_ALPHA);
+        }
+        finally
+        {
+            if (oldBmp != IntPtr.Zero && memDc != IntPtr.Zero)
+                NativeMethods.SelectObject(memDc, oldBmp);
+            if (hDib != IntPtr.Zero)
+                NativeMethods.DeleteObject(hDib);
+            if (memDc != IntPtr.Zero)
+                NativeMethods.DeleteDC(memDc);
+            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
         }
     }
 
     internal static int ComputeDesiredAxisPosition(
-        int winStart,
-        int winLength,
-        int bookmarkLength,
-        BookmarkAlignment alignment,
-        int spanStart,
-        int spanEnd,
-        int alignInset)
+        int winStart, int winLength, int bookmarkLength,
+        BookmarkAlignment alignment, int spanStart, int spanEnd, int alignInset)
     {
         int inset = winLength >= bookmarkLength + alignInset * 2 ? alignInset : 0;
         int raw = alignment switch
@@ -519,13 +2144,10 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
     internal static int[] PackAxisPositions(
         IReadOnlyList<(int Desired, int Length)> sortedItems,
-        int spanStart,
-        int spanEnd,
-        int itemGap)
+        int spanStart, int spanEnd, int itemGap)
     {
         var positions = new int[sortedItems.Count];
-        if (sortedItems.Count == 0)
-            return positions;
+        if (sortedItems.Count == 0) return positions;
 
         for (int i = 0; i < sortedItems.Count; i++)
         {
@@ -534,8 +2156,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
             if (i > 0)
             {
                 int minPos = positions[i - 1] + sortedItems[i - 1].Length + itemGap;
-                if (pos < minPos)
-                    pos = minPos;
+                if (pos < minPos) pos = minPos;
             }
             positions[i] = pos;
         }
@@ -556,112 +2177,6 @@ internal sealed class EdgeBookmarkManager : IDisposable
         return positions;
     }
 
-    private void ApplyBookmarkEntry(
-        BookmarkRenderRequest req,
-        int x,
-        int y,
-        int width,
-        int height,
-        double scale,
-        bool isDark,
-        (byte R, byte G, byte B) themeAccent,
-        bool isBookmarkTopmost)
-    {
-        if (!_entries.TryGetValue(req.TargetHwnd, out var entry))
-        {
-            IntPtr bmHwnd = CreateBookmarkWindow(isBookmarkTopmost);
-            if (bmHwnd == IntPtr.Zero) return;
-            IntPtr tipHwnd = CreateTooltipWindow(bmHwnd, isBookmarkTopmost);
-            entry = new BookmarkEntry
-            {
-                TargetHwnd = req.TargetHwnd,
-                BookmarkHwnd = bmHwnd,
-                TooltipHwnd = tipHwnd,
-                AppliedTopmost = isBookmarkTopmost
-            };
-            _entries[req.TargetHwnd] = entry;
-            s_hwndToManager[bmHwnd] = this;
-        }
-
-        entry.Edge = req.Edge;
-        entry.MonitorHandle = req.MonitorHandle;
-
-        var visual = AppIconColorExtractor.GetVisual(req.TargetHwnd, req.Pid, req.ProcessName);
-        var (bgR, bgG, bgB, textR, textG, textB, barR, barG, barB) =
-            ResolveColors(req.Style, visual, isDark, themeAccent);
-
-        int opacityPct = entry.IsHovered ? req.Style.HoverOpacityPercent : req.Style.IdleOpacityPercent;
-        string renderKey = string.Join('|',
-            req.AppName,
-            req.Edge,
-            width,
-            height,
-            Math.Round(scale, 2),
-            bgR, bgG, bgB,
-            textR, textG, textB,
-            barR, barG, barB,
-            opacityPct,
-            req.Style.ColorScope,
-            req.Style.CornerRadius,
-            req.Style.FontSize,
-            req.Style.ShowIcon,
-            req.Style.ShowName,
-            req.Style.SideOrientation,
-            entry.IsHovered,
-            visual != null);
-
-        bool needRedraw = entry.LastRenderKey != renderKey;
-        bool needMove = entry.X != x || entry.Y != y || entry.Width != width || entry.Height != height;
-
-        if (needRedraw)
-        {
-            RenderLayeredBookmark(
-                entry.BookmarkHwnd,
-                x, y, width, height,
-                scale,
-                req,
-                visual,
-                bgR, bgG, bgB,
-                textR, textG, textB,
-                barR, barG, barB,
-                opacityPct,
-                isDark,
-                entry.IsHovered);
-            entry.X = x;
-            entry.Y = y;
-            entry.Width = width;
-            entry.Height = height;
-            entry.LastRenderKey = renderKey;
-        }
-        else if (needMove)
-        {
-            NativeMethods.SetWindowPos(
-                entry.BookmarkHwnd,
-                IntPtr.Zero,
-                x, y, 0, 0,
-                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
-            entry.X = x;
-            entry.Y = y;
-        }
-
-        if (needMove || entry.LastTipText != req.AppName)
-        {
-            UpdateTooltip(entry, req.AppName, width, height);
-            entry.LastTipText = req.AppName;
-        }
-
-        if (!entry.IsShown)
-        {
-            NativeMethods.ShowWindow(entry.BookmarkHwnd, NativeMethods.SW_SHOWNOACTIVATE);
-            ApplyBookmarkZOrder(entry, isBookmarkTopmost);
-            entry.IsShown = true;
-        }
-        else if (entry.AppliedTopmost != isBookmarkTopmost)
-        {
-            ApplyBookmarkZOrder(entry, isBookmarkTopmost);
-        }
-    }
-
     public static (byte BgR, byte BgG, byte BgB, byte TextR, byte TextG, byte TextB, byte BarR, byte BarG, byte BarB)
         ResolveColors(
             BookmarkStyleSettings style,
@@ -669,37 +2184,9 @@ internal sealed class EdgeBookmarkManager : IDisposable
             bool isDark,
             (byte R, byte G, byte B) themeAccent)
     {
-        byte rawR, rawG, rawB;
-        switch (style.ColorMode)
-        {
-            case BookmarkColorMode.CustomColor:
-                (rawR, rawG, rawB) = PinBorderSettings.ParseRgb(style.CustomColorHex);
-                break;
-            case BookmarkColorMode.FollowTheme:
-                (rawR, rawG, rawB) = themeAccent;
-                break;
-            default: // AutoAppColor
-                if (visual is { HasDominantColor: true })
-                    (rawR, rawG, rawB) = (visual.DominantR, visual.DominantG, visual.DominantB);
-                else
-                    (rawR, rawG, rawB) = themeAccent;
-                break;
-        }
-
-        var (barR, barG, barB) = AppIconColorExtractor.BuildAccentBarColor(rawR, rawG, rawB);
-
-        if (style.ColorScope == BookmarkColorScope.AccentBarOnly)
-        {
-            byte bgR = isDark ? (byte)30 : (byte)252;
-            byte bgG = isDark ? (byte)30 : (byte)252;
-            byte bgB = isDark ? (byte)36 : (byte)254;
-            var (tr, tg, tb) = AppIconColorExtractor.ResolveReadableTextColor(bgR, bgG, bgB);
-            return (bgR, bgG, bgB, tr, tg, tb, barR, barG, barB);
-        }
-
-        var (softBgR, softBgG, softBgB, txtR, txtG, txtB) =
-            AppIconColorExtractor.BuildSoftBookmarkPalette(rawR, rawG, rawB, isDark);
-        return (softBgR, softBgG, softBgB, txtR, txtG, txtB, barR, barG, barB);
+        var (bgR, bgG, bgB, _, txtR, txtG, txtB, barR, barG, barB) =
+            BookmarkGdiPlus.ResolveSurfacePalette(style, visual, isDark, themeAccent, style.IdleOpacityPercent);
+        return (bgR, bgG, bgB, txtR, txtG, txtB, barR, barG, barB);
     }
 
     private static IntPtr CreateBookmarkWindow(bool isTopmost)
@@ -712,15 +2199,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
             (isTopmost ? NativeMethods.WS_EX_TOPMOST : 0));
 
         return NativeMethods.CreateWindowExW(
-            exStyle,
-            BookmarkClassName,
-            "EdgeStudioBookmark",
-            NativeMethods.WS_POPUP,
-            0, 0, 1, 1,
-            IntPtr.Zero,
-            IntPtr.Zero,
-            hInst,
-            IntPtr.Zero);
+            exStyle, BookmarkClassName, "EdgeStudioBookmark", NativeMethods.WS_POPUP,
+            0, 0, 1, 1, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
     }
 
     private static IntPtr CreateTooltipWindow(IntPtr ownerBookmarkHwnd, bool isTopmost)
@@ -734,17 +2214,11 @@ internal sealed class EdgeBookmarkManager : IDisposable
         IntPtr hInst = NativeMethods.GetModuleHandleW(null);
         IntPtr tip = NativeMethods.CreateWindowExW(
             (uint)(NativeMethods.WS_EX_NOACTIVATE | (isTopmost ? NativeMethods.WS_EX_TOPMOST : 0)),
-            "tooltips_class32",
-            "",
+            "tooltips_class32", "",
             NativeMethods.WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
-            0, 0, 0, 0,
-            ownerBookmarkHwnd,
-            IntPtr.Zero,
-            hInst,
-            IntPtr.Zero);
+            0, 0, 0, 0, ownerBookmarkHwnd, IntPtr.Zero, hInst, IntPtr.Zero);
 
         if (tip == IntPtr.Zero) return IntPtr.Zero;
-
         NativeMethods.SendMessageW(tip, TTM_SETMAXTIPWIDTH, IntPtr.Zero, new IntPtr(320));
 
         var ti = new TOOLINFOW
@@ -766,15 +2240,11 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 Marshal.StructureToPtr(ti, pTi, false);
                 NativeMethods.SendMessageW(tip, TTM_ADDTOOLW, IntPtr.Zero, pTi);
             }
-            finally
-            {
-                Marshal.FreeHGlobal(pTi);
-            }
+            finally { Marshal.FreeHGlobal(pTi); }
         }
         finally
         {
-            if (ti.lpszText != IntPtr.Zero)
-                Marshal.FreeHGlobal(ti.lpszText);
+            if (ti.lpszText != IntPtr.Zero) Marshal.FreeHGlobal(ti.lpszText);
         }
 
         return tip;
@@ -783,7 +2253,6 @@ internal sealed class EdgeBookmarkManager : IDisposable
     private static void UpdateTooltip(BookmarkEntry entry, string text, int width, int height)
     {
         if (entry.TooltipHwnd == IntPtr.Zero) return;
-
         const uint TTM_NEWTOOLRECTW = 0x0434;
         const uint TTM_UPDATETIPTEXTW = 0x0439;
 
@@ -811,457 +2280,6 @@ internal sealed class EdgeBookmarkManager : IDisposable
         }
     }
 
-    private static void RenderLayeredBookmark(
-        IntPtr hwnd,
-        int screenX,
-        int screenY,
-        int width,
-        int height,
-        double scale,
-        BookmarkRenderRequest req,
-        AppIconColorExtractor.CachedAppVisual? visual,
-        byte bgR, byte bgG, byte bgB,
-        byte textR, byte textG, byte textB,
-        byte barR, byte barG, byte barB,
-        int opacityPercent,
-        bool isDark,
-        bool isHovered)
-    {
-        if (!s_gdiplusInitialized) return;
-
-        var bih = new NativeMethods.BITMAPINFOHEADER
-        {
-            biSize = (uint)Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>(),
-            biWidth = width,
-            biHeight = -height,
-            biPlanes = 1,
-            biBitCount = 32,
-            biCompression = 0
-        };
-
-        IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
-        if (screenDc == IntPtr.Zero) return;
-
-        IntPtr memDc = NativeMethods.CreateCompatibleDC(screenDc);
-        IntPtr hDib = IntPtr.Zero;
-        IntPtr oldBmp = IntPtr.Zero;
-
-        try
-        {
-            if (memDc == IntPtr.Zero) return;
-            hDib = NativeMethods.CreateDIBSection(memDc, ref bih, 0, out IntPtr bits, IntPtr.Zero, 0);
-            if (hDib == IntPtr.Zero || bits == IntPtr.Zero) return;
-
-            int stride = width * 4;
-            // PixelFormat32bppPARGB = 0xE200B
-            if (GdipCreateBitmapFromScan0(width, height, stride, 0xE200B, bits, out IntPtr gdipBmp) == 0 && gdipBmp != IntPtr.Zero)
-            {
-                try
-                {
-                    if (GdipGetImageGraphicsContext(gdipBmp, out IntPtr g) == 0 && g != IntPtr.Zero)
-                    {
-                        try
-                        {
-                            GdipSetSmoothingMode(g, 4);        // AntiAlias
-                            GdipSetInterpolationMode(g, 7);   // HighQualityBicubic
-                            GdipSetTextRenderingHint(g, 4);   // TextRenderingHintAntiAlias
-
-                            DrawBookmarkContent(
-                                g, width, height, scale, req, visual,
-                                bgR, bgG, bgB, textR, textG, textB, barR, barG, barB,
-                                opacityPercent, isDark, isHovered);
-                        }
-                        finally
-                        {
-                            GdipDeleteGraphics(g);
-                        }
-                    }
-                }
-                finally
-                {
-                    GdipDisposeImage(gdipBmp);
-                }
-            }
-
-            oldBmp = NativeMethods.SelectObject(memDc, hDib);
-
-            var dstPt = new NativeMethods.POINT { X = screenX, Y = screenY };
-            var size = new NativeMethods.SIZE { cx = width, cy = height };
-            var srcPt = new NativeMethods.POINT { X = 0, Y = 0 };
-            var blend = new NativeMethods.BLENDFUNCTION
-            {
-                BlendOp = NativeMethods.AC_SRC_OVER,
-                BlendFlags = 0,
-                SourceConstantAlpha = 255,
-                AlphaFormat = NativeMethods.AC_SRC_ALPHA
-            };
-
-            NativeMethods.UpdateLayeredWindow(
-                hwnd, screenDc, ref dstPt, ref size, memDc, ref srcPt, 0, ref blend, NativeMethods.ULW_ALPHA);
-        }
-        finally
-        {
-            if (oldBmp != IntPtr.Zero && memDc != IntPtr.Zero)
-                NativeMethods.SelectObject(memDc, oldBmp);
-            if (hDib != IntPtr.Zero)
-                NativeMethods.DeleteObject(hDib);
-            if (memDc != IntPtr.Zero)
-                NativeMethods.DeleteDC(memDc);
-            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
-        }
-    }
-
-    private static void DrawBookmarkContent(
-        IntPtr g,
-        int width,
-        int height,
-        double scale,
-        BookmarkRenderRequest req,
-        AppIconColorExtractor.CachedAppVisual? visual,
-        byte bgR, byte bgG, byte bgB,
-        byte textR, byte textG, byte textB,
-        byte barR, byte barG, byte barB,
-        int opacityPercent,
-        bool isDark,
-        bool isHovered)
-    {
-        float rad = (float)(req.Style.CornerRadius * scale);
-        float rTL = req.Edge is DockEdge.Left or DockEdge.Top ? 0f : rad;
-        float rTR = req.Edge is DockEdge.Right or DockEdge.Top ? 0f : rad;
-        float rBR = req.Edge is DockEdge.Right or DockEdge.Bottom ? 0f : rad;
-        float rBL = req.Edge is DockEdge.Left or DockEdge.Bottom ? 0f : rad;
-
-        IntPtr bgPath = CreateDockedRoundedPath(0.5f, 0.5f, width - 1f, height - 1f, rTL, rTR, rBR, rBL);
-        if (bgPath == IntPtr.Zero) return;
-
-        try
-        {
-            byte bgAlpha = (byte)Math.Clamp(Math.Round(opacityPercent / 100.0 * 255.0), 40, 255);
-            if (GdipCreateSolidFill(ToArgb(bgAlpha, bgR, bgG, bgB), out IntPtr bgBrush) == 0)
-            {
-                GdipFillPath(g, bgBrush, bgPath);
-                GdipDeleteBrush(bgBrush);
-            }
-
-            // 裁剪到书签圆角内绘制侧边高亮色条
-            GdipSetClipPath(g, bgPath, 0);
-            float barThick = (float)Math.Max(2.0, Math.Round((req.Style.ColorScope == BookmarkColorScope.AccentBarOnly ? 3.5 : 2.5) * scale));
-            byte barAlpha = req.Style.ColorScope == BookmarkColorScope.AccentBarOnly
-                ? (byte)255
-                : (byte)(isHovered ? 235 : 185);
-            if (GdipCreateSolidFill(ToArgb(barAlpha, barR, barG, barB), out IntPtr barBrush) == 0)
-            {
-                switch (req.Edge)
-                {
-                    case DockEdge.Left:
-                        GdipFillRectangle(g, barBrush, 0, 0, barThick, height);
-                        break;
-                    case DockEdge.Right:
-                        GdipFillRectangle(g, barBrush, width - barThick, 0, barThick, height);
-                        break;
-                    case DockEdge.Top:
-                        GdipFillRectangle(g, barBrush, 0, 0, width, barThick);
-                        break;
-                    case DockEdge.Bottom:
-                        GdipFillRectangle(g, barBrush, 0, height - barThick, width, barThick);
-                        break;
-                }
-                GdipDeleteBrush(barBrush);
-            }
-            GdipResetClip(g);
-
-            // 细微边框增强在不同壁纸上的轮廓清晰度
-            byte borderAlpha = isHovered ? (byte)200 : (byte)110;
-            byte br = isHovered ? barR : (isDark ? (byte)255 : (byte)0);
-            byte bg = isHovered ? barG : (isDark ? (byte)255 : (byte)0);
-            byte bb = isHovered ? barB : (isDark ? (byte)255 : (byte)0);
-            if (GdipCreatePen1(ToArgb(borderAlpha, br, bg, bb), (float)Math.Max(1.0, scale), 2, out IntPtr pen) == 0)
-            {
-                GdipDrawPath(g, pen, bgPath);
-                GdipDeletePen(pen);
-            }
-        }
-        finally
-        {
-            GdipDeletePath(bgPath);
-        }
-
-        bool isVerticalSide = req.Edge is DockEdge.Left or DockEdge.Right &&
-                              req.Style.SideOrientation == BookmarkSideOrientation.Vertical &&
-                              req.Style.ShowName;
-
-        bool drawIcon = req.Style.ShowIcon && visual != null;
-        bool drawName = req.Style.ShowName && !string.IsNullOrWhiteSpace(req.AppName);
-
-        int padMain = (int)Math.Round(8 * scale);
-        int iconSize = (int)Math.Round(Math.Clamp(req.Style.FontSize + 4, 14, 22) * scale);
-        int gap = (int)Math.Round(6 * scale);
-
-        if (isVerticalSide)
-        {
-            int curY = padMain;
-            if (drawIcon && visual != null)
-            {
-                int ix = (width - iconSize) / 2;
-                DrawIconPixels(g, visual, ix, curY, iconSize, iconSize);
-                curY += iconSize + gap;
-            }
-            if (drawName)
-            {
-                DrawVerticalText(
-                    g, req.AppName,
-                    0, curY, width, Math.Max(10, height - curY - padMain / 2),
-                    (float)(req.Style.FontSize * scale),
-                    ToArgb(255, textR, textG, textB));
-            }
-            return;
-        }
-
-        // 横向紧凑布局
-        if (drawIcon && !drawName && visual != null)
-        {
-            int ix = (width - iconSize) / 2;
-            int iy = (height - iconSize) / 2;
-            DrawIconPixels(g, visual, ix, iy, iconSize, iconSize);
-            return;
-        }
-
-        float barOffset = (float)(3 * scale);
-        float leftPad = req.Edge == DockEdge.Left ? padMain + barOffset : padMain;
-        float rightPad = req.Edge == DockEdge.Right ? padMain + barOffset : padMain;
-        float textLeft = leftPad;
-
-        if (drawIcon && visual != null)
-        {
-            int ix = (int)Math.Round(leftPad);
-            int iy = (height - iconSize) / 2;
-            DrawIconPixels(g, visual, ix, iy, iconSize, iconSize);
-            textLeft = ix + iconSize + gap;
-        }
-
-        if (drawName)
-        {
-            float textWidth = Math.Max(8f, width - textLeft - rightPad);
-            DrawSingleLineText(
-                g, req.AppName,
-                textLeft, 0f, textWidth, height,
-                (float)(req.Style.FontSize * scale),
-                ToArgb(255, textR, textG, textB),
-                centerAlign: !drawIcon);
-        }
-    }
-
-    private static void DrawIconPixels(IntPtr g, AppIconColorExtractor.CachedAppVisual visual, int x, int y, int w, int h)
-    {
-        GCHandle handle = GCHandle.Alloc(visual.IconBgraPixels, GCHandleType.Pinned);
-        try
-        {
-            // PixelFormat32bppARGB = 0x26200A
-            if (GdipCreateBitmapFromScan0(
-                    visual.IconWidth,
-                    visual.IconHeight,
-                    visual.IconWidth * 4,
-                    0x26200A,
-                    handle.AddrOfPinnedObject(),
-                    out IntPtr iconBmp) == 0 && iconBmp != IntPtr.Zero)
-            {
-                try
-                {
-                    GdipDrawImageRectI(g, iconBmp, x, y, w, h);
-                }
-                finally
-                {
-                    GdipDisposeImage(iconBmp);
-                }
-            }
-        }
-        finally
-        {
-            handle.Free();
-        }
-    }
-
-    private static void DrawSingleLineText(
-        IntPtr g,
-        string text,
-        float x,
-        float y,
-        float w,
-        float h,
-        float fontSizePx,
-        uint argbColor,
-        bool centerAlign)
-    {
-        if (GdipCreateFontFamilyFromName("Microsoft YaHei", IntPtr.Zero, out IntPtr family) != 0 || family == IntPtr.Zero)
-            return;
-
-        try
-        {
-            if (GdipCreateFont(family, fontSizePx, 1, 2, out IntPtr font) != 0 || font == IntPtr.Zero) // Bold(1), UnitPixel(2)
-                return;
-
-            try
-            {
-                if (GdipCreateStringFormat(0, 0x0804, out IntPtr fmt) != 0 || fmt == IntPtr.Zero)
-                    return;
-
-                try
-                {
-                    GdipSetStringFormatFlags(fmt, 0x1000);       // StringFormatFlagsNoWrap
-                    GdipSetStringFormatTrimming(fmt, 3);         // StringTrimmingEllipsisCharacter
-                    GdipSetStringFormatAlign(fmt, centerAlign ? 1 : 0); // Center / Near
-                    GdipSetStringFormatLineAlign(fmt, 1);        // Vertical Center
-
-                    if (GdipCreateSolidFill(argbColor, out IntPtr brush) == 0 && brush != IntPtr.Zero)
-                    {
-                        try
-                        {
-                            var rect = new RectF { X = x, Y = y, Width = w, Height = h };
-                            GdipDrawString(g, text, text.Length, font, ref rect, fmt, brush);
-                        }
-                        finally
-                        {
-                            GdipDeleteBrush(brush);
-                        }
-                    }
-                }
-                finally
-                {
-                    GdipDeleteStringFormat(fmt);
-                }
-            }
-            finally
-            {
-                GdipDeleteFont(font);
-            }
-        }
-        finally
-        {
-            GdipDeleteFontFamily(family);
-        }
-    }
-
-    private static void DrawVerticalText(
-        IntPtr g,
-        string text,
-        float x,
-        float y,
-        float w,
-        float h,
-        float fontSizePx,
-        uint argbColor)
-    {
-        if (string.IsNullOrEmpty(text) || h < fontSizePx) return;
-        if (GdipCreateFontFamilyFromName("Microsoft YaHei", IntPtr.Zero, out IntPtr family) != 0 || family == IntPtr.Zero)
-            return;
-
-        try
-        {
-            if (GdipCreateFont(family, fontSizePx, 1, 2, out IntPtr font) != 0 || font == IntPtr.Zero)
-                return;
-
-            try
-            {
-                if (GdipCreateStringFormat(0, 0x0804, out IntPtr fmt) != 0 || fmt == IntPtr.Zero)
-                    return;
-
-                try
-                {
-                    GdipSetStringFormatFlags(fmt, 0x1000);
-                    GdipSetStringFormatAlign(fmt, 1);     // Center
-                    GdipSetStringFormatLineAlign(fmt, 1); // Center
-
-                    if (GdipCreateSolidFill(argbColor, out IntPtr brush) == 0 && brush != IntPtr.Zero)
-                    {
-                        try
-                        {
-                            float step = fontSizePx * 1.18f;
-                            int maxChars = Math.Max(1, (int)Math.Floor(h / step));
-                            bool truncated = text.Length > maxChars;
-                            int drawCount = truncated ? Math.Max(1, maxChars - 1) : text.Length;
-
-                            float totalH = (truncated ? maxChars : drawCount) * step;
-                            float startY = y + Math.Max(0f, (h - totalH) * 0.5f);
-
-                            for (int i = 0; i < drawCount; i++)
-                            {
-                                string ch = text[i].ToString();
-                                var rect = new RectF { X = x, Y = startY + i * step, Width = w, Height = step };
-                                GdipDrawString(g, ch, ch.Length, font, ref rect, fmt, brush);
-                            }
-
-                            if (truncated && maxChars >= 2)
-                            {
-                                var rect = new RectF { X = x, Y = startY + drawCount * step, Width = w, Height = step };
-                                GdipDrawString(g, "…", 1, font, ref rect, fmt, brush);
-                            }
-                        }
-                        finally
-                        {
-                            GdipDeleteBrush(brush);
-                        }
-                    }
-                }
-                finally
-                {
-                    GdipDeleteStringFormat(fmt);
-                }
-            }
-            finally
-            {
-                GdipDeleteFont(font);
-            }
-        }
-        finally
-        {
-            GdipDeleteFontFamily(family);
-        }
-    }
-
-    private static IntPtr CreateDockedRoundedPath(
-        float x, float y, float w, float h,
-        float rTL, float rTR, float rBR, float rBL)
-    {
-        if (GdipCreatePath(0, out IntPtr path) != 0 || path == IntPtr.Zero)
-            return IntPtr.Zero;
-
-        float maxR = MathF.Min(w, h) * 0.48f;
-        rTL = Math.Clamp(rTL, 0f, maxR);
-        rTR = Math.Clamp(rTR, 0f, maxR);
-        rBR = Math.Clamp(rBR, 0f, maxR);
-        rBL = Math.Clamp(rBL, 0f, maxR);
-
-        // Top-Left
-        if (rTL > 0.5f)
-            GdipAddPathArc(path, x, y, rTL * 2f, rTL * 2f, 180f, 90f);
-        else
-            GdipAddPathLine(path, x, y, x, y);
-
-        // Top-Right
-        if (rTR > 0.5f)
-            GdipAddPathArc(path, x + w - rTR * 2f, y, rTR * 2f, rTR * 2f, 270f, 90f);
-        else
-            GdipAddPathLine(path, x + w, y, x + w, y);
-
-        // Bottom-Right
-        if (rBR > 0.5f)
-            GdipAddPathArc(path, x + w - rBR * 2f, y + h - rBR * 2f, rBR * 2f, rBR * 2f, 0f, 90f);
-        else
-            GdipAddPathLine(path, x + w, y + h, x + w, y + h);
-
-        // Bottom-Left
-        if (rBL > 0.5f)
-            GdipAddPathArc(path, x, y + h - rBL * 2f, rBL * 2f, rBL * 2f, 90f, 90f);
-        else
-            GdipAddPathLine(path, x, y + h, x, y + h);
-
-        GdipClosePathFigure(path);
-        return path;
-    }
-
-    private static uint ToArgb(byte a, byte r, byte g, byte b) =>
-        ((uint)a << 24) | ((uint)r << 16) | ((uint)g << 8) | b;
-
     private void RemoveEntry(IntPtr targetHwnd)
     {
         if (_entries.Remove(targetHwnd, out var entry))
@@ -1276,13 +2294,26 @@ internal sealed class EdgeBookmarkManager : IDisposable
         }
     }
 
+    private void RemoveMiniDock((IntPtr MonitorHandle, DockEdge Edge) key)
+    {
+        if (_miniDocks.Remove(key, out var dock))
+        {
+            if (dock.BubbleHwnd != IntPtr.Zero)
+                NativeMethods.DestroyWindow(dock.BubbleHwnd);
+            if (dock.DockHwnd != IntPtr.Zero)
+            {
+                s_hwndToManager.Remove(dock.DockHwnd);
+                NativeMethods.DestroyWindow(dock.DockHwnd);
+            }
+        }
+    }
+
     public void DestroyAll()
     {
-        if (_entries.Count == 0) return;
+        CloseContextMenu();
         foreach (var entry in _entries.Values)
         {
-            if (entry.TooltipHwnd != IntPtr.Zero)
-                NativeMethods.DestroyWindow(entry.TooltipHwnd);
+            if (entry.TooltipHwnd != IntPtr.Zero) NativeMethods.DestroyWindow(entry.TooltipHwnd);
             if (entry.BookmarkHwnd != IntPtr.Zero)
             {
                 s_hwndToManager.Remove(entry.BookmarkHwnd);
@@ -1290,31 +2321,22 @@ internal sealed class EdgeBookmarkManager : IDisposable
             }
         }
         _entries.Clear();
+
+        foreach (var dock in _miniDocks.Values)
+        {
+            if (dock.BubbleHwnd != IntPtr.Zero) NativeMethods.DestroyWindow(dock.BubbleHwnd);
+            if (dock.DockHwnd != IntPtr.Zero)
+            {
+                s_hwndToManager.Remove(dock.DockHwnd);
+                NativeMethods.DestroyWindow(dock.DockHwnd);
+            }
+        }
+        _miniDocks.Clear();
     }
 
     public void Dispose()
     {
         DestroyAll();
-    }
-
-    #region Native GDI+ Flat API & Tooltip Interop
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct GdiPlusStartupInput
-    {
-        public uint GdiplusVersion;
-        public IntPtr DebugEventCallback;
-        public int SuppressBackgroundThread;
-        public int SuppressExternalCodecs;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RectF
-    {
-        public float X;
-        public float Y;
-        public float Width;
-        public float Height;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -1330,108 +2352,4 @@ internal sealed class EdgeBookmarkManager : IDisposable
         public IntPtr lParam;
         public IntPtr lpReserved;
     }
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdiplusStartup(out IntPtr token, ref GdiPlusStartupInput input, IntPtr output);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipCreateBitmapFromScan0(int width, int height, int stride, int format, IntPtr scan0, out IntPtr bitmap);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipGetImageGraphicsContext(IntPtr image, out IntPtr graphics);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipDisposeImage(IntPtr image);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipDeleteGraphics(IntPtr graphics);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipSetSmoothingMode(IntPtr graphics, int smoothingMode);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipSetInterpolationMode(IntPtr graphics, int interpolationMode);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipSetTextRenderingHint(IntPtr graphics, int mode);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipCreatePath(int brushMode, out IntPtr path);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipAddPathArc(IntPtr path, float x, float y, float width, float height, float startAngle, float sweepAngle);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipAddPathLine(IntPtr path, float x1, float y1, float x2, float y2);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipClosePathFigure(IntPtr path);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipDeletePath(IntPtr path);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipSetClipPath(IntPtr graphics, IntPtr path, int combineMode);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipResetClip(IntPtr graphics);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipCreateSolidFill(uint color, out IntPtr brush);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipFillPath(IntPtr graphics, IntPtr brush, IntPtr path);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipFillRectangle(IntPtr graphics, IntPtr brush, float x, float y, float width, float height);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipDeleteBrush(IntPtr brush);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipCreatePen1(uint color, float width, int unit, out IntPtr pen);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipDrawPath(IntPtr graphics, IntPtr pen, IntPtr path);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipDeletePen(IntPtr pen);
-
-    [DllImport("gdiplus.dll", CharSet = CharSet.Unicode)]
-    private static extern int GdipCreateFontFamilyFromName(string name, IntPtr fontCollection, out IntPtr fontFamily);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipDeleteFontFamily(IntPtr fontFamily);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipCreateFont(IntPtr fontFamily, float emSize, int style, int unit, out IntPtr font);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipDeleteFont(IntPtr font);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipCreateStringFormat(int formatAttributes, ushort language, out IntPtr format);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipSetStringFormatAlign(IntPtr format, int align);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipSetStringFormatLineAlign(IntPtr format, int align);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipSetStringFormatTrimming(IntPtr format, int trimming);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipSetStringFormatFlags(IntPtr format, int flags);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipDeleteStringFormat(IntPtr format);
-
-    [DllImport("gdiplus.dll", CharSet = CharSet.Unicode)]
-    private static extern int GdipDrawString(IntPtr graphics, string text, int length, IntPtr font, ref RectF layoutRect, IntPtr stringFormat, IntPtr brush);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipDrawImageRectI(IntPtr graphics, IntPtr image, int x, int y, int width, int height);
-
-    #endregion
 }

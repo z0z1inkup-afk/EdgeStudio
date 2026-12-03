@@ -760,7 +760,7 @@ public sealed class UpdateService
                 psi.Verb = "runas";
 
             Process.Start(psi);
-            App.Current.ExitCleanly();
+            App.Current.ExitApplicationCleanly("SelfUpdate", terminateProcess: true);
             return true;
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
@@ -816,6 +816,19 @@ $appDir      = Join-Path $InstallDir "app"
 $appBak      = Join-Path $InstallDir "app.bak_old"
 $launcher    = Join-Path $InstallDir "EdgeStudio.exe"
 $launcherBak = Join-Path $InstallDir "EdgeStudio.exe.bak"
+
+# 等待外层 Launcher 看门狗释放根目录 EdgeStudio.exe 文件句柄（最长 10 秒）
+for ($i = 0; $i -lt 50; $i++) {
+    if (-not (Test-Path -LiteralPath $launcher)) { break }
+    try {
+        $lfs = [System.IO.File]::Open($launcher, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        $lfs.Close()
+        break
+    }
+    catch {
+        Start-Sleep -Milliseconds 200
+    }
+}
 $srcApp      = Join-Path $SourceDir "app"
 $srcLauncher = Join-Path $SourceDir "EdgeStudio.exe"
 $srcReadme   = Join-Path $SourceDir "使用说明（必读）.txt"

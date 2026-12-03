@@ -145,7 +145,7 @@ public static class TrayPrivacyDialogs
         var s = cfg.TrayDeepHide;
         string hk = cfg.Hotkeys.ToggleDeepHideTray;
         if (s.ProcessNames.Count == 0)
-            return "未选择软件 · 点击「管理」添加";
+            return "未选择软件 · 点击配置隐藏列表";
 
         if (s.Enabled)
         {
@@ -263,8 +263,14 @@ public static class TrayPrivacyDialogs
         tabManage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         tabManage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(276) });
 
-        // 左栏
+        // 左栏：顶部总开关 + 第三方托盘列表
         var leftCol = new StackPanel { Spacing = 10 };
+
+        var (applyRow, tglApply, _) = SettingsUiKit.CreateToggleRow(
+            "启用托盘深度隐藏",
+            "开启后隐藏下方勾选软件的托盘图标，关闭时自动还原",
+            settings.Enabled);
+        leftCol.Children.Add(SettingsUiKit.CreateCard(null, applyRow, padding: new Thickness(14, 10, 14, 10)));
 
         var listBody = new StackPanel { Spacing = 8 };
         var listHeader = new Grid { ColumnSpacing = 8 };
@@ -300,19 +306,13 @@ public static class TrayPrivacyDialogs
         var listPanel = new StackPanel { Spacing = 4 };
         var listScroll = new ScrollViewer
         {
-            MaxHeight = 248,
+            MaxHeight = 236,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = listPanel
         };
         listBody.Children.Add(listScroll);
         leftCol.Children.Add(SettingsUiKit.CreateCard(null, listBody, padding: new Thickness(14, 12, 14, 12)));
-
-        var (applyRow, tglApply, _) = SettingsUiKit.CreateToggleRow(
-            "保存后立即深度隐藏所选软件",
-            "仅调用标准托盘接口，退出 EdgeStudio 时自动无损还原",
-            settings.Enabled || selected.Count > 0);
-        leftCol.Children.Add(SettingsUiKit.CreateCard(null, applyRow, padding: new Thickness(14, 10, 14, 10)));
 
         Grid.SetColumn(leftCol, 0);
         tabManage.Children.Add(leftCol);
@@ -655,8 +655,11 @@ public static class TrayPrivacyDialogs
             };
             cb.Checked += (_, _) =>
             {
+                bool wasEmpty = selected.Count == 0;
                 if (selected.Add(procName))
                 {
+                    if (wasEmpty && !tglApply.IsOn)
+                        tglApply.IsOn = true;
                     UpdateCount();
                     RebuildPoissonChips();
                 }

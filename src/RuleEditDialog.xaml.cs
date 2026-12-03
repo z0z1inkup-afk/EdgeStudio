@@ -8,7 +8,6 @@ public sealed partial class RuleEditDialog : ContentDialog
 {
     private readonly BindTargetRule _target;
     private readonly SegmentedControlHost _tabBar;
-    private readonly SegmentedControlHost _segBookmarkMode;
     private BookmarkStyleEditorControl? _bookmarkStyleEditor;
 
     public bool HideTrayIconSelected { get; private set; }
@@ -16,8 +15,6 @@ public sealed partial class RuleEditDialog : ContentDialog
 
     public RuleEditDialog(
         BindTargetRule rule,
-        int globalPeek,
-        int globalGap = 0,
         bool isTrayIconHidden = false,
         bool isExistingRule = true)
     {
@@ -51,9 +48,6 @@ public sealed partial class RuleEditDialog : ContentDialog
         };
         HeaderTabHost.Child = _tabBar.Root;
 
-        LblEdgeGapSub.Text = $"0 为跟随全局 ({globalGap}px)";
-        LblPeekPxSub.Text = $"0 为跟随全局 ({globalPeek}px)";
-
         TxtDisplayName.Text = rule.DisplayName;
         TxtProcessName.Text = rule.ProcessName;
         CmbEdge.SelectedIndex = rule.LastEdge switch
@@ -64,13 +58,6 @@ public sealed partial class RuleEditDialog : ContentDialog
             DockEdge.Bottom => 4,
             _ => 0
         };
-
-        SldEdgeGap.Value = Math.Clamp(rule.EdgeGap, 0, 300);
-        TxtEdgeGapVal.Text = FormatGapValue(SldEdgeGap.Value);
-
-        int peekSliderVal = rule.PeekPixels >= 2 ? Math.Clamp(rule.PeekPixels - 1, 1, 59) : 0;
-        SldPeekPx.Value = peekSliderVal;
-        TxtPeekPxVal.Text = FormatPeekSliderValue(peekSliderVal);
 
         TglAutoRedock.IsOn = rule.AutoRedock;
         TglHideTaskbar.IsOn = rule.HideFromTaskbar;
@@ -87,24 +74,6 @@ public sealed partial class RuleEditDialog : ContentDialog
         ChkExactTitle.IsChecked = rule.ExactTitle;
 
         rule.Bookmark ??= new BookmarkRuleOverride();
-        int modeIdx = rule.Bookmark.EnabledMode switch
-        {
-            BookmarkRuleEnabledMode.Enabled => 1,
-            BookmarkRuleEnabledMode.Disabled => 2,
-            _ => 0
-        };
-        _segBookmarkMode = new SegmentedControlHost(
-            [
-                new SegmentedOption("跟随全局"),
-                new SegmentedOption("始终启用"),
-                new SegmentedOption("禁用书签")
-            ],
-            initialIndex: modeIdx,
-            compact: true,
-            fixedWidth: 252);
-        _segBookmarkMode.SelectionChanged += _ => SyncBookmarkOverrideState();
-        RuleBookmarkModeHost.Child = _segBookmarkMode.Root;
-
         TglUseCustomBookmarkStyle.IsOn = rule.Bookmark.UseCustomStyle;
         EnsureBookmarkStyleEditor();
         SyncBookmarkOverrideState();
@@ -138,34 +107,8 @@ public sealed partial class RuleEditDialog : ContentDialog
     private void SyncBookmarkOverrideState()
     {
         if (_bookmarkStyleEditor == null) return;
-        bool disabledByRule = _segBookmarkMode.SelectedIndex == 2;
-        bool useCustom = TglUseCustomBookmarkStyle.IsOn;
-        TglUseCustomBookmarkStyle.IsEnabled = !disabledByRule;
-        _bookmarkStyleEditor.SetIsEditable(!disabledByRule && useCustom);
-    }
-
-    private void OnEdgeGapSliderChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        if (TxtEdgeGapVal != null)
-            TxtEdgeGapVal.Text = FormatGapValue(e.NewValue);
-    }
-
-    private void OnPeekPxSliderChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        if (TxtPeekPxVal != null)
-            TxtPeekPxVal.Text = FormatPeekSliderValue(e.NewValue);
-    }
-
-    private static string FormatGapValue(double v)
-    {
-        int n = (int)Math.Round(v);
-        return n <= 0 ? "全局" : $"{n}px";
-    }
-
-    private static string FormatPeekSliderValue(double v)
-    {
-        int idx = (int)Math.Round(v);
-        return idx <= 0 ? "全局" : $"{idx + 1}px";
+        TglUseCustomBookmarkStyle.IsEnabled = true;
+        _bookmarkStyleEditor.SetIsEditable(TglUseCustomBookmarkStyle.IsOn);
     }
 
     private void OnSavedSizeNumberChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
@@ -188,6 +131,19 @@ public sealed partial class RuleEditDialog : ContentDialog
         UpdateSavedSizeSubtitle();
     }
 
+    private async void OnAdvancedExpanderExpanding(Expander sender, ExpanderExpandingEventArgs args)
+    {
+        // 等待 Expander 展开测量更新后平滑滚到底部，确保全部子选项立即可见
+        await Task.Delay(120);
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (TabGeneral.ScrollableHeight > 0)
+            {
+                TabGeneral.ChangeView(null, TabGeneral.ScrollableHeight, null, disableAnimation: false);
+            }
+        });
+    }
+
     private void OnDeleteRuleClick(object sender, RoutedEventArgs e)
     {
         DeleteRequested = true;
@@ -208,10 +164,6 @@ public sealed partial class RuleEditDialog : ContentDialog
             return;
         }
 
-        int gap = Math.Clamp((int)Math.Round(SldEdgeGap.Value), 0, 300);
-        int peekSliderIdx = Math.Clamp((int)Math.Round(SldPeekPx.Value), 0, 59);
-        int peek = peekSliderIdx == 0 ? 0 : peekSliderIdx + 1;
-
         _target.ProcessName = proc;
         _target.DisplayName = string.IsNullOrWhiteSpace(TxtDisplayName.Text) ? proc : TxtDisplayName.Text.Trim();
         _target.LastEdge = CmbEdge.SelectedIndex switch
@@ -222,8 +174,8 @@ public sealed partial class RuleEditDialog : ContentDialog
             4 => DockEdge.Bottom,
             _ => DockEdge.None
         };
-        _target.EdgeGap = gap;
-        _target.PeekPixels = peek;
+        _target.EdgeGap = 0;
+        _target.PeekPixels = 0;
         _target.AutoRedock = TglAutoRedock.IsOn;
         _target.HideFromTaskbar = TglHideTaskbar.IsOn;
         HideTrayIconSelected = TglHideTrayIcon.IsOn;
@@ -236,16 +188,15 @@ public sealed partial class RuleEditDialog : ContentDialog
         _target.ExactTitle = ChkExactTitle.IsChecked == true;
 
         _target.Bookmark ??= new BookmarkRuleOverride();
-        _target.Bookmark.EnabledMode = _segBookmarkMode.SelectedIndex switch
-        {
-            1 => BookmarkRuleEnabledMode.Enabled,
-            2 => BookmarkRuleEnabledMode.Disabled,
-            _ => BookmarkRuleEnabledMode.FollowGlobal
-        };
+        bool wasCustom = _target.Bookmark.UseCustomStyle;
+        var prevAlign = _target.Bookmark.Style.Alignment;
+        _target.Bookmark.EnabledMode = BookmarkRuleEnabledMode.FollowGlobal;
         _target.Bookmark.UseCustomStyle = TglUseCustomBookmarkStyle.IsOn;
         if (_target.Bookmark.UseCustomStyle && _bookmarkStyleEditor != null)
         {
             _target.Bookmark.Style = _bookmarkStyleEditor.BuildStyle();
+            if (!wasCustom || _target.Bookmark.Style.Alignment != prevAlign)
+                _target.EdgeOffsetPercent = null;
         }
         _target.Bookmark.Normalize();
     }

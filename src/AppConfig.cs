@@ -25,8 +25,7 @@ public static class PreferenceKeys
         PinBorder,
         EdgeBookmark,
         Personalization,
-        TrayDeepHide,
-        GlobalSpacing
+        TrayDeepHide
     ];
 
     public static readonly string[] DefaultTrayOrder =
@@ -37,7 +36,6 @@ public static class PreferenceKeys
         PinBorder,
         EdgeBookmark,
         Personalization,
-        GlobalSpacing,
         TrayDeepHide
     ];
 
@@ -304,11 +302,64 @@ public sealed class PersonalizationSettings
     };
 }
 
+public enum BookmarkShapeStyle
+{
+    LiquidEar = 0,
+    LuminousThread = 1,
+    IndexTab = 2,
+    MiniDock = 3,
+    ClassicCapsule = 4
+}
+
+public enum BookmarkColorAccentMode
+{
+    FrostedAccent = 0,
+    SolidFill = 1
+}
+
+[JsonConverter(typeof(BookmarkTriggerModeJsonConverter))]
 public enum BookmarkTriggerMode
 {
-    HoverOrClick,
-    Hover,
-    Click
+    ClickAutoHide = 0,
+    EdgeBump = 1,
+    HoverClassic = 2
+}
+
+public sealed class BookmarkTriggerModeJsonConverter : JsonConverter<BookmarkTriggerMode>
+{
+    public override BookmarkTriggerMode Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int num))
+        {
+            return num switch
+            {
+                1 => BookmarkTriggerMode.EdgeBump,
+                2 => BookmarkTriggerMode.HoverClassic,
+                _ => BookmarkTriggerMode.ClickAutoHide
+            };
+        }
+
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            string raw = (reader.GetString() ?? "").Trim();
+            if (raw.Equals("EdgeBump", StringComparison.OrdinalIgnoreCase))
+                return BookmarkTriggerMode.EdgeBump;
+            if (raw.Equals("HoverClassic", StringComparison.OrdinalIgnoreCase) ||
+                raw.Equals("Hover", StringComparison.OrdinalIgnoreCase) ||
+                raw.Equals("HoverOrClick", StringComparison.OrdinalIgnoreCase))
+                return BookmarkTriggerMode.HoverClassic;
+            if (raw.Equals("ClickAutoHide", StringComparison.OrdinalIgnoreCase) ||
+                raw.Equals("Click", StringComparison.OrdinalIgnoreCase))
+                return BookmarkTriggerMode.ClickAutoHide;
+        }
+
+        return BookmarkTriggerMode.ClickAutoHide;
+    }
+
+    public override void Write(Utf8JsonWriter writer, BookmarkTriggerMode value, JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value.ToString());
+    }
 }
 
 public enum BookmarkColorMode
@@ -355,6 +406,12 @@ public enum BookmarkRuleEnabledMode
 public sealed class BookmarkStyleSettings
 {
     [JsonConverter(typeof(JsonStringEnumConverter))]
+    public BookmarkShapeStyle ShapeStyle { get; set; } = BookmarkShapeStyle.MiniDock;
+
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public BookmarkColorAccentMode ColorAccentMode { get; set; } = BookmarkColorAccentMode.FrostedAccent;
+
+    [JsonConverter(typeof(JsonStringEnumConverter))]
     public BookmarkColorMode ColorMode { get; set; } = BookmarkColorMode.AutoAppColor;
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -368,11 +425,11 @@ public sealed class BookmarkStyleSettings
     public int CustomWidth { get; set; } = 128;
     public int CustomHeight { get; set; } = 32;
     public int CornerRadius { get; set; } = 10;
-    public int IdleOpacityPercent { get; set; } = 84;
+    public int IdleOpacityPercent { get; set; } = 75;
     public int HoverOpacityPercent { get; set; } = 98;
     public int FontSize { get; set; } = 12;
     public bool ShowIcon { get; set; } = true;
-    public bool ShowName { get; set; } = true;
+    public bool ShowName { get; set; } = false;
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public BookmarkSideOrientation SideOrientation { get; set; } = BookmarkSideOrientation.Horizontal;
@@ -382,6 +439,10 @@ public sealed class BookmarkStyleSettings
 
     public void Normalize()
     {
+        if (ShapeStyle is not (BookmarkShapeStyle.MiniDock or BookmarkShapeStyle.LuminousThread))
+            ShapeStyle = BookmarkShapeStyle.MiniDock;
+        if (!Enum.IsDefined(typeof(BookmarkColorAccentMode), ColorAccentMode))
+            ColorAccentMode = BookmarkColorAccentMode.FrostedAccent;
         if (!Enum.IsDefined(typeof(BookmarkColorMode), ColorMode))
             ColorMode = BookmarkColorMode.AutoAppColor;
         if (!Enum.IsDefined(typeof(BookmarkColorScope), ColorScope))
@@ -407,6 +468,8 @@ public sealed class BookmarkStyleSettings
 
     public BookmarkStyleSettings Clone() => new()
     {
+        ShapeStyle = ShapeStyle,
+        ColorAccentMode = ColorAccentMode,
         ColorMode = ColorMode,
         ColorScope = ColorScope,
         CustomColorHex = CustomColorHex,
@@ -468,30 +531,57 @@ public sealed class BookmarkGlobalSettings
 {
     public bool Enabled { get; set; } = true;
 
-    [JsonConverter(typeof(JsonStringEnumConverter))]
-    public BookmarkTriggerMode TriggerMode { get; set; } = BookmarkTriggerMode.HoverOrClick;
+    [JsonConverter(typeof(BookmarkTriggerModeJsonConverter))]
+    public BookmarkTriggerMode TriggerMode { get; set; } = BookmarkTriggerMode.ClickAutoHide;
 
     public int HoverDelayMs { get; set; } = 140;
     public bool HideWindowPeekWhenActive { get; set; } = true;
     public bool IsBookmarkTopmost { get; set; } = true;
+    public bool EnableAutoMiniDock { get; set; } = false;
+    public bool EnableIdleShrink { get; set; } = false;
+    public bool EnableEdgeWheelSwitch { get; set; } = true;
+    public bool EnableSlotHotkeys { get; set; } = false;
+    public string SlotHotkeyModifiers { get; set; } = "Alt";
+    public Dictionary<string, double> MiniDockEdgeOffsets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public BookmarkStyleSettings DefaultStyle { get; set; } = new();
 
     public void Normalize()
     {
+        Enabled = true;
+        HideWindowPeekWhenActive = true;
         if (!Enum.IsDefined(typeof(BookmarkTriggerMode), TriggerMode))
-            TriggerMode = BookmarkTriggerMode.HoverOrClick;
+            TriggerMode = BookmarkTriggerMode.ClickAutoHide;
         HoverDelayMs = Math.Clamp(HoverDelayMs, 0, 800);
+        SlotHotkeyModifiers = HotkeyManager.NormalizeModifiersString(SlotHotkeyModifiers);
+
+        MiniDockEdgeOffsets ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        var cleanOffsets = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in MiniDockEdgeOffsets)
+        {
+            if (kv.Key is "Left" or "Right" or "Top" or "Bottom" && !double.IsNaN(kv.Value) && !double.IsInfinity(kv.Value))
+            {
+                cleanOffsets[kv.Key] = Math.Clamp(kv.Value, 0.0, 1.0);
+            }
+        }
+        MiniDockEdgeOffsets = cleanOffsets;
+
         DefaultStyle ??= new BookmarkStyleSettings();
         DefaultStyle.Normalize();
     }
 
     public BookmarkGlobalSettings Clone() => new()
     {
-        Enabled = Enabled,
+        Enabled = true,
         TriggerMode = TriggerMode,
         HoverDelayMs = HoverDelayMs,
-        HideWindowPeekWhenActive = HideWindowPeekWhenActive,
+        HideWindowPeekWhenActive = true,
         IsBookmarkTopmost = IsBookmarkTopmost,
+        EnableAutoMiniDock = EnableAutoMiniDock,
+        EnableIdleShrink = EnableIdleShrink,
+        EnableEdgeWheelSwitch = EnableEdgeWheelSwitch,
+        EnableSlotHotkeys = EnableSlotHotkeys,
+        SlotHotkeyModifiers = SlotHotkeyModifiers,
+        MiniDockEdgeOffsets = new Dictionary<string, double>(MiniDockEdgeOffsets, StringComparer.OrdinalIgnoreCase),
         DefaultStyle = DefaultStyle.Clone()
     };
 }
@@ -506,8 +596,7 @@ public sealed class BookmarkRuleOverride
 
     public void Normalize()
     {
-        if (!Enum.IsDefined(typeof(BookmarkRuleEnabledMode), EnabledMode))
-            EnabledMode = BookmarkRuleEnabledMode.FollowGlobal;
+        EnabledMode = BookmarkRuleEnabledMode.FollowGlobal;
         Style ??= new BookmarkStyleSettings();
         Style.Normalize();
     }
@@ -557,6 +646,8 @@ public sealed class BindTargetRule
     public DockEdge LastEdge { get; set; } = DockEdge.None;
 
     public int? LastOffset { get; set; } = null;
+    public double? EdgeOffsetPercent { get; set; } = null;
+    public int? MiniDockSlotOrder { get; set; } = null;
     public bool Enabled { get; set; } = true;
     public BookmarkRuleOverride Bookmark { get; set; } = new();
 
@@ -637,12 +728,6 @@ public sealed class BindTargetRule
             parts.Add($"自动贴{edgeLabel}");
         }
 
-        int effectiveGap = EdgeGap > 0 ? EdgeGap : globalGap;
-        if (effectiveGap > 0)
-            parts.Add(EdgeGap > 0 ? $"边距 {effectiveGap}px" : $"全局边距 {effectiveGap}px");
-
-        parts.Add(PeekPixels >= 2 ? $"露边 {PeekPixels}px" : $"露边 {globalPeek}px");
-
         if (HideFromTaskbar)
             parts.Add("任务栏已隐");
 
@@ -683,18 +768,7 @@ public sealed class AppConfig
     public List<string> FavoritePreferences { get; set; } = [];
     public List<BindTargetRule> Targets { get; set; } = [];
 
-    public bool IsBookmarkEnabledForRule(BindTargetRule? rule)
-    {
-        if (rule == null)
-            return Bookmark.Enabled;
-
-        return rule.Bookmark.EnabledMode switch
-        {
-            BookmarkRuleEnabledMode.Enabled => true,
-            BookmarkRuleEnabledMode.Disabled => false,
-            _ => Bookmark.Enabled
-        };
-    }
+    public bool IsBookmarkEnabledForRule(BindTargetRule? rule) => true;
 
     public BookmarkStyleSettings ResolveBookmarkStyle(BindTargetRule? rule) =>
         rule is { Bookmark.UseCustomStyle: true } ? rule.Bookmark.Style : Bookmark.DefaultStyle;
@@ -738,13 +812,20 @@ public sealed class AppConfig
         }
     }
 
+    private static string? s_customConfigFilePath;
+
+    public static void SetCustomConfigFilePath(string? path)
+    {
+        s_customConfigFilePath = string.IsNullOrWhiteSpace(path) ? null : Path.GetFullPath(path);
+    }
+
     [JsonIgnore]
     public static string ConfigDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "EdgeStudio");
 
     [JsonIgnore]
-    public static string ConfigFilePath => Path.Combine(ConfigDir, "config.json");
+    public static string ConfigFilePath => s_customConfigFilePath ?? Path.Combine(ConfigDir, "config.json");
 
     [JsonIgnore]
     public static string LegacyConfigFilePath => Path.Combine(BaseDir, "config.json");
@@ -772,8 +853,8 @@ public sealed class AppConfig
 
     public void Normalize()
     {
-        GlobalEdgeGap = Math.Clamp(GlobalEdgeGap, 0, 300);
-        PeekPixels = Math.Clamp(PeekPixels, 2, 60);
+        GlobalEdgeGap = 0;
+        PeekPixels = 0;
         SnapThreshold = Math.Clamp(SnapThreshold, 4, 50);
         UnsnapThreshold = Math.Clamp(UnsnapThreshold, Math.Max(12, SnapThreshold + 6), 120);
         MaxSmallModeWidth = Math.Clamp(MaxSmallModeWidth, 350, 1200);
@@ -849,8 +930,10 @@ public sealed class AppConfig
             if (string.IsNullOrWhiteSpace(rule.DisplayName))
                 rule.DisplayName = rule.ProcessName;
             if (rule.MaxWidth < 0) rule.MaxWidth = 0;
-            rule.EdgeGap = Math.Clamp(rule.EdgeGap, 0, 300);
-            rule.PeekPixels = rule.PeekPixels <= 0 ? 0 : Math.Clamp(rule.PeekPixels, 2, 60);
+            rule.EdgeGap = 0;
+            rule.PeekPixels = 0;
+            if (rule.EdgeOffsetPercent.HasValue)
+                rule.EdgeOffsetPercent = Math.Clamp(rule.EdgeOffsetPercent.Value, 0.0, 1.0);
             if (rule.SavedWidth < 0) rule.SavedWidth = 0;
             if (rule.SavedHeight < 0) rule.SavedHeight = 0;
             if (!Enum.IsDefined(typeof(DockEdge), rule.LastEdge))

@@ -518,6 +518,13 @@ public sealed class SegmentedControlHost
 {
     public Border Root { get; }
     public int SelectedIndex { get; private set; }
+
+    public void SetSelectedIndex(int index)
+    {
+        if (index < 0 || index >= _buttons.Count) return;
+        SelectedIndex = index;
+        RefreshTheme();
+    }
     public event Action<int>? SelectionChanged;
 
     private readonly IReadOnlyList<SegmentedOption> _options;
@@ -783,5 +790,131 @@ public sealed class OptionCardRadioGroup
             _innerDots[i].Visibility = sel ? Visibility.Visible : Visibility.Collapsed;
             _titles[i].FontWeight = sel ? FontWeights.Bold : FontWeights.Normal;
         }
+    }
+}
+
+public static class BookmarkThumbnailFactory
+{
+    /// <summary>
+    /// 纯 WinUI 3 矢量绘制 48×48 书签形态缩略图（零字体字形、零 LayoutCycleException 风险）。
+    /// </summary>
+    public static Border CreateShapeThumbnail(BookmarkShapeStyle shape, bool isSelected, bool isDark)
+    {
+        var accent = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
+        var surface = new SolidColorBrush(isDark ? Color.FromArgb(255, 38, 44, 48) : Color.FromArgb(255, 240, 244, 249));
+        var shapeFill = new SolidColorBrush(isDark ? Color.FromArgb(255, 58, 66, 74) : Color.FromArgb(255, 255, 255, 255));
+        var stroke = new SolidColorBrush(isDark ? Color.FromArgb(140, 255, 255, 255) : Color.FromArgb(90, 15, 23, 42));
+
+        var canvas = new Canvas { Width = 48, Height = 48 };
+
+        // 左侧模拟屏幕边缘竖线
+        var edgeLine = new Microsoft.UI.Xaml.Shapes.Rectangle
+        {
+            Width = 2,
+            Height = 36,
+            RadiusX = 1,
+            RadiusY = 1,
+            Fill = isSelected ? accent : stroke
+        };
+        Canvas.SetLeft(edgeLine, 9);
+        Canvas.SetTop(edgeLine, 6);
+        canvas.Children.Add(edgeLine);
+
+        if (shape == BookmarkShapeStyle.LuminousThread)
+        {
+            var glow = new Border
+            {
+                Width = 11,
+                Height = 28,
+                CornerRadius = new CornerRadius(5.5),
+                Background = accent,
+                Opacity = 0.24
+            };
+            Canvas.SetLeft(glow, 11);
+            Canvas.SetTop(glow, 10);
+            canvas.Children.Add(glow);
+
+            var thread = new Border
+            {
+                Width = 3.5,
+                Height = 24,
+                CornerRadius = new CornerRadius(1.75),
+                Background = accent
+            };
+            Canvas.SetLeft(thread, 12);
+            Canvas.SetTop(thread, 12);
+            canvas.Children.Add(thread);
+        }
+        else
+        {
+            var dock = new Border
+            {
+                Width = 18,
+                Height = 34,
+                CornerRadius = new CornerRadius(0, 8, 8, 0),
+                Background = shapeFill,
+                BorderBrush = stroke,
+                BorderThickness = new Thickness(1)
+            };
+            Canvas.SetLeft(dock, 11);
+            Canvas.SetTop(dock, 7);
+            canvas.Children.Add(dock);
+
+            var activeBar = new Border
+            {
+                Width = 2.5,
+                Height = 7,
+                CornerRadius = new CornerRadius(1.25),
+                Background = accent
+            };
+            Canvas.SetLeft(activeBar, 12);
+            Canvas.SetTop(activeBar, 11);
+            canvas.Children.Add(activeBar);
+
+            for (int i = 0; i < 3; i++)
+            {
+                var dot = new Border
+                {
+                    Width = 8,
+                    Height = 6,
+                    CornerRadius = new CornerRadius(2),
+                    Background = i == 0 ? accent : stroke
+                };
+                Canvas.SetLeft(dot, 17);
+                Canvas.SetTop(dot, 11 + i * 9);
+                canvas.Children.Add(dot);
+            }
+        }
+
+        return new Border
+        {
+            Width = 48,
+            Height = 48,
+            CornerRadius = new CornerRadius(10),
+            Background = surface,
+            BorderBrush = isSelected ? accent : stroke,
+            BorderThickness = new Thickness(isSelected ? 1.5 : 1),
+            Child = canvas
+        };
+    }
+}
+
+/// <summary>
+/// 整行可点设置导航行按钮：支持手型光标、浅/深色圆角悬停高亮与零边框直达体验。
+/// </summary>
+public sealed class InteractiveNavRowButton : Button
+{
+    public InteractiveNavRowButton()
+    {
+        DefaultStyleKey = typeof(Button);
+        ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
+
+        var transparent = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+        Resources["ButtonBackgroundPointerOver"] = ThemeManager.GetBrush("HoverSurfaceBrush", Color.FromArgb(255, 240, 243, 247));
+        Resources["ButtonBackgroundPressed"] = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
+        Resources["ButtonBorderBrushPointerOver"] = transparent;
+        Resources["ButtonBorderBrushPressed"] = transparent;
+        Resources["ButtonForegroundPointerOver"] = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
+        Resources["ButtonForegroundPressed"] = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
     }
 }

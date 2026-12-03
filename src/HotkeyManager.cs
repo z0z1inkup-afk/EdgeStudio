@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
 using Windows.System;
 
 namespace SteamEdgeHide;
@@ -30,9 +31,18 @@ public sealed class HotkeyManager : IDisposable
     private readonly NativeMethods.WndProcDelegate _wndProcDelegate;
     private IntPtr _hwnd;
     private readonly HashSet<int> _registeredIds = [];
+    private readonly HashSet<int> _registeredSlotIds = [];
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _slotHoldTimer;
+    private int _activeSlotIndex = -1;
+    private uint _activeSlotVk;
+    private uint _activeSlotModifiers = NativeMethods.MOD_ALT;
+    private long _activeSlotDownTick;
+    private bool _activeSlotHoldFired;
 
     public event Action<HotkeyAction>? HotkeyPressed;
     public event Action? SessionEnding;
+    public event Action<int>? SlotHotkeyHoldReached;
+    public event Action<int, bool>? SlotHotkeyReleased;
 
     public HotkeyManager()
     {
@@ -72,6 +82,11 @@ public sealed class HotkeyManager : IDisposable
         if (msg == NativeMethods.WM_HOTKEY)
         {
             int id = wParam.ToInt32();
+            if (id is >= 101 and <= 110)
+            {
+                OnSlotHotkeyDown(id - 101);
+                return IntPtr.Zero;
+            }
             if (Enum.IsDefined(typeof(HotkeyAction), id))
             {
                 HotkeyPressed?.Invoke((HotkeyAction)id);
@@ -377,9 +392,165 @@ public sealed class HotkeyManager : IDisposable
         };
     }
 
+    public static uint ParseModifiers(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return NativeMethods.MOD_ALT;
+
+        uint mods = 0;
+        string[] tokens = raw.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (string token in tokens)
+        {
+            switch (token.ToUpperInvariant())
+            {
+                case "CTRL":
+                case "CONTROL":
+                    mods |= NativeMethods.MOD_CONTROL;
+                    break;
+                case "ALT":
+                    mods |= NativeMethods.MOD_ALT;
+                    break;
+                case "SHIFT":
+                    mods |= NativeMethods.MOD_SHIFT;
+                    break;
+                case "WIN":
+                case "WINDOWS":
+                case "LWIN":
+                case "RWIN":
+                    mods |= NativeMethods.MOD_WIN;
+                    break;
+            }
+        }
+        return mods == 0 ? NativeMethods.MOD_ALT : mods;
+    }
+
+    public static string FormatModifiers(uint modifiers)
+    {
+        var parts = new List<string>(4);
+        if ((modifiers & NativeMethods.MOD_CONTROL) != 0) parts.Add("Ctrl");
+        if ((modifiers & NativeMethods.MOD_ALT) != 0) parts.Add("Alt");
+        if ((modifiers & NativeMethods.MOD_SHIFT) != 0) parts.Add("Shift");
+        if ((modifiers & NativeMethods.MOD_WIN) != 0) parts.Add("Win");
+        return parts.Count > 0 ? string.Join("+", parts) : "Alt";
+    }
+
+    public static string NormalizeModifiersString(string? raw) =>
+        FormatModifiers(ParseModifiers(raw));
+
+    public bool ApplySlotHotkeys(
+        bool enabled,
+        string? modifiersRaw,
+        Microsoft.UI.Dispatching.DispatcherQueue dispatcher,
+        out List<string> errors)
+    {
+        errors = [];
+        UnregisterSlotHotkeys();
+        if (!enabled || _hwnd == IntPtr.Zero)
+            return true;
+
+        if (_slotHoldTimer == null)
+        {
+            _slotHoldTimer = dispatcher.CreateTimer();
+            _slotHoldTimer.Interval = TimeSpan.FromMilliseconds(16);
+            _slotHoldTimer.Tick += OnSlotHoldTimerTick;
+        }
+
+        uint mods = ParseModifiers(modifiersRaw);
+        _activeSlotModifiers = mods;
+        string modLabel = FormatModifiers(mods);
+
+        for (int i = 0; i < 10; i++)
+        {
+            int id = 101 + i;
+            uint vk = i == 9 ? (uint)'0' : (uint)('1' + i);
+            string keyName = i == 9 ? "0" : (i + 1).ToString();
+            if (NativeMethods.RegisterHotKey(_hwnd, id, mods | NativeMethods.MOD_NOREPEAT, vk))
+            {
+                _registeredSlotIds.Add(id);
+            }
+            else
+            {
+                errors.Add($"「{modLabel}+{keyName}」槽位热键注册失败，可能已被其他软件占用");
+            }
+        }
+
+        return errors.Count == 0;
+    }
+
+    public void UnregisterSlotHotkeys()
+    {
+        _slotHoldTimer?.Stop();
+        _activeSlotIndex = -1;
+        _activeSlotHoldFired = false;
+        if (_hwnd != IntPtr.Zero)
+        {
+            foreach (int id in _registeredSlotIds)
+            {
+                NativeMethods.UnregisterHotKey(_hwnd, id);
+            }
+        }
+        _registeredSlotIds.Clear();
+    }
+
+    private void OnSlotHotkeyDown(int slotIndex)
+    {
+        _activeSlotIndex = slotIndex;
+        _activeSlotVk = slotIndex == 9 ? (uint)'0' : (uint)('1' + slotIndex);
+        _activeSlotDownTick = Environment.TickCount64;
+        _activeSlotHoldFired = false;
+        _slotHoldTimer?.Start();
+    }
+
+    private bool AreActiveSlotModifiersDown()
+    {
+        if ((_activeSlotModifiers & NativeMethods.MOD_CONTROL) != 0 &&
+            (NativeMethods.GetAsyncKeyState(NativeMethods.VK_CONTROL) & 0x8000) == 0)
+            return false;
+        if ((_activeSlotModifiers & NativeMethods.MOD_ALT) != 0 &&
+            (NativeMethods.GetAsyncKeyState(NativeMethods.VK_MENU) & 0x8000) == 0)
+            return false;
+        if ((_activeSlotModifiers & NativeMethods.MOD_SHIFT) != 0 &&
+            (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) == 0)
+            return false;
+        if ((_activeSlotModifiers & NativeMethods.MOD_WIN) != 0 &&
+            (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LWIN) & 0x8000) == 0 &&
+            (NativeMethods.GetAsyncKeyState(NativeMethods.VK_RWIN) & 0x8000) == 0)
+            return false;
+        return true;
+    }
+
+    private void OnSlotHoldTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_activeSlotIndex < 0)
+        {
+            sender.Stop();
+            return;
+        }
+
+        bool modsDown = AreActiveSlotModifiersDown();
+        bool keyDown = (NativeMethods.GetAsyncKeyState((int)_activeSlotVk) & 0x8000) != 0;
+        if (!modsDown || !keyDown)
+        {
+            int idx = _activeSlotIndex;
+            bool wasHold = _activeSlotHoldFired;
+            _activeSlotIndex = -1;
+            _activeSlotHoldFired = false;
+            sender.Stop();
+            SlotHotkeyReleased?.Invoke(idx, wasHold);
+            return;
+        }
+
+        if (!_activeSlotHoldFired && Environment.TickCount64 - _activeSlotDownTick >= 220)
+        {
+            _activeSlotHoldFired = true;
+            SlotHotkeyHoldReached?.Invoke(_activeSlotIndex);
+        }
+    }
+
     public void Dispose()
     {
         UnregisterAll();
+        UnregisterSlotHotkeys();
         if (_hwnd != IntPtr.Zero)
         {
             NativeMethods.DestroyWindow(_hwnd);

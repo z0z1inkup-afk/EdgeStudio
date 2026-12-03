@@ -92,7 +92,6 @@ public sealed partial class TrayFlyoutWindow : Window
         _trayPrefMap[PreferenceKeys.PinBorder] = (TrayRowPinBorder, TrayStarBtnPinBorder, TrayStarIconPinBorder);
         _trayPrefMap[PreferenceKeys.EdgeBookmark] = (TrayRowEdgeBookmark, TrayStarBtnEdgeBookmark, TrayStarIconEdgeBookmark);
         _trayPrefMap[PreferenceKeys.Personalization] = (TrayRowPersonalization, TrayStarBtnPersonalization, TrayStarIconPersonalization);
-        _trayPrefMap[PreferenceKeys.GlobalSpacing] = (TrayRowGlobalSpacing, TrayStarBtnGlobalSpacing, TrayStarIconGlobalSpacing);
         _trayPrefMap[PreferenceKeys.TrayDeepHide] = (TrayRowTrayDeepHide, TrayStarBtnTrayDeepHide, TrayStarIconTrayDeepHide);
 
         App.Current.UiStateChanged += OnGlobalStateChanged;
@@ -319,19 +318,21 @@ public sealed partial class TrayFlyoutWindow : Window
             if (TglTrayFullscreen.IsOn != cfg.BlockOnFullscreen) TglTrayFullscreen.IsOn = cfg.BlockOnFullscreen;
             if (TglTrayDesktopDbl.IsOn != cfg.DesktopDoubleClick.Enabled) TglTrayDesktopDbl.IsOn = cfg.DesktopDoubleClick.Enabled;
             if (TglTrayPinBorder.IsOn != cfg.PinBorder.Enabled) TglTrayPinBorder.IsOn = cfg.PinBorder.Enabled;
-            if (TglTrayEdgeBookmark.IsOn != cfg.Bookmark.Enabled) TglTrayEdgeBookmark.IsOn = cfg.Bookmark.Enabled;
             if (TglTrayDeepHideFlyout.IsOn != cfg.TrayDeepHide.Enabled) TglTrayDeepHideFlyout.IsOn = cfg.TrayDeepHide.Enabled;
             TxtTrayDeepHideSummary.Text = TrayPrivacyDialogs.DescribeHint(cfg);
 
+            string shapeShort = cfg.Bookmark.DefaultStyle.ShapeStyle == BookmarkShapeStyle.LuminousThread
+                ? "极简光丝"
+                : "紧凑底座";
             string trayBmHint = cfg.Bookmark.TriggerMode switch
             {
-                BookmarkTriggerMode.Click => "仅左键点击书签唤出",
-                BookmarkTriggerMode.Hover => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出",
-                _ => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 或点击唤出"
+                BookmarkTriggerMode.EdgeBump => "极速甩边",
+                BookmarkTriggerMode.HoverClassic => $"悬停 {cfg.Bookmark.HoverDelayMs}ms",
+                _ => "点击直出"
             };
-            TxtTrayBookmarkSummary.Text = cfg.Bookmark.Enabled
-                ? (cfg.Bookmark.IsBookmarkTopmost ? trayBmHint : $"{trayBmHint} · 允许遮挡")
-                : "已关闭 · 传统屏幕边缘唤出";
+            TxtTrayBookmarkSummary.Text = cfg.Bookmark.IsBookmarkTopmost
+                ? $"{shapeShort} · {trayBmHint}"
+                : $"{shapeShort} · {trayBmHint} · 允许遮挡";
 
             var (accR, accG, accB) = ThemeManager.ResolveAccentRgb(cfg.Personalization);
             TrayPersonalizationAccentDot.Background = new SolidColorBrush(Color.FromArgb(255, accR, accG, accB));
@@ -361,9 +362,6 @@ public sealed partial class TrayFlyoutWindow : Window
             var (pr, pg, pb) = PinBorderSettings.ParseRgb(cfg.PinBorder.ColorHex);
             TrayPinColorDot.Background = new SolidColorBrush(Color.FromArgb(255, pr, pg, pb));
             TxtTrayBorderSummary.Text = $"粗细 {cfg.PinBorder.Thickness}px · 圆角 {cfg.PinBorder.CornerRadius}px · {cfg.PinBorder.OpacityPercent}%";
-
-            TxtInlineGap.Text = $"{cfg.GlobalEdgeGap}px";
-            TxtInlinePeek.Text = $"{cfg.PeekPixels}px";
 
             ApplyTrayFavoriteOrder(cfg);
         }
@@ -452,6 +450,12 @@ public sealed partial class TrayFlyoutWindow : Window
         App.Current.ShowMainWindow();
     }
 
+    private async void OnRestoreAllHiddenClick(object sender, RoutedEventArgs e)
+    {
+        HideFlyout();
+        await App.Current.RestoreAllHiddenItemsAsync();
+    }
+
     private void OnAutoStartToggled(object sender, RoutedEventArgs e)
     {
         if (_suppressEvents) return;
@@ -474,12 +478,6 @@ public sealed partial class TrayFlyoutWindow : Window
     {
         if (_suppressEvents) return;
         App.Current.SetPinBorderEnabled(TglTrayPinBorder.IsOn);
-    }
-
-    private void OnEdgeBookmarkToggled(object sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents) return;
-        App.Current.SetEdgeBookmarkEnabled(TglTrayEdgeBookmark.IsOn);
     }
 
     private void OnOpenEdgeBookmarkSettingsClick(object sender, RoutedEventArgs e)
@@ -513,32 +511,6 @@ public sealed partial class TrayFlyoutWindow : Window
         await App.Current.OpenTrayManagerAsync();
     }
 
-    private void OnGapMinusClick(object sender, RoutedEventArgs e) => AdjustGlobalGap(-2);
-    private void OnGapPlusClick(object sender, RoutedEventArgs e) => AdjustGlobalGap(+2);
-
-    private void AdjustGlobalGap(int delta)
-    {
-        var cfg = App.Current.Config;
-        int next = Math.Clamp(cfg.GlobalEdgeGap + delta, 0, 300);
-        if (next == cfg.GlobalEdgeGap) return;
-        cfg.GlobalEdgeGap = next;
-        App.Current.NotifyRulesMutated();
-        RefreshView();
-    }
-
-    private void OnPeekMinusClick(object sender, RoutedEventArgs e) => AdjustGlobalPeek(-2);
-    private void OnPeekPlusClick(object sender, RoutedEventArgs e) => AdjustGlobalPeek(+2);
-
-    private void AdjustGlobalPeek(int delta)
-    {
-        var cfg = App.Current.Config;
-        int next = Math.Clamp(cfg.PeekPixels + delta, 2, 60);
-        if (next == cfg.PeekPixels) return;
-        cfg.PeekPixels = next;
-        App.Current.NotifyRulesMutated();
-        RefreshView();
-    }
-
     private void OnOpenDesktopDblSettingsClick(object sender, RoutedEventArgs e)
     {
         HideFlyout();
@@ -549,12 +521,6 @@ public sealed partial class TrayFlyoutWindow : Window
     {
         HideFlyout();
         App.Current.OpenPinBorderDialogFromTray();
-    }
-
-    private void OnOpenGlobalSpacingDialogClick(object sender, RoutedEventArgs e)
-    {
-        HideFlyout();
-        App.Current.OpenGlobalSpacingDialogFromTray();
     }
 
     private void OnOpenHotkeysClick(object sender, RoutedEventArgs e)

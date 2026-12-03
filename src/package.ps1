@@ -15,8 +15,13 @@ $stageRoot  = Join-Path $env:TEMP ("EdgeStudio_PkgStage_" + [Guid]::NewGuid().To
 $pkgFolder  = Join-Path $stageRoot "EdgeStudio"
 $pkgAppDir  = Join-Path $pkgFolder "app"
 $zipPath    = Join-Path $releaseDir "EdgeStudio_v${appVersion}_win-x64_portable.zip"
+$syncScript = Join-Path $srcDir "sync-version.ps1"
+$tmpAsmInfo = Join-Path $env:TEMP ("EdgeStudio_PkgAsm_" + [Guid]::NewGuid().ToString("N").Substring(0, 8) + ".cs")
 
 try {
+    Write-Host "[0/5] Syncing version metadata & verifying CHANGELOG..."
+    & $syncScript -SyncAll -VerifyChangelog -EmitLauncherAssemblyInfoPath $tmpAsmInfo
+
     Write-Host "[1/5] Preparing clean staging directory for v${appVersion}..."
     New-Item -ItemType Directory -Path $pkgAppDir -Force | Out-Null
     New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
@@ -44,7 +49,7 @@ try {
     Write-Host "[3/5] Compiling root launcher EdgeStudio.exe & writing end-user README..."
     $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     $outLauncher = Join-Path $pkgFolder "EdgeStudio.exe"
-    & $csc /nologo /target:winexe /optimize+ /win32icon:"$(Join-Path $srcDir 'app.ico')" /out:"$outLauncher" (Join-Path $srcDir "Launcher\Launcher.cs")
+    & $csc /nologo /target:winexe /optimize+ /r:System.Runtime.Serialization.dll /win32icon:"$(Join-Path $srcDir 'app.ico')" /out:"$outLauncher" (Join-Path $srcDir "Launcher\Launcher.cs") (Join-Path $srcDir "RuntimeStateStore.cs") (Join-Path $srcDir "WindowRestoreHelper.cs") $tmpAsmInfo
     if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed" }
 
     $userReadme = @"
@@ -113,6 +118,15 @@ try {
     if (-not (Test-Path (Join-Path $pkgAppDir "Assets\brand_hero_3d.png"))) {
         throw "Verification failed: Assets\brand_hero_3d.png missing!"
     }
+    $expectedFileVer = "${appVersion}.0"
+    $launcherVer = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($outLauncher).FileVersion
+    if ($launcherVer -ne $expectedFileVer) {
+        throw "Verification failed: EdgeStudio.exe FileVersion=$launcherVer != $expectedFileVer"
+    }
+    $appDllVer = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $pkgAppDir "EdgeStudio.dll")).FileVersion
+    if ($appDllVer -ne $expectedFileVer) {
+        throw "Verification failed: app\EdgeStudio.dll FileVersion=$appDllVer != $expectedFileVer"
+    }
     $strayConfigs = @(Get-ChildItem $pkgFolder -Recurse -Filter "config.json" -Force -ErrorAction SilentlyContinue)
     if ($strayConfigs.Count -gt 0) {
         throw "Verification failed: stray config.json found in staging folder!"
@@ -137,6 +151,9 @@ try {
 }
 finally {
     Remove-Item (Join-Path $srcDir "bin"), (Join-Path $srcDir "obj") -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path $tmpAsmInfo) {
+        Remove-Item $tmpAsmInfo -Force -ErrorAction SilentlyContinue
+    }
     if (Test-Path $stageRoot) {
         Remove-Item $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
     }

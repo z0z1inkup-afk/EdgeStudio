@@ -97,6 +97,17 @@
                     <TextBox x:Name="BoxPause" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
                     <Button Grid.Column="2" Content="清除" Style="{StaticResource RowActionButtonStyle}" CornerRadius="8" HorizontalAlignment="Stretch" Tag="Pause" Click="OnClearHotkeyClick" />
                 </Grid>
+
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="220" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="64" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="快捷选取槽位软件 (1~0)" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
+                    <TextBox x:Name="BoxSlotModifiers" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" PreviewKeyDown="OnSlotModifierPreviewKeyDown" PreviewKeyUp="OnSlotModifierPreviewKeyUp" GotFocus="OnSlotModifierGotFocus" LostFocus="OnSlotModifierLostFocus" />
+                    <Button Grid.Column="2" Content="清除" Style="{StaticResource RowActionButtonStyle}" CornerRadius="8" HorizontalAlignment="Stretch" Tag="SlotModifiers" Click="OnClearHotkeyClick" />
+                </Grid>
             </StackPanel>
         </Border>
 

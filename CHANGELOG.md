@@ -4,6 +4,43 @@
 
 ---
 
+## [v3.3.0] - 2026-12-03
+
+### ✨ 边缘书签视觉重塑与零摩擦交互升级
+- **纯 GDI+ 五形态渲染引擎与休眠 0% CPU 动画**（`src/BookmarkRenderers.cs`、`src/EdgeBookmarkManager.cs`）
+  - 新增双形态精简引擎：`MiniDock`（紧凑堆叠胶囊簇，设为默认推荐，支持仅图标 / 图标+名 / 仅名称三种内容布局）与 `LuminousThread`（极简光丝磁针，3px 光丝 + 14px 透明热区，悬停展开）；旧版 `LiquidEar` / `IndexTab` / `ClassicCapsule` 配置自动平滑迁移至 `MiniDock`。
+  - 修复书签设置调节不生效全链路问题：补全 GDI+ 渲染缓存键、`UpdateLayeredWindow` 整窗 `SourceConstantAlpha` 统一控制静默透明度（`25%~100%`）、`MiniDock` 停靠对齐（左/顶端 · 居中 · 右/底端）与自动清除旧拖拽偏移、以及 `MiniDock` 下传统悬停与允许遮挡提层支持。
+  - 统一双层描边（外层 `#000000 18%` + 内层 `#FFFFFF 28%`）与浅/深磨砂基底（`#F9FAFC 88%` / `#181C20 86%`）；引入三段按需启停插值动画（离开 >1.2s 回缩后停表 / 80ms 探头 / 160ms Ease-Out 展开）与新消息无声呼吸微光点（呼吸 3 周期后定格常亮）。
+  - **书签/MiniDock 右键菜单视觉统一**：以 32bpp ARGB 原生分层自绘圆角菜单（`BookmarkContextMenuRenderer`）替换 Win32 系统菜单，统一浅/深色卡片配色、12px 圆角、三层冷灰柔光投影、应用图标与状态胶囊、无缺字矢量图标、强调色勾选与 `WS_EX_NOACTIVATE` 不抢焦点交互。
+- **受管进程常驻书签槽位与防失踪修复**（`src/EdgeHideController.cs`、`src/EdgeBookmarkManager.cs`、`src/BookmarkRenderers.cs`、`src/SystemTrayManager.cs`、`src/NativeMethods.cs`、`src/App.xaml.cs`）
+  - 新增 `BookmarkSlotState` 四态常驻模型（`Hidden` / `Visible` / `Minimized` / `TrayResident`），点击窗口自身最小化（`_`）、最大化（`□`）或关闭（`×` 缩入托盘）均不再移出托管队列；`MiniDock` 固定槽位不跳动，并针对最小化（65% 透明 + 底角短横线）与后台驻留（55% 透明 + 底角灰蓝圆点）提供轻量视觉状态提示与气泡/Tooltip 说明。
+  - 修复多进程/重建窗口软件（如 Gemini）在 `MiniDock` 中出现「正常图标 + 后台驻留图标」重复分身问题：匹配新窗口时优先对同 `RuleId` / 同 `ExePath` / 同 `ProcessName` 且处于 `TrayResident` 或失效句柄的会话执行 `Rebind` 复用原槽位，并在巡检收尾阶段清理同规则下残留的 `TrayResident` 幽灵会话（保留多真实窗口多槽位能力）。
+  - 修复托管软件内打开同进程第二独立窗口（如微信图片查看器、独立设置/预览窗）被已置顶主窗遮挡与误收问题：`MaintainAuxiliaryPopups` 同步将同 PID 独立第二窗口随动提升至主窗之上并在主窗收起/取消置顶/关闭时安全还原 `HWND_NOTOPMOST`，`ClickAutoHide` 失焦检测放行同 PID/已提升窗口，且主窗前台展开期间新开的第二窗口不立即强拉贴边。
+- **零摩擦四态状态机与跨边自由拖拽换边**（`src/EdgeHideController.cs`、`src/EdgeBookmarkManager.cs`）
+  - 默认 `ClickAutoHide` 点击直出锁定 + `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` 失焦自动藏回（附属弹出浮层/右键菜单/表情面板防误收）；支持中键与原生右键菜单（临时钉住对照 / 切换置顶 / 取消贴边 / 打开独立规则设置）、底座滚轮切窗、悬停按住鼠标侧键窥视与高速甩边模式（`EdgeBump`）。
+  - **唤出防遮挡与可靠置前**：展开坐标实时按目标显示器 `rcWork` 安全钳位（自动避让当前侧置顶书签/MiniDock 并留白 `6px`，绝不掉进任务栏），封装 `BringWindowToFrontReliably`（`AttachThreadInput` 突破后台前台锁）。
+  - **四向跨边/跨副屏自由拖拽与磁吸换边**：`Ctrl + 左键` 自由拖动单书签或 MiniDock（`85%` 半透 + `1.5px` 蓝框 + 十字光标，距边界 `<= 64px` 竖/横排实时旋转预览，按 `Esc` 取消），松手永不悬空自动吸附最近边、静默迁移隐藏窗口坐标并自动合并同侧 MiniDock，百分比持久化至 `MiniDockEdgeOffsets` / `EdgeOffsetPercent`；`Shift + 左键` 支持 MiniDock 底座内图标换位。
+- **自定义前置修饰键 `1~0` 槽位热键与主界面热键联动托盘隐身**（`src/HotkeyManager.cs`、`src/HotkeyDialog.xaml(.cs)`、`src/App.xaml.cs`）
+  - 支持最多 10 个托管软件短按锁定切换 / 长按 `220ms` 窥视；在「快捷键设置」与「边缘书签设置」双入口同步支持自定义前置修饰键（默认 `Alt`，支持 `Ctrl+Alt` 等任意修饰键组合，数字 `1~0` 固定绑定）。
+  - 按下「唤出 / 隐藏 EdgeStudio」（默认 `Ctrl+Alt+E`）隐藏主界面时同步隐藏 EdgeStudio 自身系统托盘图标，再次唤出或单实例唤醒时同步恢复。
+
+### 🎨 设置界面升级与体验修复
+- **边缘书签设置重排与预览联动**：移除对新版书签无效的「高级视觉微调」折叠区及废弃形态卡片，重排 Tab 1「书签外观」（2 列双形态大卡片 + 视觉风格卡片 + 透明度与位置卡片）与 Tab 2「触发与交互」（移除冲突的自动聚合与静默缩窄开关），并升级右侧 `260px` 预览舞台实现 `MiniDock` 与 `LuminousThread` 全部参数的实时联动。
+- **左栏「全局偏好与控制」单控件对齐与整行直达重构**：移除“按钮 + 开关”双控件混排，4 个弹窗入口升级为整行可点悬停高亮行 + 右侧精简状态 + Win10 原生矢量 `›` 箭头，与 2 个纯开关项右边缘严格对齐于同一垂直基准线；被移除的 3 个外层总开关迁入「桌面双击控制」「置顶窗口高亮」「隐藏系统托盘」对应二级弹窗顶部并保持零滚动，且与托盘右键浮窗双向实时同步。
+- **边缘书签常开收口与「全局边缘间距 / 露边」全链路清理**：边缘书签强制常开、原窗口隐藏收拢至 `0px`，全链路移除主界面 `01 · 边缘布局` 与书签总开关、托盘浮窗步进器、`ShowGlobalEdgeSpacingDialogAsync`、`RuleEditDialog` 独立边距/露边滑块与禁用策略、`PersonalizationDialogs` 露边开关及列表 `露边 Xpx` 文案，并保持旧版 `config.json` 静默向后兼容与自动规范化。
+- 修复 `RuleEditDialog` 展开高级选项无法滚动、`PersonalizationDialogs` Expander 宽度塌缩，以及「边缘书签设置 -> 触发与交互」开启槽位热键时底部提示条被裁切问题。
+
+### 🛡️ 稳定性与防丢失加固
+- **异常退出窗口与托盘防丢失四层防护（P0 + P1 + P2）**
+  - 新增实时运行态快照管理（`src/RuntimeStateStore.cs`）与零 WinUI 依赖纯 Win32/VTable 共享还原引擎（`src/WindowRestoreHelper.cs`），原子落盘受管窗口、独立隐藏任务栏、全屏隐藏系统任务栏与 Win10/Win11 托盘图标状态，内置 `SendMessageTimeoutW(300ms)` + `SWP_ASYNCWINDOWPOS` 防卡死及断屏坐标自动钳位主屏居中。
+  - 升级根目录 `EdgeStudio.exe`（`src/Launcher/Launcher.cs`）为内核阻塞外部看门狗（`hostPid` 防双开误伤校验 + `--restore-all` 本地直通逃生），即使主程序被任务管理器强杀或闪退也能毫秒级自动拉回全部隐藏窗口与托盘图标。
+  - 统一 `ExitApplicationCleanly` 收口正常退出、注销/关机与异常兜底（含 WinUI 3 `UnhandledException`），自更新脚本 `apply_update.ps1` 同步等待根目录看门狗释放文件句柄；新增 `StartupSelfHeal` 启动自愈、`--config`/`--state` 测试隔离、托盘右键「一键还原全部隐藏项」按钮与 UIPI 管理员权限窗口识别拦截提示。
+
+### 🔧 工程与发版规范
+- **单一版本号源（SSOT）自动联动**：以 `src/EdgeStudio.csproj` 中的 `<Version>` 作为全仓库唯一版本号修改源，新增 `src/sync-version.ps1` 自动同步 `src/app.manifest`、根目录 `EdgeStudio.exe` PE 版本属性、`README.md` 版本引用，并在构建/打包/交接前自动校验 `CHANGELOG.md` 与 `HANDOFF.md` 一致性。
+
+---
+
 ## [v3.2.0] - 2026-12-02
 
 ### ✨ 新增功能

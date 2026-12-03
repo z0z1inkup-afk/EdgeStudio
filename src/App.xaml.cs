@@ -22,7 +22,7 @@ public partial class App : Application
     private FileSystemWatcher? _configWatcher;
     private DispatcherQueueTimer? _reloadDebounceTimer;
     private string _lastSelfSavedJson = string.Empty;
-    private bool _isExiting;
+    private int _isExiting;
     private string _notifiedUpdateVersion = string.Empty;
 
     private MainWindow? _mainWindow;
@@ -35,7 +35,7 @@ public partial class App : Application
     public SystemTrayManager TrayManager => _trayManager;
     public UpdateService Updater { get; } = new();
     public UpdateCheckResult? LatestUpdateResult { get; private set; }
-    public bool IsExiting => _isExiting;
+    public bool IsExiting => Volatile.Read(ref _isExiting) != 0;
 
     public event Action? UiStateChanged;
     public event Action<UpdateCheckResult?>? UpdateStatusChanged;
@@ -43,19 +43,21 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        this.UnhandledException += (_, _) =>
+        {
+            EmergencyRestoreSync("WinUI3.UnhandledException");
+        };
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
-            NativeMethods.RestoreHiddenSystemTaskbars();
-            SystemTrayManager.RestoreAllStatic();
+            EmergencyRestoreSync("AppDomain.ProcessExit");
         };
         AppDomain.CurrentDomain.UnhandledException += (_, _) =>
         {
-            NativeMethods.RestoreHiddenSystemTaskbars();
-            SystemTrayManager.RestoreAllStatic();
+            EmergencyRestoreSync("AppDomain.UnhandledException");
         };
 
         _dispatcher = DispatcherQueue.GetForCurrentThread();
@@ -69,6 +71,12 @@ public partial class App : Application
             _trayIcon?.UpdateTooltip(_controller.GetStatusDescription());
             UiStateChanged?.Invoke();
         };
+        _controller.OpenRuleSettingsRequested += ruleId => _dispatcher.TryEnqueue(() =>
+        {
+            ShowMainWindow();
+            if (_mainWindow != null)
+                _ = _mainWindow.OpenRuleEditDialogByRuleIdAsync(ruleId);
+        });
 
         _desktopDblClickWatcher = new DesktopDoubleClickWatcher(_dispatcher);
         _desktopDblClickWatcher.DesktopBlankDoubleClicked += () => _controller.HandleDesktopDoubleClick();
@@ -76,14 +84,35 @@ public partial class App : Application
 
         _hotkeyManager = new HotkeyManager();
         _hotkeyManager.HotkeyPressed += action => _dispatcher.TryEnqueue(() => OnHotkeyPressed(action));
+        _hotkeyManager.SlotHotkeyHoldReached += idx => _dispatcher.TryEnqueue(() => _controller.HandleSlotHotkeyHoldPeek(idx));
+        _hotkeyManager.SlotHotkeyReleased += (idx, wasHold) => _dispatcher.TryEnqueue(() => _controller.HandleSlotHotkeyReleased(idx, wasHold));
         _hotkeyManager.SessionEnding += () =>
         {
-            NativeMethods.RestoreHiddenSystemTaskbars();
-            _controller.RestoreAllWindows(removeTopMost: true, keepPinned: false);
-            _trayManager.RestoreAll();
+            ExitApplicationCleanly("WindowsSessionEnding", terminateProcess: false);
         };
 
         _trayManager = new SystemTrayManager(_dispatcher, () => _config.TrayDeepHide);
+        _controller.RestoreProcessTrayRequested += (pid, procName, clearConfigIfUnprotected) =>
+        {
+            if (clearConfigIfUnprotected && !_config.TrayDeepHide.IsProtected && !string.IsNullOrWhiteSpace(procName))
+            {
+                int removed = _config.TrayDeepHide.ProcessNames.RemoveAll(n =>
+                    string.Equals(n, procName, StringComparison.OrdinalIgnoreCase));
+                if (removed > 0)
+                {
+                    SaveConfigInternal();
+                    _trayManager.Reconcile();
+                    UiStateChanged?.Invoke();
+                }
+            }
+
+            bool temporaryBypass = !clearConfigIfUnprotected || _config.TrayDeepHide.IsProtected;
+            _trayManager.RestoreForProcess(pid, procName, temporaryBypass);
+        };
+        _controller.SessionReturnedToDockRequested += procName =>
+        {
+            SystemTrayManager.ClearTemporaryBypass(procName);
+        };
         _trayIcon = new NativeTrayIcon();
         _trayIcon.OpenMainRequested += () => _dispatcher.TryEnqueue(() =>
         {
@@ -99,6 +128,7 @@ public partial class App : Application
         {
             _trayIcon.ShowNotification("快捷键冲突提示", string.Join("；", hkErrors), warning: true);
         }
+        _hotkeyManager.ApplySlotHotkeys(_config.Bookmark.EnableSlotHotkeys, _config.Bookmark.SlotHotkeyModifiers, _dispatcher, out _);
 
         _trayManager.Reconcile();
         SetupConfigWatcher();
@@ -138,12 +168,12 @@ public partial class App : Application
         }
 
         await Task.Delay(4000);
-        if (_isExiting) return;
+        if (IsExiting) return;
 
         try
         {
             var result = await Updater.CheckForUpdateAsync();
-            if (_isExiting) return;
+            if (IsExiting) return;
 
             PublishUpdateCheckResult(result);
 
@@ -219,8 +249,9 @@ public partial class App : Application
 
         try
         {
-            Directory.CreateDirectory(AppConfig.ConfigDir);
-            _configWatcher = new FileSystemWatcher(AppConfig.ConfigDir, Path.GetFileName(AppConfig.ConfigFilePath))
+            string watchDir = Path.GetDirectoryName(AppConfig.ConfigFilePath) ?? AppConfig.ConfigDir;
+            Directory.CreateDirectory(watchDir);
+            _configWatcher = new FileSystemWatcher(watchDir, Path.GetFileName(AppConfig.ConfigFilePath))
             {
                 NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
                 EnableRaisingEvents = true
@@ -267,7 +298,18 @@ public partial class App : Application
         {
             ThreadPool.RegisterWaitForSingleObject(
                 Program.QuitSignal,
-                (_, _) => _dispatcher.TryEnqueue(ExitCleanly),
+                (_, _) =>
+                {
+                    _dispatcher.TryEnqueue(() => ExitApplicationCleanly("CliQuitSignal"));
+                    // 兜底：若 UI 线程阻塞导致 1.5 秒内未进入退出收口，直接同步执行纯 Win32 还原并退出
+                    Thread.Sleep(1500);
+                    if (!IsExiting)
+                    {
+                        EmergencyRestoreSync("CliQuitSignalTimeout");
+                        Program.ReleaseSingleInstanceMutex();
+                        Environment.Exit(0);
+                    }
+                },
                 null,
                 -1,
                 executeOnlyOnce: false);
@@ -328,6 +370,7 @@ public partial class App : Application
         _trayManager.Reconcile();
         _controller.UpdateConfig(_config);
         _desktopDblClickWatcher.SetEnabled(_config.DesktopDoubleClick.Enabled);
+        _hotkeyManager.ApplySlotHotkeys(_config.Bookmark.EnableSlotHotkeys, _config.Bookmark.SlotHotkeyModifiers, _dispatcher, out _);
         UiStateChanged?.Invoke();
     }
 
@@ -369,15 +412,6 @@ public partial class App : Application
     {
         if (_config.PinBorder.Enabled == enabled) return;
         _config.PinBorder.Enabled = enabled;
-        SaveConfigInternal();
-        _controller.UpdateConfig(_config);
-        UiStateChanged?.Invoke();
-    }
-
-    public void SetEdgeBookmarkEnabled(bool enabled)
-    {
-        if (_config.Bookmark.Enabled == enabled) return;
-        _config.Bookmark.Enabled = enabled;
         SaveConfigInternal();
         _controller.UpdateConfig(_config);
         UiStateChanged?.Invoke();
@@ -482,7 +516,7 @@ public partial class App : Application
     /// <summary>开启 / 关闭托盘图标深度隐藏；关闭且已启用验证保护时，必须先通过密码或手势验证。</summary>
     public async Task SetTrayDeepHideAsync(bool enable)
     {
-        if (_isExiting) return;
+        if (IsExiting) return;
         var s = _config.TrayDeepHide;
 
         if (enable)
@@ -529,15 +563,16 @@ public partial class App : Application
 
     public void ShowTrayFlyoutAt(int screenX, int screenY)
     {
-        if (_isExiting) return;
+        if (IsExiting) return;
         _trayFlyout ??= new TrayFlyoutWindow();
         _trayFlyout.ToggleOrShowAt(screenX, screenY);
     }
 
     public void ShowMainWindow()
     {
-        if (_isExiting) return;
+        if (IsExiting) return;
         _trayFlyout?.HideFlyout();
+        _trayIcon?.SetVisible(true);
 
         if (_mainWindow == null)
         {
@@ -546,15 +581,16 @@ public partial class App : Application
         _mainWindow.ShowAndActivate();
     }
 
-    /// <summary>快捷唤出或隐藏 EdgeStudio 主界面（隐藏/最小化/非前台时唤醒置前，已在前台时隐藏回后台）。</summary>
+    /// <summary>快捷唤出或隐藏 EdgeStudio 主界面（隐藏/最小化/非前台时唤醒置前并恢复托盘图标，已在前台时隐藏主界面与本软件托盘图标）。</summary>
     public void ToggleMainWindowVisibility()
     {
-        if (_isExiting) return;
+        if (IsExiting) return;
         _trayFlyout?.HideFlyout();
 
         if (_mainWindow != null && _mainWindow.IsVisibleAndForeground)
         {
             _mainWindow.HideToTray();
+            _trayIcon?.SetVisible(false);
             return;
         }
 
@@ -588,15 +624,6 @@ public partial class App : Application
         }
     }
 
-    public async void OpenGlobalSpacingDialogFromTray()
-    {
-        ShowMainWindow();
-        if (_mainWindow != null)
-        {
-            await _mainWindow.OpenGlobalSpacingDialogAsync();
-        }
-    }
-
     public async void OpenBookmarkSettingsDialogFromTray()
     {
         ShowMainWindow();
@@ -615,33 +642,125 @@ public partial class App : Application
         }
     }
 
-    public void ExitCleanly()
+    public async Task RestoreAllHiddenItemsAsync()
     {
-        if (_isExiting) return;
-        _isExiting = true;
+        if (IsExiting) return;
 
-        _reloadDebounceTimer?.Stop();
-        _configWatcher?.Dispose();
-        _desktopDblClickWatcher.Dispose();
-        _hotkeyManager.Dispose();
-        _controller.Dispose();
-        _trayManager.Dispose();
-        _trayIcon.Dispose();
-        AppIconColorExtractor.ClearCache();
+        _controller.RestoreAllHiddenNow();
+
+        if (_config.TrayDeepHide.Enabled)
+        {
+            await SetTrayDeepHideAsync(false);
+        }
+        else
+        {
+            _trayManager.RestoreAll();
+        }
+
+        UiStateChanged?.Invoke();
+        if (_trayIcon.IsVisible)
+        {
+            _trayIcon.ShowNotification("一键还原完成", "已展开全部贴边窗口并恢复隐藏的任务栏与托盘图标。");
+        }
+    }
+
+    public void ExitCleanly() => ExitApplicationCleanly("ExitCleanly", terminateProcess: true);
+
+    public void ExitApplicationCleanly(string reason = "UserRequest", bool terminateProcess = true)
+    {
+        if (Interlocked.Exchange(ref _isExiting, 1) != 0)
+            return;
+
+        try { _reloadDebounceTimer?.Stop(); } catch { }
+        try { _configWatcher?.Dispose(); } catch { }
+        try { _desktopDblClickWatcher?.Dispose(); } catch { }
+        try { _hotkeyManager?.Dispose(); } catch { }
+
+        bool windowsOk = true;
+        bool trayOk = true;
+        try
+        {
+            windowsOk = _controller != null ? _controller.RestoreAllManagedWindowsSync(maxTotalMs: 1500) : true;
+        }
+        catch
+        {
+            windowsOk = false;
+        }
+
+        try
+        {
+            trayOk = _trayManager != null ? _trayManager.RestoreAllHiddenTrayIconsSync() : true;
+        }
+        catch
+        {
+            trayOk = false;
+        }
+
+        if (windowsOk && trayOk)
+        {
+            RuntimeStateStore.Clear();
+        }
+        else
+        {
+            RuntimeStateStore.AppendRecoveryLog($"ExitApplicationCleanly partial failure ({reason}): windowsOk={windowsOk}, trayOk={trayOk}");
+        }
+
+        try { _trayIcon?.Dispose(); } catch { }
+        try { AppIconColorExtractor.ClearCache(); } catch { }
 
         if (_trayFlyout != null)
         {
-            _trayFlyout.CloseForReal();
+            try { _trayFlyout.CloseForReal(); } catch { }
             _trayFlyout = null;
         }
 
         if (_mainWindow != null)
         {
-            _mainWindow.CloseForReal();
+            try { _mainWindow.CloseForReal(); } catch { }
             _mainWindow = null;
         }
 
-        Exit();
-        Environment.Exit(0);
+        Program.ReleaseSingleInstanceMutex();
+
+        if (terminateProcess)
+        {
+            try { Exit(); } catch { }
+            Environment.Exit(0);
+        }
+    }
+
+    private void EmergencyRestoreSync(string reason)
+    {
+        try
+        {
+            NativeMethods.RestoreHiddenSystemTaskbars();
+        }
+        catch { }
+
+        try
+        {
+            if (Interlocked.Exchange(ref _isExiting, 1) == 0)
+            {
+                try { _desktopDblClickWatcher?.Dispose(); } catch { }
+                try { _hotkeyManager?.Dispose(); } catch { }
+
+                bool wOk = _controller == null || _controller.RestoreAllManagedWindowsSync(maxTotalMs: 1500);
+                bool tOk = _trayManager == null || _trayManager.RestoreAllHiddenTrayIconsSync();
+                if (wOk && tOk)
+                {
+                    RuntimeStateStore.Clear();
+                }
+                else
+                {
+                    WindowRestoreHelper.RestoreFromDiskSnapshot(reason, Environment.ProcessId, false, true);
+                }
+                try { _trayIcon?.Dispose(); } catch { }
+                Program.ReleaseSingleInstanceMutex();
+                return;
+            }
+        }
+        catch { }
+
+        WindowRestoreHelper.RestoreFromDiskSnapshot(reason, Environment.ProcessId, false, true);
     }
 }

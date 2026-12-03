@@ -63,8 +63,14 @@
 
         <!-- Body Host -->
         <Grid>
-            <!-- Tab 1: 常规与贴边 (零滚动宽屏布局) -->
-            <StackPanel x:Name="TabGeneral" Spacing="12">
+            <!-- Tab 1: 常规与贴边 (默认零滚动，展开高级选项时支持平滑滚动) -->
+            <ScrollViewer
+                x:Name="TabGeneral"
+                MaxHeight="456"
+                VerticalScrollBarVisibility="Auto"
+                HorizontalScrollBarVisibility="Disabled"
+                Padding="0,0,6,0">
+            <StackPanel Spacing="12" Padding="0,0,2,4">
                 <!-- Card 1: 基础信息与贴边 -->
                 <Border
                     Background="{StaticResource SubtleSurfaceBrush}"
@@ -102,71 +108,6 @@
                                     <ComboBoxItem Content="屏幕顶部" />
                                     <ComboBoxItem Content="屏幕底部" />
                                 </ComboBox>
-                            </StackPanel>
-                        </Grid>
-
-                        <Grid ColumnSpacing="16">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-
-                            <!-- 独立展开间距 Slider -->
-                            <StackPanel Grid.Column="0" Spacing="3">
-                                <TextBlock Text="独立展开间距" FontSize="13" Foreground="{StaticResource InkPrimaryBrush}" />
-                                <TextBlock x:Name="LblEdgeGapSub" Text="0 为跟随全局" FontSize="12" Foreground="{StaticResource InkMutedBrush}" />
-                                <Grid ColumnSpacing="10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Slider
-                                        x:Name="SldEdgeGap"
-                                        Grid.Column="0"
-                                        Minimum="0"
-                                        Maximum="300"
-                                        StepFrequency="2"
-                                        SnapsTo="StepValues"
-                                        IsThumbToolTipEnabled="False"
-                                        ValueChanged="OnEdgeGapSliderChanged" />
-                                    <TextBlock
-                                        x:Name="TxtEdgeGapVal"
-                                        Grid.Column="1"
-                                        Width="44"
-                                        TextAlignment="Right"
-                                        VerticalAlignment="Center"
-                                        FontSize="12"
-                                        Foreground="{StaticResource InkSecondaryBrush}" />
-                                </Grid>
-                            </StackPanel>
-
-                            <!-- 独立收起露边 Slider (0 -> 全局, 1..59 -> 2..60px) -->
-                            <StackPanel Grid.Column="1" Spacing="3">
-                                <TextBlock Text="独立收起露边" FontSize="13" Foreground="{StaticResource InkPrimaryBrush}" />
-                                <TextBlock x:Name="LblPeekPxSub" Text="0 为跟随全局" FontSize="12" Foreground="{StaticResource InkMutedBrush}" />
-                                <Grid ColumnSpacing="10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Slider
-                                        x:Name="SldPeekPx"
-                                        Grid.Column="0"
-                                        Minimum="0"
-                                        Maximum="59"
-                                        StepFrequency="1"
-                                        SnapsTo="StepValues"
-                                        IsThumbToolTipEnabled="False"
-                                        ValueChanged="OnPeekPxSliderChanged" />
-                                    <TextBlock
-                                        x:Name="TxtPeekPxVal"
-                                        Grid.Column="1"
-                                        Width="44"
-                                        TextAlignment="Right"
-                                        VerticalAlignment="Center"
-                                        FontSize="12"
-                                        Foreground="{StaticResource InkSecondaryBrush}" />
-                                </Grid>
                             </StackPanel>
                         </Grid>
                     </StackPanel>
@@ -264,18 +205,18 @@
 
                 <!-- 默认折叠：高级窗口过滤与手动尺寸 -->
                 <Expander
+                    x:Name="ExpAdvancedFilter"
                     Header="高级窗口过滤与手动尺寸"
                     HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
                     CornerRadius="12"
-                    IsExpanded="False">
-                    <StackPanel Spacing="10" Padding="0,6,0,0">
+                    IsExpanded="False"
+                    Expanding="OnAdvancedExpanderExpanding">
+                    <StackPanel Spacing="10" Padding="0,6,0,4">
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="148" />
-                                <ColumnDefinition Width="128" />
-                                <ColumnDefinition Width="128" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Spacing="4">
                                 <TextBlock Text="限定窗口类名" FontSize="12" Foreground="{StaticResource InkSecondaryBrush}" />
@@ -285,23 +226,33 @@
                                 <TextBlock Text="标题关键字" FontSize="12" Foreground="{StaticResource InkSecondaryBrush}" />
                                 <TextBox x:Name="TxtTitleFilter" PlaceholderText="可留空" CornerRadius="8" />
                             </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="4">
+                                <TextBlock Text="最大宽度限制 (px)" FontSize="12" Foreground="{StaticResource InkSecondaryBrush}" />
+                                <NumberBox x:Name="NumMaxWidth" HorizontalAlignment="Stretch" Minimum="0" Maximum="3840" SmallChange="20" SpinButtonPlacementMode="Compact" CornerRadius="8" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Text="手动记忆宽 (px)" FontSize="12" Foreground="{StaticResource InkSecondaryBrush}" />
+                                <NumberBox x:Name="NumSavedW" HorizontalAlignment="Stretch" Minimum="0" Maximum="3840" SmallChange="10" SpinButtonPlacementMode="Compact" CornerRadius="8" ValueChanged="OnSavedSizeNumberChanged" />
+                            </StackPanel>
                             <StackPanel Grid.Column="2" Spacing="4">
-                                <TextBlock Text="最大宽度限制" FontSize="12" Foreground="{StaticResource InkSecondaryBrush}" />
-                                <NumberBox x:Name="NumMaxWidth" Minimum="0" Maximum="3840" SmallChange="20" SpinButtonPlacementMode="Compact" CornerRadius="8" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="3" Spacing="4">
-                                <TextBlock Text="手动记忆宽" FontSize="12" Foreground="{StaticResource InkSecondaryBrush}" />
-                                <NumberBox x:Name="NumSavedW" Minimum="0" Maximum="3840" SmallChange="10" SpinButtonPlacementMode="Compact" CornerRadius="8" ValueChanged="OnSavedSizeNumberChanged" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="4" Spacing="4">
-                                <TextBlock Text="手动记忆高" FontSize="12" Foreground="{StaticResource InkSecondaryBrush}" />
-                                <NumberBox x:Name="NumSavedH" Minimum="0" Maximum="2160" SmallChange="10" SpinButtonPlacementMode="Compact" CornerRadius="8" ValueChanged="OnSavedSizeNumberChanged" />
+                                <TextBlock Text="手动记忆高 (px)" FontSize="12" Foreground="{StaticResource InkSecondaryBrush}" />
+                                <NumberBox x:Name="NumSavedH" HorizontalAlignment="Stretch" Minimum="0" Maximum="2160" SmallChange="10" SpinButtonPlacementMode="Compact" CornerRadius="8" ValueChanged="OnSavedSizeNumberChanged" />
                             </StackPanel>
                         </Grid>
+
                         <CheckBox x:Name="ChkExactTitle" Content="标题关键字启用精确匹配" FontSize="12" />
                     </StackPanel>
                 </Expander>
             </StackPanel>
+            </ScrollViewer>
 
             <!-- Tab 2: 书签外观 (独立启用策略 + 双栏左控右览) -->
             <StackPanel x:Name="TabBookmark" Spacing="12" Visibility="Collapsed">
@@ -317,13 +268,12 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <TextBlock Text="书签启用策略" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
-                            <Border x:Name="RuleBookmarkModeHost" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="独立自定义书签外观" FontSize="13" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
+                            <TextBlock Text="边缘书签默认始终启用，开启右侧开关可为本软件单独配置形态与配色" FontSize="11.5" Foreground="{StaticResource InkMutedBrush}" />
                         </StackPanel>
 
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                            <TextBlock Text="独立自定义外观" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
                             <ToggleSwitch
                                 x:Name="TglUseCustomBookmarkStyle"
                                 OnContent=""

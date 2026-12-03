@@ -235,6 +235,7 @@ public sealed class SystemTrayManager : IDisposable
 
     private static readonly object s_gate = new();
     private static readonly Dictionary<(long Hwnd, uint UId), HiddenEntry> s_hidden = [];
+    private static readonly HashSet<string> s_temporaryBypassProcesses = new(StringComparer.OrdinalIgnoreCase);
     private static uint s_lastExplorerPid;
 
     // 22621 为 Windows 11 22H2 全面启用 XAML 任务栏/托盘的 Build 版本号
@@ -313,6 +314,12 @@ public sealed class SystemTrayManager : IDisposable
         RestoreAllStatic();
     }
 
+    public bool RestoreAllHiddenTrayIconsSync()
+    {
+        _pollTimer.Stop();
+        return RestoreAllStatic();
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -371,6 +378,7 @@ public sealed class SystemTrayManager : IDisposable
                 s_hidden.Remove(k);
             }
         }
+        SyncRuntimeSnapshot();
     }
 
     internal static string? ResolveProcessName(uint pid)
@@ -399,6 +407,7 @@ public sealed class SystemTrayManager : IDisposable
             if (s_lastExplorerPid != 0 && s_lastExplorerPid != explorerPid)
             {
                 s_hidden.Clear();
+                SyncRuntimeSnapshot();
             }
             s_lastExplorerPid = explorerPid;
         }
@@ -408,9 +417,19 @@ public sealed class SystemTrayManager : IDisposable
 
     private static void ApplyHiding(ITrayIconEnumerator enumerator, HashSet<string> names)
     {
-        foreach (var icon in enumerator.GetTrayIcons(withIcons: false, processFilter: names))
+        HashSet<string> effectiveNames;
+        lock (s_gate)
         {
-            if (icon.IsHidden || !names.Contains(icon.ProcessName)) continue;
+            effectiveNames = new HashSet<string>(
+                names.Where(n => !s_temporaryBypassProcesses.Contains(n)),
+                StringComparer.OrdinalIgnoreCase);
+        }
+        if (effectiveNames.Count == 0) return;
+
+        bool addedAny = false;
+        foreach (var icon in enumerator.GetTrayIcons(withIcons: false, processFilter: effectiveNames))
+        {
+            if (icon.IsHidden || !effectiveNames.Contains(icon.ProcessName)) continue;
 
             bool viaToolbar = false;
             if (!SetIconHidden(icon.OwnerHwnd, icon.UId, hidden: true, icon.GuidItem))
@@ -438,7 +457,12 @@ public sealed class SystemTrayManager : IDisposable
                     viaToolbar,
                     icon.InOverflow,
                     icon.GuidItem);
+                addedAny = true;
             }
+        }
+        if (addedAny)
+        {
+            SyncRuntimeSnapshot();
         }
     }
 
@@ -512,24 +536,112 @@ public sealed class SystemTrayManager : IDisposable
         {
             RestoreEntry(key, entry);
         }
+        if (toRestore.Count > 0)
+        {
+            SyncRuntimeSnapshot();
+        }
     }
 
-    /// <summary>还原所有由本程序隐藏的托盘图标（退出 / 异常 / 注销兜底均可调用，线程安全、可重复调用）。</summary>
-    public static void RestoreAllStatic()
+    public static void ClearTemporaryBypass(string? processName)
     {
-        List<((long Hwnd, uint UId) Key, HiddenEntry Entry)> all;
+        if (string.IsNullOrWhiteSpace(processName)) return;
         lock (s_gate)
         {
-            if (s_hidden.Count == 0) return;
-            all = s_hidden.Select(kv => (kv.Key, kv.Value)).ToList();
-            s_hidden.Clear();
+            s_temporaryBypassProcesses.Remove(processName);
+        }
+    }
+
+    public bool RestoreForProcess(uint pid, string? processName, bool temporaryBypass = false) =>
+        RestoreForProcessStatic(pid, processName, temporaryBypass);
+
+    public static bool RestoreForProcessStatic(uint pid, string? processName, bool temporaryBypass = false)
+    {
+        List<((long Hwnd, uint UId) Key, HiddenEntry Entry)> toRestore;
+        lock (s_gate)
+        {
+            if (temporaryBypass && !string.IsNullOrWhiteSpace(processName))
+            {
+                s_temporaryBypassProcesses.Add(processName);
+            }
+
+            toRestore = s_hidden
+                .Where(kv =>
+                    (pid != 0 && kv.Value.Pid == pid) ||
+                    (!string.IsNullOrWhiteSpace(processName) &&
+                     string.Equals(kv.Value.Proc, processName, StringComparison.OrdinalIgnoreCase)))
+                .Select(kv => (kv.Key, kv.Value))
+                .ToList();
+
+            foreach (var (key, _) in toRestore)
+            {
+                s_hidden.Remove(key);
+            }
         }
 
-        foreach (var (key, entry) in all)
+        foreach (var (key, entry) in toRestore)
         {
             try { RestoreEntry(key, entry); }
             catch { }
         }
+
+        if (toRestore.Count > 0)
+        {
+            SyncRuntimeSnapshot();
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>还原所有由本程序隐藏的托盘图标（退出 / 异常 / 注销兜底均可调用，线程安全、可重复调用）。</summary>
+    public static bool RestoreAllStatic()
+    {
+        List<((long Hwnd, uint UId) Key, HiddenEntry Entry)> all;
+        lock (s_gate)
+        {
+            s_temporaryBypassProcesses.Clear();
+            if (s_hidden.Count == 0)
+            {
+                SyncRuntimeSnapshot();
+                return true;
+            }
+            all = s_hidden.Select(kv => (kv.Key, kv.Value)).ToList();
+            s_hidden.Clear();
+        }
+
+        bool allOk = true;
+        foreach (var (key, entry) in all)
+        {
+            try { RestoreEntry(key, entry); }
+            catch { allOk = false; }
+        }
+        SyncRuntimeSnapshot();
+        return allOk;
+    }
+
+    private static void SyncRuntimeSnapshot()
+    {
+        List<HiddenTrayIconRecord> records;
+        bool isWin11 = Environment.OSVersion.Version.Build >= 22621;
+        lock (s_gate)
+        {
+            records = new List<HiddenTrayIconRecord>(s_hidden.Count);
+            foreach (var kv in s_hidden)
+            {
+                records.Add(new HiddenTrayIconRecord
+                {
+                    Hwnd = kv.Key.Hwnd,
+                    UId = kv.Key.UId,
+                    Guid = kv.Value.GuidItem != Guid.Empty ? kv.Value.GuidItem.ToString("D") : string.Empty,
+                    Pid = kv.Value.Pid,
+                    ProcessName = kv.Value.Proc ?? string.Empty,
+                    IsWin11Mode = isWin11,
+                    ViaToolbar = kv.Value.ViaToolbar,
+                    ToolbarHwnd = kv.Value.Toolbar.ToInt64(),
+                    CommandId = kv.Value.Cmd
+                });
+            }
+        }
+        RuntimeStateStore.UpdateTrayIcons(records);
     }
 
     // ───────────────────────── 图标像素提取 ─────────────────────────

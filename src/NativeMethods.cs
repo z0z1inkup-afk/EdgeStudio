@@ -21,6 +21,7 @@ internal static class NativeMethods
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
     public delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     public delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+    public delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
 
     public static readonly IntPtr HWND_TOPMOST = new(-1);
     public static readonly IntPtr HWND_NOTOPMOST = new(-2);
@@ -29,6 +30,7 @@ internal static class NativeMethods
     public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint SWP_ASYNCWINDOWPOS = 0x4000;
     public const uint SWP_FRAMECHANGED = 0x0020;
     public const uint SWP_SHOWWINDOW = 0x0040;
     public const uint SWP_NOSENDCHANGING = 0x0400;
@@ -90,9 +92,28 @@ internal static class NativeMethods
     public const uint WM_LBUTTONDOWN = 0x0201;
     public const uint WM_LBUTTONUP = 0x0202;
     public const uint WM_LBUTTONDBLCLK = 0x0203;
+    public const uint WM_RBUTTONDOWN = 0x0204;
     public const uint WM_RBUTTONUP = 0x0205;
+    public const uint WM_MBUTTONDOWN = 0x0207;
+    public const uint WM_MBUTTONUP = 0x0208;
+    public const uint WM_MOUSEWHEEL = 0x020A;
+    public const uint WM_XBUTTONDOWN = 0x020B;
+    public const uint WM_XBUTTONUP = 0x020C;
+    public const uint WM_CAPTURECHANGED = 0x0215;
     public const uint WM_MOUSELEAVE = 0x02A3;
+    public const uint WM_NULL = 0x0000;
     public const uint WM_CONTEXTMENU = 0x007B;
+
+    public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+    public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
+
+    public const uint MF_STRING = 0x00000000;
+    public const uint MF_CHECKED = 0x00000008;
+    public const uint MF_SEPARATOR = 0x00000800;
+    public const uint TPM_RIGHTBUTTON = 0x0002;
+    public const uint TPM_NONOTIFY = 0x0080;
+    public const uint TPM_RETURNCMD = 0x0100;
     public const uint WM_QUERYENDSESSION = 0x0011;
     public const uint WM_ENDSESSION = 0x0016;
     public const uint WM_SIZE = 0x0005;
@@ -104,6 +125,7 @@ internal static class NativeMethods
     public const uint TME_LEAVE = 0x00000002;
     public const int IDC_HAND = 32649;
     public const int IDC_ARROW = 32512;
+    public const int IDC_SIZEALL = 32646;
 
     public const uint MOD_ALT = 0x0001;
     public const uint MOD_CONTROL = 0x0002;
@@ -311,6 +333,9 @@ internal static class NativeMethods
     public static extern bool IsIconic(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    public static extern bool IsZoomed(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
@@ -320,8 +345,12 @@ internal static class NativeMethods
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     public const int SW_HIDE = 0;
+    public const int SW_MAXIMIZE = 3;
     public const int SW_SHOWNOACTIVATE = 4;
+    public const int SW_SHOW = 5;
     public const int SW_RESTORE = 9;
+    private const uint STILL_ACTIVE = 259;
+    private const int ERROR_ACCESS_DENIED = 5;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern IntPtr FindWindowW(string? lpClassName, string? lpWindowName);
@@ -332,8 +361,30 @@ internal static class NativeMethods
     private static readonly object s_taskbarSyncLock = new();
     private static readonly HashSet<IntPtr> s_hiddenSystemTaskbars = [];
 
-    public static void SyncSystemTaskbarsForFullscreen(IntPtr activeFullscreenMonitor)
+    public static List<long> GetHiddenSystemTaskbarHandlesSnapshot()
     {
+        lock (s_taskbarSyncLock)
+        {
+            var list = new List<long>(s_hiddenSystemTaskbars.Count);
+            foreach (IntPtr h in s_hiddenSystemTaskbars)
+            {
+                list.Add(h.ToInt64());
+            }
+            return list;
+        }
+    }
+
+    public static bool IsTargetWindowElevatedBlocked(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
+            return false;
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        return WindowRestoreHelper.IsProcessElevatedOrInaccessible(pid);
+    }
+
+    public static bool SyncSystemTaskbarsForFullscreen(IntPtr activeFullscreenMonitor)
+    {
+        bool changed = false;
         lock (s_taskbarSyncLock)
         {
             if (s_hiddenSystemTaskbars.Count > 0)
@@ -357,12 +408,13 @@ internal static class NativeMethods
 
                 foreach (IntPtr tb in toRestore)
                 {
-                    s_hiddenSystemTaskbars.Remove(tb);
+                    if (s_hiddenSystemTaskbars.Remove(tb))
+                        changed = true;
                 }
             }
 
             if (activeFullscreenMonitor == IntPtr.Zero)
-                return;
+                return changed;
 
             IntPtr primaryTray = FindWindowW("Shell_TrayWnd", null);
             if (primaryTray != IntPtr.Zero &&
@@ -370,7 +422,8 @@ internal static class NativeMethods
                 IsWindowVisible(primaryTray))
             {
                 ShowWindow(primaryTray, SW_HIDE);
-                s_hiddenSystemTaskbars.Add(primaryTray);
+                if (s_hiddenSystemTaskbars.Add(primaryTray))
+                    changed = true;
             }
 
             IntPtr secTray = IntPtr.Zero;
@@ -380,10 +433,12 @@ internal static class NativeMethods
                     IsWindowVisible(secTray))
                 {
                     ShowWindow(secTray, SW_HIDE);
-                    s_hiddenSystemTaskbars.Add(secTray);
+                    if (s_hiddenSystemTaskbars.Add(secTray))
+                        changed = true;
                 }
             }
         }
+        return changed;
     }
 
     public static void RestoreHiddenSystemTaskbars() =>
@@ -449,6 +504,18 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     public static extern short GetAsyncKeyState(int vKey);
 
+    [DllImport("user32.dll")]
+    public static extern short GetKeyState(int nVirtKey);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
 
@@ -487,6 +554,40 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetWinEventHook(
+        uint eventMin,
+        uint eventMax,
+        IntPtr hmodWinEventProc,
+        WinEventDelegate lpfnWinEventProc,
+        uint idProcess,
+        uint idThread,
+        uint dwFlags);
+
+    [DllImport("user32.dll")]
+    public static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetCapture(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr CreatePopupMenu();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool AppendMenuW(IntPtr hMenu, uint uFlags, UIntPtr uIDNewItem, string lpNewItem);
+
+    [DllImport("user32.dll")]
+    public static extern bool DestroyMenu(IntPtr hMenu);
+
+    [DllImport("user32.dll")]
+    public static extern uint TrackPopupMenuEx(IntPtr hMenu, uint uFlags, int x, int y, IntPtr hwnd, IntPtr lptpm);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern IntPtr SendMessageTimeoutW(
@@ -686,6 +787,27 @@ internal static class NativeMethods
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
+    public static bool IsProcessAlive(uint pid)
+    {
+        if (pid == 0) return false;
+        IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hProc == IntPtr.Zero)
+        {
+            return Marshal.GetLastWin32Error() == ERROR_ACCESS_DENIED;
+        }
+        try
+        {
+            return GetExitCodeProcess(hProc, out uint exitCode) && exitCode == STILL_ACTIVE;
+        }
+        finally
+        {
+            CloseHandle(hProc);
+        }
+    }
 
     [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool GetOpenFileNameW(ref OPENFILENAMEW lpofn);

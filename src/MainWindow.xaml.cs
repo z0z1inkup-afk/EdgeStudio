@@ -57,6 +57,7 @@ public sealed class WorkspaceAppRowViewModel : INotifyPropertyChanged
     internal bool LastIsPinned { get; set; }
     internal bool LastTaskHidden { get; set; }
     internal bool LastTrayHidden { get; set; }
+    internal bool LastIsElevatedBlocked { get; set; }
     internal string LastRuleFilterSignature { get; set; } = "";
     internal int LastThemeEpoch { get; set; } = -1;
     internal bool IsInitialized { get; set; }
@@ -711,21 +712,31 @@ public sealed partial class MainWindow : Window
             bool autoStart = app.IsAutoStartEnabled();
             if (TglAutoStart.IsOn != autoStart) TglAutoStart.IsOn = autoStart;
             if (TglFullscreen.IsOn != cfg.BlockOnFullscreen) TglFullscreen.IsOn = cfg.BlockOnFullscreen;
-            if (TglDesktopDblClick.IsOn != cfg.DesktopDoubleClick.Enabled) TglDesktopDblClick.IsOn = cfg.DesktopDoubleClick.Enabled;
-            if (TglPinBorder.IsOn != cfg.PinBorder.Enabled) TglPinBorder.IsOn = cfg.PinBorder.Enabled;
-            if (TglEdgeBookmark.IsOn != cfg.Bookmark.Enabled) TglEdgeBookmark.IsOn = cfg.Bookmark.Enabled;
-            if (TglTrayDeepHide.IsOn != cfg.TrayDeepHide.Enabled) TglTrayDeepHide.IsOn = cfg.TrayDeepHide.Enabled;
+
+            var inkSecondary = ThemeManager.GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42));
+            var inkMuted = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112));
+            var inkSubtle = ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170));
+
+            TxtEdgeBookmarkStatus.Text = cfg.Bookmark.DefaultStyle.ShapeStyle == BookmarkShapeStyle.LuminousThread
+                ? "极简光丝"
+                : "紧凑底座";
+
+            bool dblOn = cfg.DesktopDoubleClick.Enabled;
+            TxtDesktopDblStatus.Text = dblOn ? "已开启" : "已关闭";
+            TxtDesktopDblStatus.Foreground = dblOn ? inkSecondary : inkMuted;
+
+            bool trayOn = cfg.TrayDeepHide.Enabled && cfg.TrayDeepHide.ProcessNames.Count > 0;
+            TxtTrayDeepHideStatus.Text = trayOn ? $"隐藏 {cfg.TrayDeepHide.ProcessNames.Count} 个" : "已关闭";
+            TxtTrayDeepHideStatus.Foreground = trayOn ? inkSecondary : inkMuted;
             TxtTrayDeepHideHint.Text = TrayPrivacyDialogs.DescribeHint(cfg);
 
             string bmModeHint = cfg.Bookmark.TriggerMode switch
             {
-                BookmarkTriggerMode.Click => "仅左键点击书签唤出 · 零误触",
-                BookmarkTriggerMode.Hover => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出 · 自动取色",
-                _ => $"悬停 {cfg.Bookmark.HoverDelayMs}ms 或点击唤出"
+                BookmarkTriggerMode.EdgeBump => "极速甩边 · 高速撞击中段唤出",
+                BookmarkTriggerMode.HoverClassic => $"传统悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出",
+                _ => "点击直出 · 失焦自动藏回"
             };
-            TxtEdgeBookmarkHint.Text = cfg.Bookmark.Enabled
-                ? (cfg.Bookmark.IsBookmarkTopmost ? bmModeHint : $"{bmModeHint} · 允许遮挡")
-                : "已关闭 · 使用传统屏幕边缘热区唤出";
+            TxtEdgeBookmarkHint.Text = cfg.Bookmark.IsBookmarkTopmost ? bmModeHint : $"{bmModeHint} · 允许遮挡";
 
             var (accR, accG, accB) = ThemeManager.ResolveAccentRgb(cfg.Personalization);
             PersonalizationAccentDot.Background = new SolidColorBrush(Color.FromArgb(255, accR, accG, accB));
@@ -753,10 +764,13 @@ public sealed partial class MainWindow : Window
             };
 
             var (pr, pg, pb) = PinBorderSettings.ParseRgb(cfg.PinBorder.ColorHex);
-            PinBorderColorDot.Background = new SolidColorBrush(Color.FromArgb(255, pr, pg, pb));
+            bool pinOn = cfg.PinBorder.Enabled;
+            PinBorderColorDot.Background = pinOn
+                ? new SolidColorBrush(Color.FromArgb(255, pr, pg, pb))
+                : inkSubtle;
+            TxtPinBorderStatus.Text = pinOn ? $"{cfg.PinBorder.Thickness}px" : "已关闭";
+            TxtPinBorderStatus.Foreground = pinOn ? inkSecondary : inkMuted;
             TxtPinBorderHint.Text = $"粗细 {cfg.PinBorder.Thickness}px · 圆角 {cfg.PinBorder.CornerRadius}px · {cfg.PinBorder.OpacityPercent}%";
-
-            TxtGlobalGapHint.Text = $"展开边距 {cfg.GlobalEdgeGap}px · 收起露边 {cfg.PeekPixels}px";
 
             TxtToggleSlideBtn.Text = string.IsNullOrWhiteSpace(cfg.Hotkeys.ToggleSlide)
                 ? "立即呼出 / 收起贴边窗口"
@@ -1061,6 +1075,7 @@ public sealed partial class MainWindow : Window
         bool taskHidden = rule is { HideFromTaskbar: true };
         bool trayHidden = cfg.TrayDeepHide.Enabled &&
                           cfg.TrayDeepHide.ProcessNames.Contains(processName, StringComparer.OrdinalIgnoreCase);
+        bool elevatedBlocked = normalizedRunning && win != null && NativeMethods.IsTargetWindowElevatedBlocked(win.Hwnd);
 
         IntPtr winHwnd = win?.Hwnd ?? IntPtr.Zero;
         string winTitle = win?.Title ?? "";
@@ -1081,6 +1096,7 @@ public sealed partial class MainWindow : Window
             vm.LastIsPinned == isPinned &&
             vm.LastTaskHidden == taskHidden &&
             vm.LastTrayHidden == trayHidden &&
+            vm.LastIsElevatedBlocked == elevatedBlocked &&
             vm.LastWindowWidth == winWidth &&
             vm.LastWindowHeight == winHeight &&
             string.Equals(vm.LastWindowTitle, winTitle, StringComparison.Ordinal) &&
@@ -1118,16 +1134,23 @@ public sealed partial class MainWindow : Window
             summary = $"{processName}.exe";
         }
 
-        bool isActive = (isEdgeEnabled && isRunning) || isPinned;
-        string dotTip = (isEdgeEnabled, isPinned, isRunning) switch
+        if (elevatedBlocked)
         {
-            (true, true, _) => "运行中 · 已启用贴边隐藏且钉在最前端",
-            (true, false, true) => "运行中 · 已启用贴边隐藏",
-            (true, false, false) => "未运行 · 已启用贴边规则，启动后自动接管",
-            (false, true, _) => "运行中 · 已钉在最前端",
-            (false, false, true) => "运行中 · 未启用贴边或置顶",
-            _ => "未运行 · 规则开关已关闭"
-        };
+            summary = $"管理员权限窗口（需以管理员运行 EdgeStudio 控制） · {summary}";
+        }
+
+        bool isActive = (isEdgeEnabled && isRunning) || isPinned;
+        string dotTip = elevatedBlocked
+            ? "目标软件以管理员权限运行（UIPI 隔离），请以管理员身份启动 EdgeStudio 后再贴边或隐藏"
+            : (isEdgeEnabled, isPinned, isRunning) switch
+            {
+                (true, true, _) => "运行中 · 已启用贴边隐藏且钉在最前端",
+                (true, false, true) => "运行中 · 已启用贴边隐藏",
+                (true, false, false) => "未运行 · 已启用贴边规则，启动后自动接管",
+                (false, true, _) => "运行中 · 已钉在最前端",
+                (false, false, true) => "运行中 · 未启用贴边或置顶",
+                _ => "未运行 · 规则开关已关闭"
+            };
 
         vm.ProcessName = processName;
         vm.Rule = rule;
@@ -1135,6 +1158,7 @@ public sealed partial class MainWindow : Window
         vm.DisplayName = primaryTitle;
         vm.Summary = summary;
         vm.IsRunning = normalizedRunning;
+        vm.LastIsElevatedBlocked = elevatedBlocked;
         vm.RowOpacity = normalizedRunning ? 1.0 : 0.65;
         vm.HasRule = rule != null;
         vm.DeleteIconForeground = rule != null
@@ -1197,24 +1221,6 @@ public sealed partial class MainWindow : Window
         App.Current.SetFullscreenBlock(TglFullscreen.IsOn);
     }
 
-    private void OnDesktopDblToggled(object sender, RoutedEventArgs e)
-    {
-        if (_suppressUiEvents) return;
-        App.Current.SetDesktopDoubleClickEnabled(TglDesktopDblClick.IsOn);
-    }
-
-    private void OnPinBorderToggled(object sender, RoutedEventArgs e)
-    {
-        if (_suppressUiEvents) return;
-        App.Current.SetPinBorderEnabled(TglPinBorder.IsOn);
-    }
-
-    private void OnEdgeBookmarkToggled(object sender, RoutedEventArgs e)
-    {
-        if (_suppressUiEvents) return;
-        App.Current.SetEdgeBookmarkEnabled(TglEdgeBookmark.IsOn);
-    }
-
     private async void OnOpenEdgeBookmarkSettingsClick(object sender, RoutedEventArgs e) =>
         await OpenBookmarkSettingsDialogAsync();
 
@@ -1226,9 +1232,6 @@ public sealed partial class MainWindow : Window
 
     private async void OnOpenPinBorderSettingsClick(object sender, RoutedEventArgs e) =>
         await OpenPinBorderDialogAsync();
-
-    private async void OnOpenGlobalSpacingClick(object sender, RoutedEventArgs e) =>
-        await OpenGlobalSpacingDialogAsync();
 
     private async Task<XamlRoot?> EnsureXamlRootReadyAsync()
     {
@@ -1281,13 +1284,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnTrayDeepHideToggled(object sender, RoutedEventArgs e)
-    {
-        if (_suppressUiEvents) return;
-        await App.Current.SetTrayDeepHideAsync(TglTrayDeepHide.IsOn);
-        RefreshGlobalSwitches();
-    }
-
     private async void OnOpenTrayManagerClick(object sender, RoutedEventArgs e) =>
         await OpenTrayManagerDialogAsync();
 
@@ -1326,27 +1322,6 @@ public sealed partial class MainWindow : Window
         try
         {
             if (await TrayPrivacyDialogs.ShowManagerDialogAsync(root, App.Current.Config))
-            {
-                App.Current.NotifyRulesMutated();
-                RefreshAllViews();
-            }
-        }
-        finally
-        {
-            App.Current.IsModalDialogOpen = false;
-        }
-    }
-
-    public async Task OpenGlobalSpacingDialogAsync()
-    {
-        if (App.Current.IsModalDialogOpen) return;
-        var root = await EnsureXamlRootReadyAsync();
-        if (root == null) return;
-
-        App.Current.IsModalDialogOpen = true;
-        try
-        {
-            if (await PreferenceDialogs.ShowGlobalEdgeSpacingDialogAsync(root, App.Current.Config))
             {
                 App.Current.NotifyRulesMutated();
                 RefreshAllViews();
@@ -1604,6 +1579,11 @@ public sealed partial class MainWindow : Window
         }
         else
         {
+            if (row.PrimaryWindow != null && NativeMethods.IsTargetWindowElevatedBlocked(row.PrimaryWindow.Hwnd))
+            {
+                await ShowElevatedWarningDialogAsync(row.DisplayName);
+                return;
+            }
             var rule = row.Rule;
             if (rule == null)
             {
@@ -1621,6 +1601,72 @@ public sealed partial class MainWindow : Window
 
         App.Current.NotifyRulesMutated();
         RefreshAllViews();
+    }
+
+    public async Task OpenRuleEditDialogByRuleIdAsync(string ruleId)
+    {
+        if (string.IsNullOrWhiteSpace(ruleId) || App.Current.IsModalDialogOpen) return;
+        var cfg = App.Current.Config;
+        var targetRule = cfg.Targets.FirstOrDefault(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
+        if (targetRule == null) return;
+
+        var root = await EnsureXamlRootReadyAsync();
+        if (root == null) return;
+
+        bool wasTrayHidden = cfg.TrayDeepHide.Enabled &&
+                             cfg.TrayDeepHide.ProcessNames.Contains(targetRule.ProcessName, StringComparer.OrdinalIgnoreCase);
+        bool saved = false;
+        bool deleteRequested = false;
+        bool newHideTray = wasTrayHidden;
+
+        App.Current.IsModalDialogOpen = true;
+        try
+        {
+            var dlg = new RuleEditDialog(
+                targetRule,
+                isTrayIconHidden: wasTrayHidden,
+                isExistingRule: true)
+            {
+                XamlRoot = root
+            };
+            var res = await dlg.ShowAsync();
+            deleteRequested = dlg.DeleteRequested;
+            if (res == ContentDialogResult.Primary)
+            {
+                saved = true;
+                newHideTray = dlg.HideTrayIconSelected;
+            }
+        }
+        finally
+        {
+            App.Current.IsModalDialogOpen = false;
+        }
+
+        if (deleteRequested)
+        {
+            cfg.Targets.Remove(targetRule);
+            cfg.TrayDeepHide.ProcessNames.RemoveAll(n => string.Equals(n, targetRule.ProcessName, StringComparison.OrdinalIgnoreCase));
+            App.Current.NotifyRulesMutated();
+            RefreshAllViews();
+        }
+        else if (saved)
+        {
+            if (newHideTray != wasTrayHidden)
+            {
+                if (newHideTray)
+                {
+                    if (!cfg.TrayDeepHide.ProcessNames.Contains(targetRule.ProcessName, StringComparer.OrdinalIgnoreCase))
+                        cfg.TrayDeepHide.ProcessNames.Add(targetRule.ProcessName);
+                    cfg.TrayDeepHide.Enabled = true;
+                }
+                else
+                {
+                    cfg.TrayDeepHide.ProcessNames.RemoveAll(n => string.Equals(n, targetRule.ProcessName, StringComparison.OrdinalIgnoreCase));
+                }
+            }
+            App.Current.NotifyRulesMutated();
+            RefreshAllViews();
+        }
     }
 
     private async void OnConfigureRowClick(object sender, RoutedEventArgs e)
@@ -1643,8 +1689,6 @@ public sealed partial class MainWindow : Window
         {
             var dlg = new RuleEditDialog(
                 targetRule,
-                cfg.PeekPixels,
-                cfg.GlobalEdgeGap,
                 isTrayIconHidden: wasTrayHidden,
                 isExistingRule: isExistingRule)
             {
@@ -1704,7 +1748,7 @@ public sealed partial class MainWindow : Window
         RefreshAllViews();
     }
 
-    private void OnRowEdgeSwitchToggled(object sender, RoutedEventArgs e)
+    private async void OnRowEdgeSwitchToggled(object sender, RoutedEventArgs e)
     {
         if (_suppressUiEvents) return;
         if (sender is not ToggleSwitch ts || ts.Tag is not WorkspaceAppRowViewModel row)
@@ -1712,6 +1756,14 @@ public sealed partial class MainWindow : Window
 
         if (ts.IsOn)
         {
+            if (row.PrimaryWindow != null && NativeMethods.IsTargetWindowElevatedBlocked(row.PrimaryWindow.Hwnd))
+            {
+                _suppressUiEvents = true;
+                ts.IsOn = false;
+                _suppressUiEvents = false;
+                await ShowElevatedWarningDialogAsync(row.DisplayName);
+                return;
+            }
             if (row.Rule != null)
             {
                 if (row.Rule.Enabled) return;
@@ -1740,6 +1792,35 @@ public sealed partial class MainWindow : Window
         }
 
         RefreshAllViews();
+    }
+
+    private async Task ShowElevatedWarningDialogAsync(string appName)
+    {
+        if (App.Current.IsModalDialogOpen || Content.XamlRoot == null) return;
+        App.Current.IsModalDialogOpen = true;
+        try
+        {
+            var dlg = new ContentDialog
+            {
+                Title = "需要管理员权限",
+                Content = new TextBlock
+                {
+                    Text = $"「{appName}」正在以管理员权限运行。\n受 Windows UIPI 安全隔离限制，普通权限的 EdgeStudio 无法移动或隐藏该窗口。\n\n请右键点击 EdgeStudio.exe 选择「以管理员身份运行」后再启用贴边或隐身。",
+                    TextWrapping = TextWrapping.Wrap,
+                    FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Microsoft YaHei"),
+                    FontSize = 13
+                },
+                CloseButtonText = "知道了",
+                DefaultButton = ContentDialogButton.Close,
+                Language = "zh-CN",
+                XamlRoot = Content.XamlRoot
+            };
+            await dlg.ShowAsync();
+        }
+        finally
+        {
+            App.Current.IsModalDialogOpen = false;
+        }
     }
 
     private static BindTargetRule CreateRuleDraftForRow(WorkspaceAppRowViewModel row, bool enabledByDefault)
