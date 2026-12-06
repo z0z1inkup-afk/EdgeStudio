@@ -79,6 +79,7 @@ public sealed class HotkeySettings
     public string TogglePinWindow { get; set; } = "Ctrl+Alt+T";
     public string ToggleDeepHideTray { get; set; } = "Ctrl+Alt+H";
     public string ToggleMainWindow { get; set; } = "Ctrl+Alt+E";
+    public string ToggleSecondaryTray { get; set; } = "";
 
     public HotkeySettings Clone() => new()
     {
@@ -88,7 +89,8 @@ public sealed class HotkeySettings
         ToggleBindWindow = ToggleBindWindow ?? "",
         TogglePinWindow = TogglePinWindow ?? "",
         ToggleDeepHideTray = ToggleDeepHideTray ?? "",
-        ToggleMainWindow = ToggleMainWindow ?? ""
+        ToggleMainWindow = ToggleMainWindow ?? "",
+        ToggleSecondaryTray = ToggleSecondaryTray ?? ""
     };
 }
 
@@ -197,6 +199,12 @@ public sealed class TrayDeepHideSettings
     public string Salt { get; set; } = "";
     public string SecretHash { get; set; } = "";
 
+    /// <summary>常驻后台就绪监控：在托盘图标叠加翠绿/琥珀状态灯，并在二级托盘区灰显未运行项支持一键补启。</summary>
+    public bool EnableResidentMonitor { get; set; } = false;
+
+    /// <summary>已记录进程名 -> 可执行文件完整路径映射（用于掉线补启与图标回退）。</summary>
+    public Dictionary<string, string> KnownExePaths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     [JsonIgnore]
     public bool IsProtected =>
         ProtectMode != TrayProtectMode.None && !string.IsNullOrEmpty(Salt) && !string.IsNullOrEmpty(SecretHash);
@@ -252,6 +260,19 @@ public sealed class TrayDeepHideSettings
         SecretHash ??= "";
         if (ProtectMode != TrayProtectMode.None && (Salt.Length == 0 || SecretHash.Length == 0))
             ProtectMode = TrayProtectMode.None;
+
+        KnownExePaths ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var cleanPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in KnownExePaths)
+        {
+            string cleanKey = BindTargetRule.CleanProcessName(kv.Key);
+            string val = (kv.Value ?? "").Trim();
+            if (!string.IsNullOrWhiteSpace(cleanKey) && !string.IsNullOrWhiteSpace(val))
+            {
+                cleanPaths[cleanKey] = val;
+            }
+        }
+        KnownExePaths = cleanPaths;
     }
 }
 
@@ -630,6 +651,7 @@ public sealed class BindTargetRule
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
     public string DisplayName { get; set; } = "";
     public string ProcessName { get; set; } = "";
+    public string ExePath { get; set; } = "";
     public string ClassName { get; set; } = "";
     public string TitleFilter { get; set; } = "";
     public bool ExactTitle { get; set; } = false;
@@ -893,6 +915,7 @@ public sealed class AppConfig
         Hotkeys.TogglePinWindow = HotkeyManager.NormalizeString(Hotkeys.TogglePinWindow);
         Hotkeys.ToggleDeepHideTray = HotkeyManager.NormalizeString(Hotkeys.ToggleDeepHideTray);
         Hotkeys.ToggleMainWindow = HotkeyManager.NormalizeString(Hotkeys.ToggleMainWindow);
+        Hotkeys.ToggleSecondaryTray = HotkeyManager.NormalizeString(Hotkeys.ToggleSecondaryTray);
 
         Update ??= new UpdateSettings();
         Update.Normalize();
@@ -925,6 +948,7 @@ public sealed class AppConfig
             if (string.IsNullOrWhiteSpace(rule.Id))
                 rule.Id = Guid.NewGuid().ToString("N")[..8];
             rule.ProcessName = BindTargetRule.CleanProcessName(rule.ProcessName);
+            rule.ExePath = (rule.ExePath ?? "").Trim();
             rule.ClassName = (rule.ClassName ?? "").Trim();
             rule.TitleFilter = (rule.TitleFilter ?? "").Trim();
             if (string.IsNullOrWhiteSpace(rule.DisplayName))

@@ -4,6 +4,34 @@
 
 ---
 
+## [v3.4.0] - 2026-12-06
+
+### ✨ 二级托盘区（隐身托盘收纳盒）完整上线
+- **高频零延迟触发状态机与隐私锁联动**（`src/NativeTrayIcon.cs`、`src/App.xaml.cs`）
+  - 左键单击 EdgeStudio 托盘图标零延迟弹出「二级托盘区」（再次单击收起，0 隐藏项时智能降级直接打开主界面）；左键双击秒关二级托盘区并置前主界面；右键互斥打开控制中心。
+  - 开启密码或 3×3 九宫格手势保护时，唤出二级托盘区或右键微舱「展开全部」前强制走无痕验证，未通过绝不泄露任何隐藏图标。
+- **无边框毛玻璃网格浮窗与智能定位**（`src/SecondaryTrayFlyout.xaml(.cs)`）
+  - 通过 `Shell_NotifyIconGetRect` 智能锚定于系统托盘图标上方 `8px` 并按 `rcWork` 钳位，支持顶栏「临时全放 / 一键收回」、4 列（`>12` 项自动切 5 列）高清图标网格、失焦 / `Esc` 自动收起且隐藏后后台 `0% CPU`。
+- **统一点击交互与 Win10 / Win11 跨系统原版右键菜单代理**（`src/TrayIconActionService.cs`、`src/SystemTrayManager.cs`、`src/Win11TrayEnumerator.cs`）
+  - **左键**：优先唤出受管贴边窗口或按 PID 唤醒主窗（含 `SW_HIDE` 隐藏主窗），零闪烁直达。
+  - **右键三分支智能分流**：Win10 解析 `TRAYDATA` 的 `uCallbackMessage` / `uVersion` 原地零延迟转发；Win11 22H2+ 单图标瞬时放出 → 原生 VTable `IUIAutomation` 定位坐标 → `SendInput` 无感代点 → `SetWinEventHook` 监听菜单关闭 `300ms` 后自动收回（零 DLL 注入）；溢出区或 UIPI 提权场景自动降级为单图标临时放出并在离开任务栏 5 秒后自动收回。
+  - **中键 / `Shift+右键`**：弹出快捷管理菜单（打开主窗口 / 临时放回系统托盘 / 移出隐藏列表 / 结束进程）。
+- **可选全局热键与常驻就绪状态灯**（`src/HotkeyManager.cs`、`src/HotkeyDialog.xaml(.cs)`、`src/TrayPrivacyDialogs.cs`、`src/AppConfig.cs`）
+  - 新增「呼出 / 收起二级托盘区」可选全局热键（默认留空）；新增「常驻就绪监控」，全员在线时 EdgeStudio 托盘图标右下角叠加翠绿圆点，存在未运行软件时切琥珀黄圆点并在二级托盘区灰显支持左键一键补启。
+
+### 🎨 托盘右键面板（方案 C）零滚动重设计
+- **全面重构 `TrayFlyoutWindow.xaml(.cs)`**：收口至 `344px` 宽、100% 零滚动；包含顶部 `24×24` 品牌状态栏 +「主题外观」胶囊、4 格快捷动作胶囊栏（呼出/收起、暂停/恢复引擎、一键还原、主工作台）、6 格「已收纳系统托盘微舱」（支持空态与隐私锁加密遮罩）、极简 3 行单控件设置卡（书签外观、置顶高亮、全屏自动隐藏严格右对齐）与底部双动作栏。
+- 彻底移除旧版星标列、中间滚动条与双控件混排；全栈采用 Win10 原生矢量 `Path`（零 `FontIcon`、零 `SemiBold`），并针对 Windows 10 去除外框圆角消除四角露底。
+
+### 🛡️ 边缘书签置顶与全屏检测加固
+- **严守 `HWND_TOPMOST` 与 Z-Order 保活**（`src/EdgeBookmarkManager.cs`、`src/EdgeHideController.cs`）：收口全部书签/MiniDock 定位与跨边拖拽 `SetWindowPos` 调用，禁止置顶态误传 `IntPtr.Zero`；在 `EVENT_SYSTEM_FOREGROUND` 前台切换及原地最大化时自动对非全屏置顶书签执行 Z-Order 保活，并补充 `WS_EX_TOPMOST` 缺失自检。
+- **修复「全屏自动隐藏」误判最大化窗口**：结合 `IsZoomed` 与 `WS_CAPTION / WS_THICKFRAME / WS_SYSMENU / WS_MAXIMIZEBOX / WS_MINIMIZEBOX` 及 `DWMWA_EXTENDED_FRAME_BOUNDS` 严格排除 Chrome 等普通最大化浏览器窗口（即使开启任务栏自动隐藏也不再误藏顶部 MiniDock）。
+
+### 📚 双语 GitHub 主页与视觉配图
+- 全面升级 [README.md](./README.md) 至 `v3.4.0` 最新特性，新增完整英文版 [README_EN.md](./README_EN.md) 与可视化功能配图。
+
+---
+
 ## [v3.3.0] - 2026-12-03
 
 ### ✨ 边缘书签视觉重塑与零摩擦交互升级

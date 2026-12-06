@@ -27,6 +27,7 @@ namespace SteamEdgeHide
         private const uint WM_NULL = 0x0000;
         private const uint SMTO_ABORTIFHUNG = 0x0002;
         private const int SW_SHOWNOACTIVATE = 4;
+        private const int SW_SHOW = 5;
 
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
@@ -485,12 +486,19 @@ namespace SteamEdgeHide
                 bool hung = forceAsync || IsWindowHung(hwnd, 300);
                 uint asyncBit = hung ? SWP_ASYNCWINDOWPOS : 0u;
 
-                if (rec.WasHiddenForFullscreen || !IsWindowVisible(hwnd))
+                if (rec.IsHiddenByEdgeStudio || rec.WasHiddenForFullscreen || (rec.WasEdgeHidden && !IsWindowVisible(hwnd)) || !IsWindowVisible(hwnd))
                 {
-                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    if (rec.IsHiddenByEdgeStudio || rec.WasEdgeHidden)
+                    {
+                        ShowWindow(hwnd, SW_SHOW);
+                    }
+                    else
+                    {
+                        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    }
                 }
 
-                if (rec.WasEdgeHidden)
+                if (rec.WasEdgeHidden || rec.IsHiddenByEdgeStudio)
                 {
                     int safeX, safeY, safeW, safeH;
                     ComputeSafeVisibleRect(

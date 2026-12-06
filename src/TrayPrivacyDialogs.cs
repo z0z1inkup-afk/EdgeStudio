@@ -270,7 +270,19 @@ public static class TrayPrivacyDialogs
             "启用托盘深度隐藏",
             "开启后隐藏下方勾选软件的托盘图标，关闭时自动还原",
             settings.Enabled);
-        leftCol.Children.Add(SettingsUiKit.CreateCard(null, applyRow, padding: new Thickness(14, 10, 14, 10)));
+        var (residentRow, tglResidentMonitor, _) = SettingsUiKit.CreateToggleRow(
+            "常驻就绪监控与状态灯",
+            "在托盘图标叠加翠绿/琥珀圆点，并在二级托盘区灰显未运行项支持补启",
+            settings.EnableResidentMonitor);
+        var topSwitchesStack = new StackPanel { Spacing = 8 };
+        topSwitchesStack.Children.Add(applyRow);
+        topSwitchesStack.Children.Add(new Border
+        {
+            Height = 1,
+            Background = ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 223, 229, 238))
+        });
+        topSwitchesStack.Children.Add(residentRow);
+        leftCol.Children.Add(SettingsUiKit.CreateCard(null, topSwitchesStack, padding: new Thickness(14, 10, 14, 10)));
 
         var listBody = new StackPanel { Spacing = 8 };
         var listHeader = new Grid { ColumnSpacing = 8 };
@@ -306,7 +318,7 @@ public static class TrayPrivacyDialogs
         var listPanel = new StackPanel { Spacing = 4 };
         var listScroll = new ScrollViewer
         {
-            MaxHeight = 236,
+            MaxHeight = 190,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = listPanel
@@ -898,6 +910,20 @@ public static class TrayPrivacyDialogs
             return false;
 
         settings.ProcessNames = selected.ToList();
+        settings.EnableResidentMonitor = tglResidentMonitor.IsOn;
+        foreach (string proc in selected)
+        {
+            if (iconLookup.TryGetValue(proc, out var info))
+            {
+                string exe = !string.IsNullOrWhiteSpace(info.ExePath)
+                    ? info.ExePath
+                    : (NativeMethods.GetProcessFullPath(info.Pid) ?? "");
+                if (!string.IsNullOrWhiteSpace(exe))
+                {
+                    settings.KnownExePaths[proc] = exe;
+                }
+            }
+        }
         if (newMode == TrayProtectMode.None)
         {
             settings.ProtectMode = TrayProtectMode.None;

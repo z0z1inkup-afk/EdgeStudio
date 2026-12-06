@@ -50,6 +50,9 @@ namespace SteamEdgeHide
 
         [DataMember(Name = "wasTopMostApplied", Order = 11)]
         public bool WasTopMostApplied { get; set; }
+
+        [DataMember(Name = "isHiddenByEdgeStudio", Order = 12)]
+        public bool IsHiddenByEdgeStudio { get; set; }
     }
 
     [DataContract]

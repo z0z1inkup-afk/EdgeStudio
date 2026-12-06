@@ -27,12 +27,18 @@ public partial class App : Application
 
     private MainWindow? _mainWindow;
     private TrayFlyoutWindow? _trayFlyout;
+    private SecondaryTrayFlyout? _secondaryTrayFlyout;
+    private TrayIconActionService _trayActionService = null!;
+    private long _secondaryTrayUnlockedUntilTick;
     public bool IsModalDialogOpen { get; set; }
 
     public AppConfig Config => _config;
     public EdgeHideController Controller => _controller;
     public HotkeyManager Hotkeys => _hotkeyManager;
     public SystemTrayManager TrayManager => _trayManager;
+    public TrayIconActionService TrayActionService => _trayActionService;
+    public bool IsSecondaryTraySessionUnlocked =>
+        Environment.TickCount64 <= _secondaryTrayUnlockedUntilTick || (_secondaryTrayFlyout?.IsVisible ?? false);
     public UpdateService Updater { get; } = new();
     public UpdateCheckResult? LatestUpdateResult { get; private set; }
     public bool IsExiting => Volatile.Read(ref _isExiting) != 0;
@@ -66,9 +72,10 @@ public partial class App : Application
         ThemeManager.ApplyApplicationTheme(_config.Personalization);
 
         _controller = new EdgeHideController(_config, _dispatcher, SaveConfigInternal);
+        _trayActionService = new TrayIconActionService(_dispatcher);
         _controller.StateChanged += () =>
         {
-            _trayIcon?.UpdateTooltip(_controller.GetStatusDescription());
+            RefreshTrayStatusAndBadge();
             UiStateChanged?.Invoke();
         };
         _controller.OpenRuleSettingsRequested += ruleId => _dispatcher.TryEnqueue(() =>
@@ -113,16 +120,22 @@ public partial class App : Application
         {
             SystemTrayManager.ClearTemporaryBypass(procName);
         };
-        _trayIcon = new NativeTrayIcon();
-        _trayIcon.OpenMainRequested += () => _dispatcher.TryEnqueue(() =>
+        _controller.SilentProcessDiscoveredRequested += procName =>
         {
-            _trayFlyout?.HideFlyout();
-            ShowMainWindow();
+            _trayManager.ApplyHidingForProcessIfConfigured(procName);
+        };
+        _trayIcon = new NativeTrayIcon();
+        _trayIcon.LeftClickRequested += (x, y) => _dispatcher.TryEnqueue(() => HandleTrayLeftClick(x, y));
+        _trayIcon.LeftDoubleClickRequested += () => _dispatcher.TryEnqueue(HandleTrayLeftDoubleClick);
+        _trayIcon.ContextMenuRequested += (x, y) => _dispatcher.TryEnqueue(() =>
+        {
+            _secondaryTrayFlyout?.HideFlyout();
+            ShowTrayFlyoutAt(x, y);
         });
-        _trayIcon.ContextMenuRequested += (x, y) => _dispatcher.TryEnqueue(() => ShowTrayFlyoutAt(x, y));
+        SystemTrayManager.HiddenStateChanged += () => _dispatcher.TryEnqueue(RefreshTrayStatusAndBadge);
 
         _trayIcon.SetVisible(true);
-        _trayIcon.UpdateTooltip(_controller.GetStatusDescription());
+        RefreshTrayStatusAndBadge();
 
         if (!_hotkeyManager.ApplyHotkeys(_config.Hotkeys, out var hkErrors) && hkErrors.Count > 0 && _trayIcon.IsVisible)
         {
@@ -342,11 +355,13 @@ public partial class App : Application
         ThemeManager.ApplyApplicationTheme(_config.Personalization);
         _mainWindow?.ApplyCurrentTheme();
         _trayFlyout?.ApplyCurrentTheme();
+        _secondaryTrayFlyout?.ApplyCurrentTheme();
         _controller.UpdateConfig(_config);
         _desktopDblClickWatcher.SetEnabled(_config.DesktopDoubleClick.Enabled);
         _hotkeyManager.ApplyHotkeys(_config.Hotkeys, out _);
         _trayManager.Reconcile();
         _trayIcon.SetVisible(true);
+        RefreshTrayStatusAndBadge();
         UiStateChanged?.Invoke();
     }
 
@@ -355,6 +370,7 @@ public partial class App : Application
         ThemeManager.ApplyApplicationTheme(settings);
         _mainWindow?.ApplyCurrentTheme();
         _trayFlyout?.ApplyCurrentTheme();
+        _secondaryTrayFlyout?.ApplyCurrentTheme();
         _controller.UpdateConfig(_config);
         UiStateChanged?.Invoke();
     }
@@ -371,6 +387,7 @@ public partial class App : Application
         _controller.UpdateConfig(_config);
         _desktopDblClickWatcher.SetEnabled(_config.DesktopDoubleClick.Enabled);
         _hotkeyManager.ApplySlotHotkeys(_config.Bookmark.EnableSlotHotkeys, _config.Bookmark.SlotHotkeyModifiers, _dispatcher, out _);
+        RefreshTrayStatusAndBadge();
         UiStateChanged?.Invoke();
     }
 
@@ -508,7 +525,111 @@ public partial class App : Application
             case HotkeyAction.ToggleMainWindow:
                 ToggleMainWindowVisibility();
                 break;
+            case HotkeyAction.ToggleSecondaryTray:
+                _ = ToggleSecondaryTrayFromHotkeyAsync();
+                break;
         }
+    }
+
+    public void ShowTrayToast(string title, string message, bool warning = false)
+    {
+        if (_trayIcon != null && _trayIcon.IsVisible)
+        {
+            _trayIcon.ShowNotification(title, message, warning);
+        }
+    }
+
+    public void RemoveProcessFromTrayHide(string processName)
+    {
+        if (string.IsNullOrWhiteSpace(processName)) return;
+        _config.TrayDeepHide.ProcessNames.RemoveAll(n => string.Equals(n, processName, StringComparison.OrdinalIgnoreCase));
+        SaveConfigInternal();
+        _trayManager.Reconcile();
+        RefreshTrayStatusAndBadge();
+        UiStateChanged?.Invoke();
+    }
+
+    public void RefreshTrayStatusAndBadge()
+    {
+        if (_trayIcon == null) return;
+        var resident = SystemTrayManager.GetResidentMonitorSummary(_config.TrayDeepHide);
+        if (!resident.Enabled)
+        {
+            _trayIcon.SetBadgeState(TrayBadgeState.None);
+            _trayIcon.UpdateTooltip(_controller.GetStatusDescription());
+            return;
+        }
+
+        if (resident.MissingDisplayNames.Count == 0)
+        {
+            _trayIcon.SetBadgeState(TrayBadgeState.AllReadyGreen);
+            _trayIcon.UpdateTooltip($"全部 {resident.TotalExpected} 个常驻软件运行正常并已收纳");
+        }
+        else
+        {
+            _trayIcon.SetBadgeState(TrayBadgeState.MissingAmber);
+            _trayIcon.UpdateTooltip($"未运行：{string.Join("、", resident.MissingDisplayNames)}");
+        }
+    }
+
+    private async void HandleTrayLeftClick(int x, int y)
+    {
+        if (IsExiting) return;
+        _trayFlyout?.HideFlyout();
+
+        if (_secondaryTrayFlyout is { IsVisible: true })
+        {
+            _secondaryTrayFlyout.HideFlyout();
+            return;
+        }
+
+        await OpenSecondaryTrayAtCursorOrIconAsync(x, y);
+    }
+
+    private void HandleTrayLeftDoubleClick()
+    {
+        if (IsExiting) return;
+        _secondaryTrayFlyout?.HideFlyout();
+        _trayFlyout?.HideFlyout();
+        ShowMainWindow();
+    }
+
+    private async Task ToggleSecondaryTrayFromHotkeyAsync()
+    {
+        if (IsExiting) return;
+        _trayFlyout?.HideFlyout();
+        if (_secondaryTrayFlyout is { IsVisible: true })
+        {
+            _secondaryTrayFlyout.HideFlyout();
+            return;
+        }
+        NativeMethods.GetCursorPos(out var pt);
+        await OpenSecondaryTrayAtCursorOrIconAsync(pt.X, pt.Y);
+    }
+
+    public async Task OpenSecondaryTrayAtCursorOrIconAsync(int fallbackX, int fallbackY)
+    {
+        if (IsExiting) return;
+        _trayFlyout?.HideFlyout();
+
+        int count = SystemTrayManager.GetTotalManagedTrayItemCount(_config.TrayDeepHide);
+        if (count == 0)
+        {
+            ShowMainWindow();
+            return;
+        }
+
+        if (_config.TrayDeepHide.IsProtected && !IsSecondaryTraySessionUnlocked)
+        {
+            ShowMainWindow();
+            if (_mainWindow == null || !await _mainWindow.VerifyTrayProtectionAsync())
+                return;
+            _secondaryTrayUnlockedUntilTick = Environment.TickCount64 + 30_000;
+        }
+
+        NativeMethods.RECT? iconRect = _trayIcon.TryGetIconRect(out var rect) ? rect : null;
+        _secondaryTrayFlyout ??= new SecondaryTrayFlyout();
+        _secondaryTrayFlyout.ShowAnchored(fallbackX, fallbackY, iconRect);
     }
 
     public Task ToggleTrayDeepHideAsync() => SetTrayDeepHideAsync(!_config.TrayDeepHide.Enabled);
@@ -564,6 +685,7 @@ public partial class App : Application
     public void ShowTrayFlyoutAt(int screenX, int screenY)
     {
         if (IsExiting) return;
+        _secondaryTrayFlyout?.HideFlyout();
         _trayFlyout ??= new TrayFlyoutWindow();
         _trayFlyout.ToggleOrShowAt(screenX, screenY);
     }
@@ -571,6 +693,7 @@ public partial class App : Application
     public void ShowMainWindow()
     {
         if (IsExiting) return;
+        _secondaryTrayFlyout?.HideFlyout();
         _trayFlyout?.HideFlyout();
         _trayIcon?.SetVisible(true);
 
@@ -705,8 +828,15 @@ public partial class App : Application
             RuntimeStateStore.AppendRecoveryLog($"ExitApplicationCleanly partial failure ({reason}): windowsOk={windowsOk}, trayOk={trayOk}");
         }
 
+        try { _trayActionService?.Dispose(); } catch { }
         try { _trayIcon?.Dispose(); } catch { }
         try { AppIconColorExtractor.ClearCache(); } catch { }
+
+        if (_secondaryTrayFlyout != null)
+        {
+            try { _secondaryTrayFlyout.CloseForReal(); } catch { }
+            _secondaryTrayFlyout = null;
+        }
 
         if (_trayFlyout != null)
         {
@@ -754,6 +884,7 @@ public partial class App : Application
                 {
                     WindowRestoreHelper.RestoreFromDiskSnapshot(reason, Environment.ProcessId, false, true);
                 }
+                try { _trayActionService?.Dispose(); } catch { }
                 try { _trayIcon?.Dispose(); } catch { }
                 Program.ReleaseSingleInstanceMutex();
                 return;

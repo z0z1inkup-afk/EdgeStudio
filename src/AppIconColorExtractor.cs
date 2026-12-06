@@ -47,7 +47,10 @@ public static class AppIconColorExtractor
             s_cache.Clear();
 
         CachedAppVisual? extracted = ExtractVisualCore(hwnd, exePath);
-        s_cache[cacheKey] = extracted;
+        if (extracted != null)
+        {
+            s_cache[cacheKey] = extracted;
+        }
         return extracted;
     }
 
@@ -144,7 +147,7 @@ public static class AppIconColorExtractor
         IntPtr hIcon = IntPtr.Zero;
         bool ownsIcon = false;
 
-        if (hwnd != IntPtr.Zero && NativeMethods.IsWindow(hwnd))
+        if (hwnd != IntPtr.Zero && hwnd.ToInt64() > 0 && NativeMethods.IsWindow(hwnd))
         {
             const uint smtoFlags = NativeMethods.SMTO_ABORTIFHUNG;
             if (NativeMethods.SendMessageTimeoutW(hwnd, NativeMethods.WM_GETICON, new IntPtr(1), IntPtr.Zero, smtoFlags, 80, out IntPtr bigIcon) != IntPtr.Zero &&
@@ -190,6 +193,17 @@ public static class AppIconColorExtractor
                 {
                     hIcon = large[0];
                     ownsIcon = true;
+                }
+                else
+                {
+                    var iconPathSb = new System.Text.StringBuilder(exePath, 260);
+                    ushort iconIdx = 0;
+                    IntPtr assocIcon = NativeMethods.ExtractAssociatedIconW(IntPtr.Zero, iconPathSb, ref iconIdx);
+                    if (assocIcon != IntPtr.Zero)
+                    {
+                        hIcon = assocIcon;
+                        ownsIcon = true;
+                    }
                 }
             }
         }

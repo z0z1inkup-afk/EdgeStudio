@@ -16,6 +16,20 @@ internal static class Program
     public static bool ForceShowTray { get; private set; }
     public static bool ForceHideTray { get; private set; }
     public static bool SilentLaunch { get; private set; }
+    public static string? DiagLogPath { get; private set; }
+
+    public static void AppendDiagLog(string message)
+    {
+        string? path = DiagLogPath;
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            File.AppendAllText(path, $"[{DateTime.Now:HH:mm:ss.fff}] {message}{Environment.NewLine}");
+        }
+        catch { }
+    }
 
     public static void ReleaseSingleInstanceMutex()
     {
@@ -57,6 +71,20 @@ internal static class Program
         if (!string.IsNullOrWhiteSpace(customState))
         {
             RuntimeStateStore.SetCustomStateFilePath(customState);
+        }
+
+        string? diagLog = TryGetArgValue(args, "--diag-log");
+        if (!string.IsNullOrWhiteSpace(diagLog))
+        {
+            DiagLogPath = Path.GetFullPath(diagLog);
+        }
+
+        string? selfTestOut = TryGetArgValue(args, "--selftest-silent-dock");
+        if (!string.IsNullOrWhiteSpace(selfTestOut))
+        {
+            int exitCode = RunSilentDockSelfTest(selfTestOut);
+            Environment.Exit(exitCode);
+            return;
         }
 
         if (args.Any(a => a.Equals("--restore-all", StringComparison.OrdinalIgnoreCase)))
@@ -128,5 +156,104 @@ internal static class Program
         });
 
         ReleaseSingleInstanceMutex();
+    }
+
+    private static int RunSilentDockSelfTest(string outPath)
+    {
+        var lines = new List<string>();
+        bool allPass = true;
+        var dqController = Microsoft.UI.Dispatching.DispatcherQueueController.CreateOnCurrentThread();
+        try
+        {
+            var dq = dqController.DispatcherQueue;
+            // Case 1: 显式 TargetHwnd == IntPtr.Zero + SlotState == TrayResident 直接渲染 MiniDock + 图标提取
+            using (var bm = new EdgeBookmarkManager())
+            {
+                IntPtr mon = NativeMethods.MonitorFromPoint(new NativeMethods.POINT { X = 0, Y = 0 }, NativeMethods.MONITOR_DEFAULTTONEAREST);
+                var style = new BookmarkStyleSettings { ShapeStyle = BookmarkShapeStyle.MiniDock, ShowIcon = true, ShowName = false };
+                string notepadExe = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+                var reqs = new List<BookmarkRenderRequest>
+                {
+                    new(
+                        TargetHwnd: IntPtr.Zero,
+                        Pid: 0,
+                        ProcessName: "notepad",
+                        AppName: "Notepad ZeroHwnd",
+                        Edge: DockEdge.Top,
+                        WindowRect: new NativeMethods.RECT { Left = 200, Top = 100, Right = 900, Bottom = 700 },
+                        MonitorHandle: mon,
+                        Style: style,
+                        RuleId: "test-zero-hwnd",
+                        RuleOrder: 0,
+                        SlotState: BookmarkSlotState.TrayResident,
+                        ExePath: notepadExe)
+                };
+                bm.SyncBookmarks(reqs, new PersonalizationSettings(), new BookmarkGlobalSettings(), isPaused: false, IntPtr.Zero, isBookmarkTopmost: true);
+                var snaps = bm.GetMiniDockDebugSnapshot();
+                bool c1 = snaps.Count == 1 && snaps[0].IsShown && snaps[0].Slots.Count == 1 &&
+                          snaps[0].Slots[0].TargetHwnd == 0 && snaps[0].Slots[0].HasVisual;
+                lines.Add($"CASE1_ZERO_HWND_TRAY_RESIDENT={(c1 ? "PASS" : "FAIL")} docks={snaps.Count} shown={(snaps.Count > 0 && snaps[0].IsShown)} slots={(snaps.Count > 0 ? snaps[0].Slots.Count : 0)} hasVisual={(snaps.Count > 0 && snaps[0].Slots.Count > 0 && snaps[0].Slots[0].HasVisual)}");
+                if (!c1) allPass = false;
+            }
+
+            // Case 2 & 3: 真实 EdgeHideController 发现无可见窗后台进程 + 本机 GeminiAppLauncher 伴生进程
+            var cfg = new AppConfig();
+            cfg.Normalize();
+            cfg.Targets.Clear();
+
+            string? headlessProcName = Environment.GetEnvironmentVariable("EDGESTUDIO_TEST_HEADLESS_PROC");
+            if (!string.IsNullOrWhiteSpace(headlessProcName))
+            {
+                cfg.Targets.Add(new BindTargetRule
+                {
+                    Id = "test-headless",
+                    DisplayName = "Headless Test",
+                    ProcessName = headlessProcName,
+                    LastEdge = DockEdge.Top,
+                    AutoRedock = true,
+                    Enabled = true
+                });
+            }
+
+            cfg.Targets.Add(new BindTargetRule
+            {
+                Id = "test-gemini",
+                DisplayName = "Gemini",
+                ProcessName = "Gemini",
+                LastEdge = DockEdge.Top,
+                AutoRedock = true,
+                Enabled = true
+            });
+
+            using (var ctrl = new EdgeHideController(cfg, dq, () => { }))
+            {
+                var snaps = ctrl.RunSilentDiscoveryAndSyncForTest();
+                var topDock = snaps.FirstOrDefault(d => d.Edge == DockEdge.Top);
+                bool hasHeadless = string.IsNullOrWhiteSpace(headlessProcName) ||
+                                   (topDock != null && topDock.Slots.Any(s => string.Equals(s.RuleId, "test-headless", StringComparison.OrdinalIgnoreCase)));
+                var geminiSlot = topDock?.Slots.FirstOrDefault(s => string.Equals(s.RuleId, "test-gemini", StringComparison.OrdinalIgnoreCase));
+                bool hasGemini = geminiSlot != null && geminiSlot.SlotState == BookmarkSlotState.TrayResident && geminiSlot.HasVisual;
+                bool c2 = topDock != null && topDock.IsShown && hasHeadless;
+                lines.Add($"CASE2_HEADLESS_PROCESS={(c2 ? "PASS" : "FAIL")} proc='{headlessProcName ?? ""}' topDockShown={(topDock?.IsShown ?? false)} slotCount={(topDock?.Slots.Count ?? 0)}");
+                lines.Add($"CASE3_GEMINI_SILENT_OR_COMPANION={(hasGemini ? "PASS" : "FAIL")} found={(geminiSlot != null)} targetHwnd={(geminiSlot?.TargetHwnd ?? -1)} hasVisual={(geminiSlot?.HasVisual ?? false)} resolvedExe='{cfg.Targets.First(t => t.Id == "test-gemini").ExePath}'");
+                if (!c2) allPass = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            allPass = false;
+            lines.Add($"EXCEPTION={ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            try
+            {
+                string? dir = Path.GetDirectoryName(outPath);
+                if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllLines(outPath, lines);
+            }
+            catch { }
+        }
+        return allPass ? 0 : 1;
     }
 }

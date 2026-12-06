@@ -1,6 +1,18 @@
-# EdgeStudio · 现代极简桌面窗口贴边隐藏与托盘管理工作台
+<div align="center">
 
-<p align="left">
+<img src="./src/Assets/brand_hero_3d.png" alt="EdgeStudio Hero" width="168" />
+
+# EdgeStudio
+
+**现代极简 Windows 桌面窗口贴边隐藏、边缘书签与隐身托盘收纳工作台**  
+*A minimalist native WinUI 3 desktop utility for 4-edge window docking, floating bookmarks, always-on-top highlights, and zero-injection system tray management on Windows 10 & 11.*
+
+<p>
+  <strong>简体中文</strong> · <a href="./README_EN.md">English</a>
+</p>
+
+<p>
+  <img src="https://img.shields.io/badge/Version-v3.4.0-2563EB?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-09090B?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/UI-WinUI%203%20(Windows%20App%20SDK%201.8)-27272A?style=flat-square" alt="WinUI 3" />
   <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square" alt=".NET 10" />
@@ -8,69 +20,96 @@
   <img src="https://img.shields.io/badge/Price-%E6%B0%B8%E4%B9%85%E5%85%8D%E8%B4%B9-10B981?style=flat-square" alt="Free" />
 </p>
 
-**EdgeStudio** 是一款基于原生 **WinUI 3** 与 **Win32 底层互操作** 构建的现代极简桌面效率工具。支持将任意应用程序（如微信、Steam 好友/游戏列表、音乐播放器、浏览器参考窗等）收纳至屏幕 **左 / 右 / 上 / 下边缘** 丝滑呼出与自动隐藏（支持边缘书签、主色智能取色与浅/深色主题个性化），同时提供 **单窗口穿透高亮置顶**、**全屏游戏沉浸全隐** 以及 **零注入防误报的系统托盘图标深度隐藏** 功能。
+<p>
+  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 下载最新版 v3.4.0</strong></a>
+  &nbsp;·&nbsp;
+  <a href="./CHANGELOG.md"><strong>📋 完整更新日志 (CHANGELOG)</strong></a>
+  &nbsp;·&nbsp;
+  <a href="./README_EN.md"><strong>🌐 English Documentation</strong></a>
+</p>
+
+</div>
+
+---
 
 > [!IMPORTANT]
-> **免费声明与防盗卖提示**：本软件由作者 **[1inkup](https://space.bilibili.com/482191845)** 独立开发并**永久完全免费开源分享**，未授权任何网店、个人或平台收费售卖、付费代装或捆绑引流。若你通过闲鱼、淘宝、拼多多等渠道付费购得本软件，请直接截取软件内置声明界面申请**全额仅退款**并举报卖家！
+> **永久免费声明与防盗卖提示**：本软件由作者 **[1inkup](https://space.bilibili.com/482191845)** 独立开发并**永久完全免费开源分享**，未授权任何网店、个人或平台收费售卖、付费代装或捆绑引流。若你通过闲鱼、淘宝、拼多多等渠道付费购得本软件，请直接截取软件内置声明界面申请**全额仅退款**并举报卖家！
 
-- **[下载最新版 v3.3.0](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)**  |  **[查看完整更新日志 (CHANGELOG)](./CHANGELOG.md)**
+---
+
+## 🖼️ 视觉与功能一览
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/images/feature-edge-dock.png" alt="四边贴边、MiniDock 胶囊簇与置顶穿透描边" />
+      <br />
+      <sub><strong>四边贴边隐藏 · 双形态边缘书签 (MiniDock / 极简光丝) · 置顶穿透描边</strong></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/images/feature-tray-hub.png" alt="二级托盘区收纳盒与方案 C 零滚动控制中心" />
+      <br />
+      <sub><strong>二级托盘区收纳盒 · 方案 C 零滚动托盘控制中心 · 常驻就绪状态灯</strong></sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## 📥 快速下载与运行（免安装 · 开箱即用）
 
-普通用户**无需编译源码，也无需安装任何 `.NET` 运行库**：
+普通用户**无需编译源码，也无需安装任何 `.NET` 或 Windows App SDK 运行库**：
 
-1. 前往本仓库右侧 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载最新免安装压缩包 **`EdgeStudio_v3.3.0_win-x64_portable.zip`**；
-2. 将压缩包**完整解压**到任意文件夹（请勿直接在压缩软件预览窗口内双击）；
-3. 双击运行 **`EdgeStudio.exe`** 即可打开主工作台（支持 64 位 Windows 10 `1809+` 及 Windows 11）。
+1. 前往 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载最新免安装压缩包 **`EdgeStudio_v3.4.0_win-x64_portable.zip`**；
+2. 将压缩包**完整解压**到任意非临时文件夹（请勿直接在压缩软件预览窗口内双击）；
+3. 双击运行 **`EdgeStudio.exe`** 即可使用（支持 64 位 Windows 10 `1809+` 及 Windows 11）。
 
 ---
 
-## ✨ 核心功能亮点
+## ✨ 核心功能全景（v3.4.0）
 
-### 1. 任意窗口左 / 右 / 上 / 下四边丝滑贴边 & 边缘书签
-- **扁平化一站式管理列表**：主界面右侧统一展示当前运行窗口（并自动收折未运行的已开启规则），每行提供「删除规则（带确认）」「置顶」「任务栏+托盘一键隐身」「独立配置」「贴边总开关」5 列对齐控制。
-- **贴边隐藏边缘书签**：窗口收纳后自动在屏幕边缘生成抗锯齿分层书签（默认**与窗口顶端/左端对齐**，同边多窗自动顺延防重叠），支持悬停防误触延迟、仅左键点击唤出或混合模式。
-- **智能主色提取与对比度兜底**：自动提取软件图标主色调柔和着色于书签，并按 WCAG 2.1 自动匹配深浅高对比文字；支持「柔和全底色 / 主题底色+主色边条」、尺寸预设、圆角、透明度与竖排定制（支持全局默认 + 单软件独立覆盖）。
-- **位置与尺寸记忆 & 子弹层守护**：自动记忆贴边方向、偏移与宽高；针对微信 4.0（`Weixin.exe`）、Qt 等弹出表情面板/多级右键菜单保持 Z-Order 最前端不遮挡。
+### 1. 四边丝滑贴边隐藏 & 双形态边缘书签（MiniDock / 极简光丝）
+- **双形态精简渲染引擎**：纯 GDI+ 抗锯齿分层透明渲染，提供 **MiniDock 紧凑堆叠胶囊簇**（默认推荐，支持仅图标 / 图标+名 / 仅名称）与 **极简光丝磁针**（`3px` 光丝 + `14px` 透明热区）两套形态；支持磨砂点缀 / 纯色醒目、`25%~100%` 整窗透明度与 `260px` 桌面实时预览舞台全联动。
+- **常驻书签槽位与零摩擦交互**：点击窗口最小化（`_`）、最大化（`□`）或关入托盘（`×`）均不移出托管队列；支持左键直出锁定 + 失焦自动藏回、中键/右键钉住对照、32bpp 自绘圆角右键菜单、**`Ctrl+左键` 四向跨边磁吸拖拽**、**`Shift+左键` 组内换位**、底座滚轮切窗、鼠标侧键窥视与自定义修饰键 **`1~0` 槽位热键**。
+- **多进程防分身 & 同进程副窗守护**：自动复用重建窗口槽位（如 Gemini/微信）；展开主窗时自动将微信图片查看器、表情面板、多级右键菜单及同进程独立副窗随动置顶，绝不遮挡或误收。
+- **严守置顶与全屏防误判**：严格保持 `HWND_TOPMOST`（前台切换与原地最大化实时保活 Z-Order）；全屏自动隐藏智能排除普通最大化浏览器窗口（如 Chrome），即便开启任务栏自动隐藏也不会误藏顶部 MiniDock。
 
-### 2. 软件及书签个性化中心（Win10 & Win11 双系统适配）
-- 支持 **跟随系统 / 浅色 / 深色主题**、跟随系统或自定义 **全局强调色**、以及 **亚克力 (Acrylic) / 云母 (Mica · Win11 专属，Win10 自动降级) / 纯色** 与面板不透明度实时热切换。
-- 主界面左侧与托盘右键 Bento 面板同步支持任意设置项 `★` 星标收藏置顶。
+### 2. 二级托盘区（隐身托盘收纳盒）& Win10 / Win11 零注入深度隐藏
+- **零注入、零误报底层架构**：绝不向 `explorer.exe` 注入 DLL，不写远程内存，运行时按系统 Build 自动路由 Win10（`ToolbarWindow32`）与 **Win11 22H2+ 原生 VTable `IUIAutomation`** 引擎，统一走微软公开接口 `Shell_NotifyIconW(NIM_MODIFY, NIS_HIDDEN)`。
+- **高频零延迟托盘触发状态机**：
+  - **左键单击** EdgeStudio 托盘图标：存在隐藏项时零延迟弹出「二级托盘区」（再次单击收起）；0 隐藏项时自动降级直开主界面；
+  - **左键双击**：秒关二级托盘区并置前主工作台；
+  - **右键单击**：互斥打开方案 C 零滚动控制中心。
+- **跨系统原版右键菜单代理 & 快捷操控**：
+  - **左键点击收纳图标**：零闪烁直接唤出受管或隐藏主窗；
+  - **右键点击收纳图标**：Win10 原地零延迟消息转发；Win11 22H2+ 单图标瞬时放出 → UIA 自动定位代点 → 菜单关闭 `300ms` 后无感收回；溢出区或管理员提权软件自动降级为单图标临时放出，离开任务栏 5 秒后自动收回；
+  - **中键 / `Shift+右键`**：弹出快捷管理菜单（打开主窗口 / 临时放回托盘 / 移出隐藏列表 / 结束进程）；顶栏支持一键「临时全放 / 一键收回」。
+- **隐私保护与常驻就绪状态灯**：支持 **密码 / PIN** 与 **3×3 九宫格滑动手势**无痕保护（验证前绝不泄露任何图标）；开启「常驻就绪监控」后，全员在线时托盘图标叠加**翠绿圆点**，存在未运行软件时切**琥珀圆点**并在二级托盘区灰显支持左键一键补启。
 
-### 3. 单窗口「钉在最前端」与 32 位抗锯齿穿透描边
-- 一键将任意活动窗口固定钉在屏幕最前层（支持按钮或全局热键切换）。
-- 基于原生 `UpdateLayeredWindow` 预乘 ARGB 渲染**100% 鼠标点击穿透**的实时跟随高亮边框，支持 6 款预设色卡 / `#RRGGBB` 自定义色值、粗细（`1~8px`）、圆角（`0~20px`）与不透明度调节，兼容 Windows 10 与 Windows 11。
+### 3. 托盘右键面板（方案 C 零滚动控制中心）
+- `344px` 紧凑宽幅、100% 零滚动：顶部品牌状态栏 +「主题外观」直达、4 格快捷动作胶囊（呼出/收起、暂停/恢复引擎、一键还原、主工作台）、6 格「已收纳系统托盘微舱」（支持隐私锁安全遮罩）、极简 3 行单控件设置卡（书签外观、置顶高亮、全屏自动隐藏严格右缘对齐）及底部「快捷键设置 / 退出并还原」双动作栏。
 
-### 4. 任务栏 + 托盘图标一键隐身与「深度隐藏」（支持 Win10 & Win11）
-- **全面适配 Windows 10 与 Windows 11**：运行时自动路由底层枚举引擎，在 Win10（`ToolbarWindow32`）与 **Win11 22H2+ 新版 XAML 任务栏/折叠区**下均可稳定识别并隐藏第三方托盘图标（不向 `explorer.exe` 注入 DLL、不写远程内存）。
-- **多维度图标隐身**：列表行内一键同步隐藏/恢复目标软件的 **Windows 任务栏图标** 与 **系统托盘图标**，也可在单软件「配置」或托盘管理面板微调；托盘管理弹窗内置 **「一键恢复全部」**。
-- **视觉彻底抹除 & 无痕保护**：自动扫描右下角任务栏外显区与「显示隐藏图标」折叠框；支持 **简单密码 / PIN** 或 **3×3 九宫格手势** 保护，退出程序自动无损还原。
-- **零注入低敏架构**：不向 `explorer.exe` 注入 DLL、不写入远程进程内存、不安装全局消息钩子，通过微软公开接口 `Shell_NotifyIconW(NIM_MODIFY, NIS_HIDDEN)` 切换状态。
-
-### 5. 全屏游戏沉浸全隐 & 桌面空白双击快捷操控
-- **全屏游戏零干扰**：开启「全屏游戏/视频时全部隐藏」后，检测到无边框全屏游戏或全屏视频时自动彻底隐藏同屏贴边窗口、边缘书签与系统任务栏，切出瞬时恢复。
-- **桌面空白处双击**：支持双击桌面壁纸空白处一键唤出/收起贴边软件（基于桌面 `SysListView32` 选中态检测，双击桌面图标绝不误触）。
-
-### 6. 应用内自动检测更新与一键在线升级
-- **静默感知 & 一键更新**：启动后每 24 小时后台静默检查一次 GitHub Releases 新版（也可点击主界面顶部版本徽章手动检测），弹窗内直接展示更新日志、下载进度与实时网速。
-- **镜像加速 & 安全回滚**：支持 **GitHub 直连** 与 **国内加速镜像** 切换，强制校验 **SHA-256** 完整性；升级前自动无损还原贴边窗口与托盘图标，替换失败自动回滚旧版且个人配置（`%LocalAppData%\EdgeStudio\config.json`）零丢失。
+### 4. 单窗口穿透高亮置顶、全屏全隐与异常退出四层防护看门狗
+- **32 位预乘 ARGB 穿透置顶描边**：一键钉住任意窗口，100% 鼠标穿透跟随高亮边框，支持颜色/粗细/圆角/透明度自定义。
+- **全屏沉浸全隐 & 桌面空白双击**：全屏游戏/视频时自动隐藏同屏贴边窗口、书签与系统任务栏；双击桌面空白处一键呼出/收起（自动检测图标选中态，绝不误触桌面图标）。
+- **异常退出防丢失四层防护**：实时运行态快照（`RuntimeStateStore`）+ 双端纯 Win32 还原引擎（`WindowRestoreHelper`）+ 根目录外部阻塞看门狗（`EdgeStudio.exe`）+ 启动自愈，即使进程被任务管理器强杀或闪退，也能毫秒级自动拉回全部隐藏窗口与托盘图标。
+- **应用内检测与一键在线自更新**：每 24 小时后台静默检测 GitHub Releases，支持 **GitHub 官方直连 / 国内加速镜像**、强制 **SHA-256 校验**、原子替换与失败自动回滚。
 
 ---
 
 ## ⌨️ 默认全局快捷键
 
-所有快捷键均可在软件内 **「快捷键设置...」** 面板中自由按键录制修改，或按 `Backspace / Delete` 清除禁用：
+所有快捷键均可在软件内 **「快捷键设置」** 中自由录制、修改或清除：
 
 | 功能动作 | 默认快捷键 | 说明 |
 | :--- | :---: | :--- |
-| **手动呼出 / 收起贴边窗口** | `Alt + S` | 一键呼出或收起鼠标指向/全部已贴边窗口 |
-| **绑定 / 解绑鼠标指向窗口** | `Ctrl + Alt + B` | 将当前鼠标下方的软件快速加入或移出贴边规则 |
+| **手动呼出 / 收起贴边窗口** | `Alt + S` | 一键呼出或收起全部已贴边窗口 |
+| **绑定 / 解绑鼠标指向窗口** | `Ctrl + Alt + B` | 将当前鼠标下方的软件加入或移出贴边规则 |
 | **钉在最前端 / 取消置顶** | `Ctrl + Alt + T` | 切换当前鼠标下方窗口的全局置顶状态 |
 | **隐藏 / 恢复选中托盘图标** | `Ctrl + Alt + H` | 一键切换已勾选第三方托盘软件的深度隐藏状态 |
-| **显示 / 隐藏本程序托盘图标** | `Ctrl + Alt + S` | 隐藏自身托盘图标（隐藏后再次运行程序亦可唤起主界面） |
-| **唤出 / 隐藏 EdgeStudio 主界面** | `Ctrl + Alt + E` | 双向切换主界面显示：隐藏/非前台时唤醒置前，已在前台时隐藏回后台 |
+| **唤出 / 隐藏 EdgeStudio 主界面** | `Ctrl + Alt + E` | 双向切换主界面（隐藏时同步隐藏自身托盘图标，唤出时恢复） |
+| **快捷选取槽位软件 (1~0)** | `Alt + 1~0` *(可选启用)* | 短按锁定切换前 10 个托管软件，长按 `220ms` 临时窥视（前置修饰键可自定义） |
+| **呼出 / 收起二级托盘区** | *未默认绑定* | 可按需录制，随时在托盘区上方一键呼出隐身托盘收纳盒 |
 | **暂停 / 恢复贴边隐藏引擎** | *未默认绑定* | 可按需自行录制组合键 |
 
 ---
@@ -79,49 +118,48 @@
 
 ```text
 EdgeStudio/
+├── docs/images/                     # README 双语功能视觉展示图
 ├── src/
-│   ├── EdgeStudio.csproj            # .NET 10 + Windows App SDK 1.8 工程配置
-│   ├── build.ps1                    # 本地快速编译脚本
-│   ├── package.ps1                  # 一键生成全自包含免安装发布 ZIP 脚本
-│   ├── sync-version.ps1             # 单一版本号源（SSOT）联动与文档一致性自检脚本
-│   ├── RuntimeStateStore.cs         # 实时运行态快照原子落盘（C# 5 双端共享）
-│   ├── WindowRestoreHelper.cs       # 纯 Win32/VTable 共享窗口、任务栏与托盘还原引擎
-│   ├── Launcher/Launcher.cs         # 外层轻量原生启动器与外部防丢失看门狗
-│   ├── EdgeHideController.cs        # 贴边状态机、四向全隐、置顶守护、独立任务栏隐藏与 Z-Order 引擎
-│   ├── EdgeBookmarkManager.cs       # 原生分层透明书签窗体、GDI+ 抗锯齿绘制与多窗防重叠排布
-│   ├── AppIconColorExtractor.cs     # 软件图标像素提取、主色调聚类与 WCAG 对比度兜底
-│   ├── ThemeManager.cs              # 跟随系统/浅/深色主题、全局强调色与 Acrylic/Mica 适配
-│   ├── SystemTrayManager.cs         # 零注入第三方系统托盘图标枚举与 NIS_HIDDEN 深度隐藏引擎
-│   ├── PinnedBorderOverlayManager.cs# 32 位预乘 ARGB 穿透描边覆盖窗渲染
-│   ├── DesktopDoubleClickWatcher.cs # 桌面空白双击检测与桌面图标防误触
-│   ├── MainWindow.xaml(.cs)         # 单列表工作台界面与个性化控制中心
-│   ├── TrayFlyoutWindow.xaml(.cs)   # 任务栏托盘右键毛玻璃 Bento 控制面板
-│   ├── UpdateService.cs             # GitHub Releases 检测、SHA-256 校验与原地自更新引擎
-│   ├── UpdateDialog.cs              # 软件内检查更新与下载安装弹窗
+│   ├── EdgeStudio.csproj            # .NET 10 + Windows App SDK 1.8 工程文件（唯一版本号源 SSOT）
+│   ├── build.ps1                    # 本机一键编译并生成 app\ 与根目录看门狗 EdgeStudio.exe
+│   ├── package.ps1                  # 一键打包零依赖全自包含免安装 ZIP 并输出 SHA-256
+│   ├── sync-version.ps1             # 单一版本号源（SSOT）自动同步与文档一致性自检脚本
+│   ├── RuntimeStateStore.cs         # 双端 C# 5 实时运行态快照原子落盘
+│   ├── WindowRestoreHelper.cs       # 双端纯 Win32/VTable 共享窗口、任务栏与托盘还原引擎
+│   ├── Launcher/Launcher.cs         # 外层轻量启动器兼内核阻塞外部看门狗
+│   ├── EdgeHideController.cs        # 四向贴边状态机、常驻槽位、同进程副窗守护与全屏防误判
+│   ├── EdgeBookmarkManager.cs       # 分层透明书签、MiniDock/光丝双形态引擎、跨边拖拽与自绘菜单
+│   ├── SystemTrayManager.cs         # Win10/Win11 零注入托盘枚举、缓存快照与单图标/全局临时放出
+│   ├── Win11TrayEnumerator.cs       # Win11 22H2+ 原生 VTable IUIAutomation 枚举与坐标定位
+│   ├── TrayIconActionService.cs     # 统一左键唤窗、Win10/Win11 原版右键菜单代理与智能收回
+│   ├── SecondaryTrayFlyout.xaml(.cs)# 二级托盘区（隐身托盘收纳盒）无边框毛玻璃浮窗
+│   ├── TrayFlyoutWindow.xaml(.cs)   # 方案 C 零滚动托盘右键控制中心
+│   ├── NativeTrayIcon.cs            # 托盘图标宿主、左键/双击/右键状态机与翠绿/琥珀状态灯
+│   ├── MainWindow.xaml(.cs)         # 主工作台与单控件对齐设置中心
+│   ├── UpdateService.cs / Dialog    # GitHub Releases 检测、镜像加速、SHA-256 校验与原子自更新
 │   ├── UIEffects/                   # MD3 超椭圆表面、泊松圆盘粒子场与统一设置组件库
-│   ├── Assets/                      # 品牌 3D 磨砂玻璃插画资源
-│   └── ...                          # 个性化弹窗、无痕验证、全局热键与原生 Win32 互操作
-├── LICENSE                          # MIT 开源许可与附加诚信声明
-└── README.md                        # 项目说明文档
+│   └── Assets/                      # 品牌 3D 磨砂玻璃插画资源
+├── CHANGELOG.md                     # 完整版本更新日志
+├── LICENSE                          # MIT 开源许可与免费防盗卖声明
+├── README.md                        # 简体中文主页文档
+└── README_EN.md                     # English Documentation
 ```
 
-### 环境要求
-- Windows 10 (1809+) 或 Windows 11 (x64)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+### 环境要求与编译命令
+- Windows 10 (1809+) 或 Windows 11 (x64) · [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 
-### 编译命令
 ```powershell
-# 1. 本地编译并输出到 .\app 与根目录启动器
+# 1. 本地编译并输出到 .\app 与根目录看门狗 EdgeStudio.exe
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
 
-# 2. 打包零依赖全自包含免安装发布版（自动联动版本号并输出至 .\release\EdgeStudio_v3.3.0_win-x64_portable.zip）
+# 2. 打包零依赖全自包含免安装发布版（自动联动版本号并输出至 .\release\EdgeStudio_v3.4.0_win-x64_portable.zip）
 powershell -ExecutionPolicy Bypass -File .\src\package.ps1
 
-# 3. 校验全仓库版本号与文档一致性（发版升版只需修改 src\EdgeStudio.csproj 中的 <Version>）
+# 3. 校验全仓库版本号与文档一致性（升版只需修改 src\EdgeStudio.csproj 中的 <Version>）
 powershell -ExecutionPolicy Bypass -File .\src\sync-version.ps1 -CheckOnly
 ```
 
-> **隐私安全设计**：个人规则、收藏顺序与密码哈希仅保存在系统本地 `%LocalAppData%\EdgeStudio\config.json` 并绑定本机硬件 `MachineGuid`，工程目录与打包产物内绝不残留任何个人配置。
+> **隐私安全设计**：个人规则、路径记录与密码哈希仅保存在系统本地 `%LocalAppData%\EdgeStudio\config.json` 并绑定本机硬件 `MachineGuid`，工程目录与打包产物内绝不残留任何个人配置。
 
 ---
 
@@ -129,4 +167,4 @@ powershell -ExecutionPolicy Bypass -File .\src\sync-version.ps1 -CheckOnly
 
 - **作者**：`1inkup`
 - **哔哩哔哩主页**：[https://space.bilibili.com/482191845](https://space.bilibili.com/482191845)
-- 如果这个小工具帮你的桌面变得更清爽高效，欢迎点亮右上角 **⭐ Star**，也欢迎前往 B 站关注支持！
+- 如果 EdgeStudio 让你的 Windows 桌面更清爽高效，欢迎点亮右上角 **⭐ Star**，也欢迎前往 B 站关注支持！

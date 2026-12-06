@@ -4,80 +4,433 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="EdgeStudioTrayFlyout">
 
-    <Grid
+    <Border
         x:Name="RootLayout"
-        Width="356"
+        Width="344"
         Background="{StaticResource CanvasTintBrush}"
         BorderBrush="{StaticResource HairlineBorderBrush}"
         BorderThickness="1"
-        Padding="16,14"
-        RowSpacing="12"
+        CornerRadius="0"
+        Padding="14"
         Language="zh-CN"
         PreviewKeyDown="OnRootPreviewKeyDown">
 
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+        <StackPanel Spacing="12">
+            <!-- 1. 顶部品牌与状态栏（高 32px） -->
+            <Grid Height="32" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-        <!-- SECTION 1: Header Brand & Engine Status + Instant Pause Pill -->
-        <Grid Grid.Row="0" ColumnSpacing="10">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+                <Border
+                    Grid.Column="0"
+                    Width="24"
+                    Height="24"
+                    CornerRadius="6"
+                    Background="#111114"
+                    VerticalAlignment="Center">
+                    <Path
+                        Width="13"
+                        Height="13"
+                        Stretch="Uniform"
+                        Fill="#FFFFFF"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Data="M10.5,2 L13.5,2 C14.05,2 14.5,2.45 14.5,3 L14.5,13 C14.5,13.55 14.05,14 13.5,14 L10.5,14 C9.95,14 9.5,13.55 9.5,13 L9.5,3 C9.5,2.45 9.95,2 10.5,2 Z M6.6,4.2 L2.2,8 L6.6,11.8 L7.9,10.5 L5.0,8 L7.9,5.5 Z" />
+                </Border>
 
-            <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Border
-                        x:Name="StatusIndicatorDot"
-                        Width="7"
-                        Height="7"
-                        CornerRadius="4"
-                        Background="{StaticResource InkPrimaryBrush}"
-                        VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
                     <TextBlock
-                        Text="EDGE STUDIO"
+                        Text="EdgeStudio"
                         FontFamily="{StaticResource EditorialFontFamily}"
-                        FontSize="10"
+                        FontSize="12"
                         FontWeight="Bold"
-                        CharacterSpacing="110"
-                        Foreground="{StaticResource InkMutedBrush}"
-                        VerticalAlignment="Center" />
+                        Foreground="{StaticResource InkPrimaryBrush}" />
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Border
+                            x:Name="StatusIndicatorDot"
+                            Width="6"
+                            Height="6"
+                            CornerRadius="3"
+                            Background="#10B981"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            x:Name="TxtTrayStatus"
+                            Text="运行中 · 0 贴边"
+                            FontFamily="{StaticResource EditorialFontFamily}"
+                            FontSize="10.5"
+                            FontWeight="Normal"
+                            TextTrimming="CharacterEllipsis"
+                            Foreground="{StaticResource InkMutedBrush}" />
+                    </StackPanel>
                 </StackPanel>
-                <TextBlock
-                    x:Name="TxtTrayStatus"
-                    Text="监控中 · 贴边工作台"
-                    FontFamily="{StaticResource EditorialFontFamily}"
-                    FontSize="13"
-                    FontWeight="Bold"
-                    TextTrimming="CharacterEllipsis"
-                    Foreground="{StaticResource InkPrimaryBrush}" />
-            </StackPanel>
 
-            <Button
-                x:Name="BtnPauseToggle"
-                Grid.Column="1"
-                CornerRadius="8"
-                Height="30"
-                Padding="11,0"
+                <Button
+                    Grid.Column="2"
+                    Style="{StaticResource SecondarySoftButtonStyle}"
+                    Height="28"
+                    Padding="10,0"
+                    CornerRadius="8"
+                    VerticalAlignment="Center"
+                    Click="OnOpenPersonalizationClick">
+                    <TextBlock
+                        Text="主题外观"
+                        FontFamily="{StaticResource EditorialFontFamily}"
+                        FontSize="11"
+                        FontWeight="Normal" />
+                </Button>
+            </Grid>
+
+            <!-- 2. 四格快捷动作胶囊栏 -->
+            <Grid ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Button
+                    x:Name="BtnQuickSlide"
+                    Grid.Column="0"
+                    Style="{StaticResource PrimaryInkButtonStyle}"
+                    HorizontalAlignment="Stretch"
+                    Height="Auto"
+                    Padding="4,10"
+                    CornerRadius="12"
+                    Click="OnQuickSlideClick">
+                    <StackPanel Spacing="5" HorizontalAlignment="Center">
+                        <Path
+                            Width="15"
+                            Height="15"
+                            Stretch="Uniform"
+                            Fill="{StaticResource OnAccentBrush}"
+                            HorizontalAlignment="Center"
+                            Data="M3,4 L13,4 L13,6 L3,6 Z M5.5,7.5 L10.5,7.5 L8,10.5 Z M3,11.5 L13,11.5 L13,13.5 L3,13.5 Z" />
+                        <TextBlock
+                            Text="呼出/收起"
+                            FontFamily="{StaticResource EditorialFontFamily}"
+                            FontSize="11"
+                            FontWeight="Bold"
+                            HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <Button
+                    x:Name="BtnPauseToggle"
+                    Grid.Column="1"
+                    Background="{StaticResource CardSurfaceBrush}"
+                    Foreground="{StaticResource InkPrimaryBrush}"
+                    BorderBrush="{StaticResource HairlineBorderBrush}"
+                    BorderThickness="1"
+                    HorizontalAlignment="Stretch"
+                    Height="Auto"
+                    Padding="4,10"
+                    CornerRadius="12"
+                    Click="OnPauseToggleClick">
+                    <StackPanel Spacing="5" HorizontalAlignment="Center">
+                        <Path
+                            x:Name="IconPausePath"
+                            Width="15"
+                            Height="15"
+                            Stretch="Uniform"
+                            Fill="{StaticResource InkPrimaryBrush}"
+                            HorizontalAlignment="Center"
+                            Data="M4.5,3 L6.5,3 L6.5,13 L4.5,13 Z M9.5,3 L11.5,3 L11.5,13 L9.5,13 Z" />
+                        <TextBlock
+                            x:Name="TxtPauseToggle"
+                            Text="暂停引擎"
+                            FontFamily="{StaticResource EditorialFontFamily}"
+                            FontSize="11"
+                            FontWeight="Bold"
+                            HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <Button
+                    Grid.Column="2"
+                    Background="{StaticResource CardSurfaceBrush}"
+                    Foreground="{StaticResource InkPrimaryBrush}"
+                    BorderBrush="{StaticResource HairlineBorderBrush}"
+                    BorderThickness="1"
+                    HorizontalAlignment="Stretch"
+                    Height="Auto"
+                    Padding="4,10"
+                    CornerRadius="12"
+                    ToolTipService.ToolTip="立即展开全部贴边窗口、恢复隐藏的任务栏与托盘图标"
+                    Click="OnRestoreAllHiddenClick">
+                    <StackPanel Spacing="5" HorizontalAlignment="Center">
+                        <Path
+                            Width="15"
+                            Height="15"
+                            Stretch="Uniform"
+                            Fill="{StaticResource InkPrimaryBrush}"
+                            HorizontalAlignment="Center"
+                            Data="M8,2.5 C11.04,2.5 13.5,4.96 13.5,8 C13.5,11.04 11.04,13.5 8,13.5 C5.73,13.5 3.78,12.12 2.95,10.15 L4.55,9.48 C5.13,10.85 6.46,11.8 8,11.8 C10.1,11.8 11.8,10.1 11.8,8 C11.8,5.9 10.1,4.2 8,4.2 C6.64,4.2 5.45,4.91 4.78,5.98 L6.6,7.1 L2.5,7.9 L2.7,3.7 L4.1,4.6 C5.08,3.32 6.46,2.5 8,2.5 Z" />
+                        <TextBlock
+                            Text="一键还原"
+                            FontFamily="{StaticResource EditorialFontFamily}"
+                            FontSize="11"
+                            FontWeight="Bold"
+                            HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <Button
+                    Grid.Column="3"
+                    Background="{StaticResource CardSurfaceBrush}"
+                    Foreground="{StaticResource InkPrimaryBrush}"
+                    BorderBrush="{StaticResource HairlineBorderBrush}"
+                    BorderThickness="1"
+                    HorizontalAlignment="Stretch"
+                    Height="Auto"
+                    Padding="4,10"
+                    CornerRadius="12"
+                    Click="OnOpenWorkspaceClick">
+                    <StackPanel Spacing="5" HorizontalAlignment="Center">
+                        <Path
+                            Width="15"
+                            Height="15"
+                            Stretch="Uniform"
+                            Fill="{StaticResource InkPrimaryBrush}"
+                            HorizontalAlignment="Center"
+                            Data="M2.5,3 C2.22,3 2,3.22 2,3.5 L2,12.5 C2,12.78 2.22,13 2.5,13 L13.5,13 C13.78,13 14,12.78 14,12.5 L14,3.5 C14,3.22 13.78,3 13.5,3 Z M3.5,4.5 L6.5,4.5 L6.5,11.5 L3.5,11.5 Z M8,4.5 L12.5,4.5 L12.5,11.5 L8,11.5 Z" />
+                        <TextBlock
+                            Text="主工作台"
+                            FontFamily="{StaticResource EditorialFontFamily}"
+                            FontSize="11"
+                            FontWeight="Bold"
+                            HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <!-- 3. 已收纳系统托盘微舱 -->
+            <Border
+                Background="{StaticResource CardSurfaceBrush}"
+                BorderBrush="{StaticResource HairlineBorderBrush}"
                 BorderThickness="1"
-                FontFamily="{StaticResource EditorialFontFamily}"
-                FontSize="12"
-                FontWeight="Normal"
-                VerticalAlignment="Center"
-                Click="OnPauseToggleClick">
-                <StackPanel Orientation="Horizontal" Spacing="5">
-                    <FontIcon x:Name="IconPauseToggle" Glyph="&#xE769;" FontSize="11" />
-                    <TextBlock x:Name="TxtPauseToggle" Text="暂停引擎" />
-                </StackPanel>
-            </Button>
-        </Grid>
+                CornerRadius="12"
+                Padding="10">
 
-        <!-- SECTION 2: Dual Quick Action Tiles + One-Click Restore All -->
-        <StackPanel Grid.Row="1" Spacing="8">
+                <StackPanel Spacing="8">
+                    <!-- 有内容且未上锁视图 -->
+                    <StackPanel x:Name="TrayMicroActivePanel" Spacing="8" Visibility="Visible">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock
+                                x:Name="TxtMicroTrayHeader"
+                                Grid.Column="0"
+                                Text="已收纳系统托盘 (0)"
+                                FontFamily="{StaticResource EditorialFontFamily}"
+                                FontSize="11"
+                                FontWeight="Bold"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource InkPrimaryBrush}" />
+
+                            <Button
+                                Grid.Column="1"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Padding="4,2"
+                                MinWidth="0"
+                                MinHeight="0"
+                                VerticalAlignment="Center"
+                                Click="OnExpandAllTrayClick">
+                                <StackPanel Orientation="Horizontal" Spacing="3">
+                                    <TextBlock
+                                        Text="展开全部"
+                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                        FontSize="11"
+                                        FontWeight="Normal"
+                                        Foreground="{StaticResource AccentBrush}" />
+                                    <Path
+                                        Width="6"
+                                        Height="10"
+                                        Stretch="Uniform"
+                                        Fill="{StaticResource AccentBrush}"
+                                        VerticalAlignment="Center"
+                                        Data="M1,1 L5,5 L1,9" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <Grid x:Name="TrayMicroSlotsGrid" ColumnSpacing="6" Height="36" />
+                    </StackPanel>
+
+                    <!-- 空态或隐私锁态折叠入口 -->
+                    <Button
+                        x:Name="BtnMicroFallbackRow"
+                        Style="{StaticResource PrefNavRowButtonStyle}"
+                        MinHeight="28"
+                        Padding="4,2"
+                        Visibility="Collapsed"
+                        Click="OnMicroFallbackRowClick">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                x:Name="TxtMicroFallbackLabel"
+                                Grid.Column="0"
+                                Text="暂无已收纳托盘 · 点击管理"
+                                FontFamily="{StaticResource EditorialFontFamily}"
+                                FontSize="11.5"
+                                FontWeight="Normal"
+                                Foreground="{StaticResource InkMutedBrush}"
+                                VerticalAlignment="Center" />
+                            <Path
+                                Grid.Column="1"
+                                Width="6"
+                                Height="10"
+                                Stretch="Uniform"
+                                Stroke="{StaticResource InkSubtleBrush}"
+                                StrokeThickness="1.5"
+                                StrokeStartLineCap="Round"
+                                StrokeEndLineCap="Round"
+                                VerticalAlignment="Center"
+                                Data="M1,1 L5,5 L1,9" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+            </Border>
+
+            <!-- 4. 极简 3 行单控件设置卡 -->
+            <Border
+                Background="{StaticResource CardSurfaceBrush}"
+                BorderBrush="{StaticResource HairlineBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="6">
+
+                <StackPanel Spacing="2">
+                    <Button
+                        Style="{StaticResource PrefNavRowButtonStyle}"
+                        MinHeight="34"
+                        Padding="8,5"
+                        Click="OnOpenEdgeBookmarkSettingsClick">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                Grid.Column="0"
+                                Text="书签外观与交互"
+                                FontFamily="{StaticResource EditorialFontFamily}"
+                                FontSize="12"
+                                FontWeight="Normal"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource InkPrimaryBrush}" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock
+                                    x:Name="TxtTrayBookmarkSummary"
+                                    Text="紧凑底座"
+                                    FontFamily="{StaticResource EditorialFontFamily}"
+                                    FontSize="11.5"
+                                    Foreground="{StaticResource InkMutedBrush}"
+                                    VerticalAlignment="Center" />
+                                <Path
+                                    Width="6"
+                                    Height="10"
+                                    Stretch="Uniform"
+                                    Stroke="{StaticResource InkSubtleBrush}"
+                                    StrokeThickness="1.5"
+                                    StrokeStartLineCap="Round"
+                                    StrokeEndLineCap="Round"
+                                    VerticalAlignment="Center"
+                                    Data="M1,1 L5,5 L1,9" />
+                            </StackPanel>
+                        </Grid>
+                    </Button>
+
+                    <Border Height="1" Margin="8,0" Background="{StaticResource SoftDividerBrush}" />
+
+                    <Button
+                        Style="{StaticResource PrefNavRowButtonStyle}"
+                        MinHeight="34"
+                        Padding="8,5"
+                        Click="OnOpenPinBorderSettingsClick">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                Grid.Column="0"
+                                Text="置顶窗口高亮"
+                                FontFamily="{StaticResource EditorialFontFamily}"
+                                FontSize="12"
+                                FontWeight="Normal"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource InkPrimaryBrush}" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Border
+                                    x:Name="TrayPinColorDot"
+                                    Width="8"
+                                    Height="8"
+                                    CornerRadius="4"
+                                    Background="#F59E0B"
+                                    VerticalAlignment="Center" />
+                                <TextBlock
+                                    x:Name="TxtTrayBorderSummary"
+                                    Text="2px"
+                                    FontFamily="{StaticResource EditorialFontFamily}"
+                                    FontSize="11.5"
+                                    Foreground="{StaticResource InkMutedBrush}"
+                                    VerticalAlignment="Center" />
+                                <Path
+                                    Width="6"
+                                    Height="10"
+                                    Stretch="Uniform"
+                                    Stroke="{StaticResource InkSubtleBrush}"
+                                    StrokeThickness="1.5"
+                                    StrokeStartLineCap="Round"
+                                    StrokeEndLineCap="Round"
+                                    VerticalAlignment="Center"
+                                    Data="M1,1 L5,5 L1,9" />
+                            </StackPanel>
+                        </Grid>
+                    </Button>
+
+                    <Border Height="1" Margin="8,0" Background="{StaticResource SoftDividerBrush}" />
+
+                    <Grid MinHeight="34" Padding="8,3">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            Grid.Column="0"
+                            Text="全屏自动隐藏"
+                            FontFamily="{StaticResource EditorialFontFamily}"
+                            FontSize="12"
+                            FontWeight="Normal"
+                            VerticalAlignment="Center"
+                            Foreground="{StaticResource InkPrimaryBrush}" />
+                        <ToggleSwitch
+                            x:Name="TglTrayFullscreen"
+                            Grid.Column="1"
+                            MinWidth="0"
+                            Padding="0"
+                            HorizontalAlignment="Right"
+                            OnContent=""
+                            OffContent=""
+                            VerticalAlignment="Center"
+                            Loaded="OnSwitchLoaded"
+                            Toggled="OnFullscreenToggled" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- 5. 底部双动作栏 -->
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -86,402 +439,34 @@
 
                 <Button
                     Grid.Column="0"
-                    Style="{StaticResource PrimaryInkButtonStyle}"
+                    Style="{StaticResource SecondarySoftButtonStyle}"
                     HorizontalAlignment="Stretch"
-                    Height="38"
-                    Padding="10,0"
-                    Click="OnQuickSlideClick">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8AB;" FontSize="12" />
-                        <TextBlock x:Name="TxtQuickSlideLabel" Text="呼出 / 收起" FontSize="12" />
-                    </StackPanel>
+                    Height="36"
+                    CornerRadius="8"
+                    Padding="8,0"
+                    Click="OnOpenHotkeysClick">
+                    <TextBlock
+                        Text="快捷键设置"
+                        FontFamily="{StaticResource EditorialFontFamily}"
+                        FontSize="12"
+                        FontWeight="Normal" />
                 </Button>
 
                 <Button
                     Grid.Column="1"
-                    Style="{StaticResource SecondarySoftButtonStyle}"
+                    Style="{StaticResource ExitPrimaryButtonStyle}"
                     HorizontalAlignment="Stretch"
-                    Height="38"
-                    Padding="10,0"
-                    Click="OnOpenWorkspaceClick">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8A9;" FontSize="12" />
-                        <TextBlock Text="打开主工作台" FontSize="12" />
-                    </StackPanel>
+                    Height="36"
+                    CornerRadius="8"
+                    Padding="8,0"
+                    Click="OnExitClick">
+                    <TextBlock
+                        Text="退出并还原"
+                        FontFamily="{StaticResource EditorialFontFamily}"
+                        FontSize="12"
+                        FontWeight="Normal" />
                 </Button>
             </Grid>
-
-            <Button
-                x:Name="BtnRestoreAllHidden"
-                Style="{StaticResource SecondarySoftButtonStyle}"
-                HorizontalAlignment="Stretch"
-                Height="32"
-                Padding="10,0"
-                ToolTipService.ToolTip="立即展开全部贴边窗口、恢复隐藏的任务栏与托盘图标"
-                Click="OnRestoreAllHiddenClick">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <FontIcon Glyph="&#xE777;" FontSize="11" />
-                    <TextBlock Text="一键还原全部隐藏项" FontSize="12" />
-                </StackPanel>
-            </Button>
         </StackPanel>
-
-        <!-- SECTION 3: Unified Global Preferences & Controls Bento Card -->
-        <Border
-            Grid.Row="2"
-            Background="{StaticResource CardSurfaceBrush}"
-            BorderBrush="{StaticResource HairlineBorderBrush}"
-            BorderThickness="1"
-            CornerRadius="12"
-            Padding="14,10">
-
-            <ScrollViewer MaxHeight="345" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
-            <StackPanel x:Name="TrayPrefsStack" Spacing="8">
-                <!-- Item 1: Auto Start -->
-                <Grid x:Name="TrayRowAutoStart" ColumnSpacing="6" MinHeight="32">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button
-                        x:Name="TrayStarBtnAutoStart"
-                        Grid.Column="0"
-                        Style="{StaticResource FavoriteStarButtonStyle}"
-                        Width="22"
-                        Height="22"
-                        Tag="auto_start"
-                        Click="OnToggleFavoritePrefClick">
-                        <FontIcon x:Name="TrayStarIconAutoStart" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
-                    </Button>
-                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="开机自动启动" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
-                        <TextBlock Text="登录系统后后台静默守护" FontSize="11" Foreground="{StaticResource InkMutedBrush}" />
-                    </StackPanel>
-                    <ToggleSwitch
-                        x:Name="TglTrayAutoStart"
-                        Grid.Column="2"
-                        MinWidth="0"
-                        OnContent=""
-                        OffContent=""
-                        VerticalAlignment="Center"
-                        Loaded="OnSwitchLoaded"
-                        Toggled="OnAutoStartToggled" />
-                </Grid>
-
-                <!-- Item 2: Fullscreen Complete Hide -->
-                <Grid x:Name="TrayRowFullscreen" ColumnSpacing="6" MinHeight="32">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button
-                        x:Name="TrayStarBtnFullscreen"
-                        Grid.Column="0"
-                        Style="{StaticResource FavoriteStarButtonStyle}"
-                        Width="22"
-                        Height="22"
-                        Tag="fullscreen"
-                        Click="OnToggleFavoritePrefClick">
-                        <FontIcon x:Name="TrayStarIconFullscreen" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
-                    </Button>
-                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="全屏自动隐藏" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
-                        <TextBlock Text="全屏时彻底隐藏贴边软件与系统任务栏" FontSize="11" Foreground="{StaticResource InkMutedBrush}" />
-                    </StackPanel>
-                    <ToggleSwitch
-                        x:Name="TglTrayFullscreen"
-                        Grid.Column="2"
-                        MinWidth="0"
-                        OnContent=""
-                        OffContent=""
-                        VerticalAlignment="Center"
-                        Loaded="OnSwitchLoaded"
-                        Toggled="OnFullscreenToggled" />
-                </Grid>
-
-                <!-- Item 3: Desktop Blank Double-Click -->
-                <Grid x:Name="TrayRowDesktopDbl" ColumnSpacing="6" MinHeight="32">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button
-                        x:Name="TrayStarBtnDesktopDbl"
-                        Grid.Column="0"
-                        Style="{StaticResource FavoriteStarButtonStyle}"
-                        Width="22"
-                        Height="22"
-                        Tag="desktop_dbl"
-                        Click="OnToggleFavoritePrefClick">
-                        <FontIcon x:Name="TrayStarIconDesktopDbl" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
-                    </Button>
-                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="桌面双击控制" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
-                        <TextBlock
-                            x:Name="TxtTrayDblSummary"
-                            Text="双击空白处唤出/收起全部"
-                            FontSize="11"
-                            TextTrimming="CharacterEllipsis"
-                            Foreground="{StaticResource InkMutedBrush}" />
-                    </StackPanel>
-                    <Button
-                        Grid.Column="2"
-                        Style="{StaticResource RowActionButtonStyle}"
-                        Height="26"
-                        Padding="8,0"
-                        VerticalAlignment="Center"
-                        Click="OnOpenDesktopDblSettingsClick">
-                        <TextBlock Text="设置" FontSize="11" />
-                    </Button>
-                    <ToggleSwitch
-                        x:Name="TglTrayDesktopDbl"
-                        Grid.Column="3"
-                        MinWidth="0"
-                        OnContent=""
-                        OffContent=""
-                        VerticalAlignment="Center"
-                        Loaded="OnSwitchLoaded"
-                        Toggled="OnDesktopDblToggled" />
-                </Grid>
-
-                <!-- Item 4: Pinned Window Custom Border -->
-                <Grid x:Name="TrayRowPinBorder" ColumnSpacing="6" MinHeight="32">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button
-                        x:Name="TrayStarBtnPinBorder"
-                        Grid.Column="0"
-                        Style="{StaticResource FavoriteStarButtonStyle}"
-                        Width="22"
-                        Height="22"
-                        Tag="pin_border"
-                        Click="OnToggleFavoritePrefClick">
-                        <FontIcon x:Name="TrayStarIconPinBorder" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
-                    </Button>
-                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="置顶窗口高亮" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
-                        <TextBlock
-                            x:Name="TxtTrayBorderSummary"
-                            Text="粗细 3px · 圆角 4px"
-                            FontSize="11"
-                            TextTrimming="CharacterEllipsis"
-                            Foreground="{StaticResource InkMutedBrush}" />
-                    </StackPanel>
-                    <Button
-                        Grid.Column="2"
-                        Style="{StaticResource RowActionButtonStyle}"
-                        Height="26"
-                        Padding="8,0"
-                        VerticalAlignment="Center"
-                        Click="OnOpenPinBorderSettingsClick">
-                        <StackPanel Orientation="Horizontal" Spacing="5">
-                            <Border
-                                x:Name="TrayPinColorDot"
-                                Width="9"
-                                Height="9"
-                                CornerRadius="5"
-                                Background="#F59E0B"
-                                VerticalAlignment="Center" />
-                            <TextBlock Text="描边" FontSize="11" />
-                        </StackPanel>
-                    </Button>
-                    <ToggleSwitch
-                        x:Name="TglTrayPinBorder"
-                        Grid.Column="3"
-                        MinWidth="0"
-                        OnContent=""
-                        OffContent=""
-                        VerticalAlignment="Center"
-                        Loaded="OnSwitchLoaded"
-                        Toggled="OnPinBorderToggled" />
-                </Grid>
-
-                <!-- Item 4b: Edge Bookmark Tabs -->
-                <Grid x:Name="TrayRowEdgeBookmark" ColumnSpacing="6" MinHeight="32">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button
-                        x:Name="TrayStarBtnEdgeBookmark"
-                        Grid.Column="0"
-                        Style="{StaticResource FavoriteStarButtonStyle}"
-                        Width="22"
-                        Height="22"
-                        Tag="edge_bookmark"
-                        Click="OnToggleFavoritePrefClick">
-                        <FontIcon x:Name="TrayStarIconEdgeBookmark" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
-                    </Button>
-                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="书签设置" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
-                        <TextBlock
-                            x:Name="TxtTrayBookmarkSummary"
-                            Text="点击直出 · 失焦自动藏回"
-                            FontSize="11"
-                            TextTrimming="CharacterEllipsis"
-                            Foreground="{StaticResource InkMutedBrush}" />
-                    </StackPanel>
-                    <Button
-                        Grid.Column="2"
-                        Style="{StaticResource RowActionButtonStyle}"
-                        Height="26"
-                        Padding="8,0"
-                        VerticalAlignment="Center"
-                        Click="OnOpenEdgeBookmarkSettingsClick">
-                        <TextBlock Text="定制" FontSize="11" />
-                    </Button>
-                </Grid>
-
-                <!-- Item 4c: Personalization & Theme -->
-                <Grid x:Name="TrayRowPersonalization" ColumnSpacing="6" MinHeight="32">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button
-                        x:Name="TrayStarBtnPersonalization"
-                        Grid.Column="0"
-                        Style="{StaticResource FavoriteStarButtonStyle}"
-                        Width="22"
-                        Height="22"
-                        Tag="personalization"
-                        Click="OnToggleFavoritePrefClick">
-                        <FontIcon x:Name="TrayStarIconPersonalization" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
-                    </Button>
-                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="个性化与主题" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
-                        <TextBlock
-                            x:Name="TxtTrayPersonalizationSummary"
-                            Text="跟随系统 · 亚克力材质"
-                            FontSize="11"
-                            TextTrimming="CharacterEllipsis"
-                            Foreground="{StaticResource InkMutedBrush}" />
-                    </StackPanel>
-                    <Button
-                        Grid.Column="2"
-                        Style="{StaticResource RowActionButtonStyle}"
-                        Height="26"
-                        Padding="8,0"
-                        VerticalAlignment="Center"
-                        Click="OnOpenPersonalizationClick">
-                        <StackPanel Orientation="Horizontal" Spacing="5">
-                            <Border
-                                x:Name="TrayPersonalizationAccentDot"
-                                Width="9"
-                                Height="9"
-                                CornerRadius="5"
-                                Background="#2563EB"
-                                VerticalAlignment="Center" />
-                            <TextBlock Text="外观" FontSize="11" />
-                        </StackPanel>
-                    </Button>
-                </Grid>
-
-                <!-- Item 6: Tray Icon Deep Hide -->
-                <Grid x:Name="TrayRowTrayDeepHide" ColumnSpacing="6" MinHeight="32">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button
-                        x:Name="TrayStarBtnTrayDeepHide"
-                        Grid.Column="0"
-                        Style="{StaticResource FavoriteStarButtonStyle}"
-                        Width="22"
-                        Height="22"
-                        Tag="tray_deep_hide"
-                        Click="OnToggleFavoritePrefClick">
-                        <FontIcon x:Name="TrayStarIconTrayDeepHide" Glyph="&#xE734;" FontSize="12" Foreground="{StaticResource InkSubtleBrush}" />
-                    </Button>
-                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="隐藏系统托盘" FontSize="12" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
-                        <TextBlock
-                            x:Name="TxtTrayDeepHideSummary"
-                            Text="未选择软件 · 点击「管理」添加"
-                            FontSize="11"
-                            TextTrimming="CharacterEllipsis"
-                            Foreground="{StaticResource InkMutedBrush}" />
-                    </StackPanel>
-                    <Button
-                        Grid.Column="2"
-                        Style="{StaticResource RowActionButtonStyle}"
-                        Height="26"
-                        Padding="8,0"
-                        VerticalAlignment="Center"
-                        Click="OnOpenTrayManagerClick">
-                        <TextBlock Text="管理" FontSize="11" />
-                    </Button>
-                    <ToggleSwitch
-                        x:Name="TglTrayDeepHideFlyout"
-                        Grid.Column="3"
-                        MinWidth="0"
-                        OnContent=""
-                        OffContent=""
-                        VerticalAlignment="Center"
-                        Loaded="OnSwitchLoaded"
-                        Toggled="OnTrayDeepHideToggled" />
-                </Grid>
-            </StackPanel>
-            </ScrollViewer>
-        </Border>
-
-        <!-- SECTION 4: Footer System Actions -->
-        <Grid Grid.Row="3" ColumnSpacing="8">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-
-            <Button
-                Grid.Column="0"
-                Style="{StaticResource RowActionButtonStyle}"
-                HorizontalAlignment="Stretch"
-                Height="34"
-                Click="OnOpenHotkeysClick">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <FontIcon Glyph="&#xE765;" FontSize="11" />
-                    <TextBlock Text="快捷键设置..." FontSize="12" />
-                </StackPanel>
-            </Button>
-
-            <Button
-                Grid.Column="1"
-                Background="{StaticResource ExitButtonBgBrush}"
-                Foreground="{StaticResource ExitButtonForegroundBrush}"
-                BorderBrush="{StaticResource ExitButtonBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                HorizontalAlignment="Stretch"
-                Height="34"
-                FontFamily="{StaticResource EditorialFontFamily}"
-                FontSize="12"
-                FontWeight="Normal"
-                Click="OnExitAppClick">
-                <Button.Resources>
-                    <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="ExitButtonHoverBgBrush" />
-                    <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="ExitButtonPressedBgBrush" />
-                    <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="ExitButtonHoverBorderBrush" />
-                    <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="ExitButtonHoverBorderBrush" />
-                    <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="ExitButtonHoverForegroundBrush" />
-                    <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="ExitButtonHoverForegroundBrush" />
-                </Button.Resources>
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <FontIcon Glyph="&#xE7E8;" FontSize="11" />
-                    <TextBlock Text="退出并还原窗口" FontSize="12" />
-                </StackPanel>
-            </Button>
-        </Grid>
-    </Grid>
+    </Border>
 </Window>

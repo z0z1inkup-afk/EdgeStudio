@@ -19,12 +19,37 @@ public sealed class TrayIconInfo
     public int IconWidth { get; init; }
     public int IconHeight { get; init; }
     public byte[]? IconBgra { get; init; }
+    public uint CallbackMessage { get; init; }
+    public uint IconVersion { get; init; }
+    public string ExePath { get; init; } = "";
+    internal IntPtr RawHIcon { get; init; }
 
     // 统一抽象字段别名，便于跨版本调用方读取
     public IntPtr hWnd => OwnerHwnd;
     public uint uID => UId;
     public string IconName => DisplayText;
 }
+
+public sealed record SecondaryTrayItem(
+    string ProcessName,
+    string DisplayName,
+    string Tooltip,
+    string ExePath,
+    uint Pid,
+    IntPtr OwnerHwnd,
+    uint UId,
+    Guid GuidItem,
+    IntPtr Toolbar,
+    int CommandId,
+    bool ViaToolbar,
+    bool InOverflow,
+    uint CallbackMessage,
+    uint IconVersion,
+    int IconWidth,
+    int IconHeight,
+    byte[]? IconBgra,
+    bool IsRunning,
+    bool IsTemporarilyReleased);
 
 public interface ITrayIconEnumerator
 {
@@ -120,6 +145,9 @@ public sealed class Win10TrayEnumerator : ITrayIconEnumerator
 
                 long ownerHwnd = BitConverter.ToInt64(tdBuf, 0);
                 uint uid = BitConverter.ToUInt32(tdBuf, 8);
+                uint callbackMsg = BitConverter.ToUInt32(tdBuf, 12);
+                uint iconVer = BitConverter.ToUInt32(tdBuf, 20);
+                if (iconVer > 4) iconVer = 0;
                 long hIconRaw = BitConverter.ToInt64(tdBuf, 24);
                 if (ownerHwnd == 0 || !NativeMethods.IsWindow((IntPtr)ownerHwnd)) continue;
 
@@ -145,6 +173,7 @@ public sealed class Win10TrayEnumerator : ITrayIconEnumerator
                 tip = tip.Replace('\r', ' ').Replace('\n', ' ').Trim();
                 if (tip.Length > 80) tip = tip[..80];
 
+                string? exePath = NativeMethods.GetProcessFullPath(ownerPid);
                 int iw = 0, ih = 0;
                 byte[]? bgra = null;
                 if (withIcons)
@@ -165,7 +194,11 @@ public sealed class Win10TrayEnumerator : ITrayIconEnumerator
                     IsHidden = hiddenState,
                     IconWidth = iw,
                     IconHeight = ih,
-                    IconBgra = bgra
+                    IconBgra = bgra,
+                    CallbackMessage = callbackMsg,
+                    IconVersion = iconVer,
+                    ExePath = exePath ?? "",
+                    RawHIcon = new IntPtr(hIconRaw)
                 });
             }
         }
@@ -231,12 +264,28 @@ public sealed class SystemTrayManager : IDisposable
         int Cmd,
         bool ViaToolbar,
         bool InOverflow,
-        Guid GuidItem);
+        Guid GuidItem,
+        string ExePath = "",
+        uint CallbackMessage = 0,
+        uint IconVersion = 0,
+        int IconWidth = 0,
+        int IconHeight = 0,
+        byte[]? IconBgra = null,
+        string FriendlyName = "");
 
     private static readonly object s_gate = new();
     private static readonly Dictionary<(long Hwnd, uint UId), HiddenEntry> s_hidden = [];
+    private static readonly Dictionary<(long Hwnd, uint UId), HiddenEntry> s_tempReleasedAll = [];
+    private static readonly Dictionary<(long Hwnd, uint UId), HiddenEntry> s_singleTempReleased = [];
     private static readonly HashSet<string> s_temporaryBypassProcesses = new(StringComparer.OrdinalIgnoreCase);
+    private static bool s_tempReleaseAllActive;
     private static uint s_lastExplorerPid;
+
+    public static event Action? HiddenStateChanged;
+    public static bool IsTemporaryReleaseAllActive
+    {
+        get { lock (s_gate) return s_tempReleaseAllActive; }
+    }
 
     // 22621 为 Windows 11 22H2 全面启用 XAML 任务栏/托盘的 Build 版本号
     private static readonly ITrayIconEnumerator s_enumerator =
@@ -446,6 +495,21 @@ public sealed class SystemTrayManager : IDisposable
                 }
             }
 
+            string exePath = !string.IsNullOrWhiteSpace(icon.ExePath)
+                ? icon.ExePath
+                : (NativeMethods.GetProcessFullPath(icon.Pid) ?? "");
+            int iw = icon.IconWidth, ih = icon.IconHeight;
+            byte[]? bgra = icon.IconBgra;
+            if (bgra == null || iw <= 0 || ih <= 0)
+            {
+                if (!TryGetIconPixels(icon.RawHIcon, icon.Pid, out iw, out ih, out bgra) &&
+                    !string.IsNullOrWhiteSpace(exePath))
+                {
+                    TryGetExeIconPixels(exePath, out iw, out ih, out bgra);
+                }
+            }
+            string friendly = NativeMethods.ResolveAppFriendlyName(icon.ProcessName, string.IsNullOrWhiteSpace(exePath) ? null : exePath);
+
             lock (s_gate)
             {
                 s_hidden[(icon.OwnerHwnd.ToInt64(), icon.UId)] = new HiddenEntry(
@@ -456,13 +520,21 @@ public sealed class SystemTrayManager : IDisposable
                     icon.CommandId,
                     viaToolbar,
                     icon.InOverflow,
-                    icon.GuidItem);
+                    icon.GuidItem,
+                    exePath,
+                    icon.CallbackMessage,
+                    icon.IconVersion,
+                    iw,
+                    ih,
+                    bgra,
+                    friendly);
                 addedAny = true;
             }
         }
         if (addedAny)
         {
             SyncRuntimeSnapshot();
+            HiddenStateChanged?.Invoke();
         }
     }
 
@@ -592,6 +664,25 @@ public sealed class SystemTrayManager : IDisposable
         return false;
     }
 
+    public void ApplyHidingForProcessIfConfigured(string? processName)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(processName)) return;
+        var s = _getSettings();
+        if (!s.Enabled || s.ProcessNames.Count == 0) return;
+
+        string clean = BindTargetRule.CleanProcessName(processName);
+        if (string.IsNullOrEmpty(clean) || !s.ProcessNames.Contains(clean, StringComparer.OrdinalIgnoreCase))
+            return;
+
+        ClearTemporaryBypass(clean);
+        CheckExplorerRestarted();
+        ApplyHiding(_enumerator, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { clean });
+        if (!_pollTimer.IsRunning)
+        {
+            _pollTimer.Start();
+        }
+    }
+
     /// <summary>还原所有由本程序隐藏的托盘图标（退出 / 异常 / 注销兜底均可调用，线程安全、可重复调用）。</summary>
     public static bool RestoreAllStatic()
     {
@@ -599,13 +690,21 @@ public sealed class SystemTrayManager : IDisposable
         lock (s_gate)
         {
             s_temporaryBypassProcesses.Clear();
-            if (s_hidden.Count == 0)
+            s_tempReleaseAllActive = false;
+            all = new List<((long Hwnd, uint UId) Key, HiddenEntry Entry)>(
+                s_hidden.Count + s_tempReleasedAll.Count + s_singleTempReleased.Count);
+            foreach (var kv in s_hidden) all.Add((kv.Key, kv.Value));
+            foreach (var kv in s_tempReleasedAll) all.Add((kv.Key, kv.Value));
+            foreach (var kv in s_singleTempReleased) all.Add((kv.Key, kv.Value));
+            s_hidden.Clear();
+            s_tempReleasedAll.Clear();
+            s_singleTempReleased.Clear();
+            if (all.Count == 0)
             {
                 SyncRuntimeSnapshot();
+                HiddenStateChanged?.Invoke();
                 return true;
             }
-            all = s_hidden.Select(kv => (kv.Key, kv.Value)).ToList();
-            s_hidden.Clear();
         }
 
         bool allOk = true;
@@ -615,7 +714,310 @@ public sealed class SystemTrayManager : IDisposable
             catch { allOk = false; }
         }
         SyncRuntimeSnapshot();
+        HiddenStateChanged?.Invoke();
         return allOk;
+    }
+
+    public static int GetTotalManagedTrayItemCount(TrayDeepHideSettings settings)
+    {
+        return GetSecondaryTrayItemsStatic(settings).Count;
+    }
+
+    public static IReadOnlyList<SecondaryTrayItem> GetSecondaryTrayItemsStatic(TrayDeepHideSettings settings)
+    {
+        var list = new List<SecondaryTrayItem>();
+        var presentProcs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        lock (s_gate)
+        {
+            PruneDeadEntriesLocked(s_hidden);
+            PruneDeadEntriesLocked(s_tempReleasedAll);
+            PruneDeadEntriesLocked(s_singleTempReleased);
+
+            IEnumerable<(long Hwnd, uint UId, HiddenEntry Entry, bool TempReleased)> Combined()
+            {
+                foreach (var kv in s_hidden)
+                    yield return (kv.Key.Hwnd, kv.Key.UId, kv.Value, false);
+                foreach (var kv in s_tempReleasedAll)
+                    yield return (kv.Key.Hwnd, kv.Key.UId, kv.Value, true);
+                foreach (var kv in s_singleTempReleased)
+                    yield return (kv.Key.Hwnd, kv.Key.UId, kv.Value, true);
+            }
+
+            foreach (var (hwndRaw, uid, e, tempRel) in Combined())
+            {
+                presentProcs.Add(e.Proc);
+                string exe = !string.IsNullOrWhiteSpace(e.ExePath)
+                    ? e.ExePath
+                    : (settings.KnownExePaths.TryGetValue(e.Proc, out var savedExe) ? savedExe : "");
+                string friendly = !string.IsNullOrWhiteSpace(e.FriendlyName)
+                    ? e.FriendlyName
+                    : NativeMethods.ResolveAppFriendlyName(e.Proc, string.IsNullOrWhiteSpace(exe) ? null : exe);
+
+                list.Add(new SecondaryTrayItem(
+                    e.Proc,
+                    friendly,
+                    string.IsNullOrWhiteSpace(e.DisplayText) ? friendly : e.DisplayText,
+                    exe,
+                    e.Pid,
+                    new IntPtr(hwndRaw),
+                    uid,
+                    e.GuidItem,
+                    e.Toolbar,
+                    e.Cmd,
+                    e.ViaToolbar,
+                    e.InOverflow,
+                    e.CallbackMessage,
+                    e.IconVersion,
+                    e.IconWidth,
+                    e.IconHeight,
+                    e.IconBgra,
+                    IsRunning: true,
+                    IsTemporarilyReleased: tempRel));
+            }
+        }
+
+        if (settings.Enabled && settings.EnableResidentMonitor)
+        {
+            foreach (string proc in settings.ProcessNames)
+            {
+                if (presentProcs.Contains(proc)) continue;
+                bool procRunning = IsProcessRunningByName(proc);
+                if (procRunning) continue;
+
+                string exe = settings.KnownExePaths.TryGetValue(proc, out var savedExe) ? savedExe : "";
+                string friendly = NativeMethods.ResolveAppFriendlyName(proc, string.IsNullOrWhiteSpace(exe) ? null : exe);
+                int iw = 0, ih = 0;
+                byte[]? bgra = null;
+                if (!string.IsNullOrWhiteSpace(exe))
+                {
+                    TryGetExeIconPixels(exe, out iw, out ih, out bgra);
+                }
+
+                list.Add(new SecondaryTrayItem(
+                    proc,
+                    friendly,
+                    "未运行 · 左键点击启动",
+                    exe,
+                    0,
+                    IntPtr.Zero,
+                    0,
+                    Guid.Empty,
+                    IntPtr.Zero,
+                    0,
+                    false,
+                    false,
+                    0,
+                    0,
+                    iw,
+                    ih,
+                    bgra,
+                    IsRunning: false,
+                    IsTemporarilyReleased: false));
+            }
+        }
+
+        return list
+            .OrderByDescending(i => i.IsRunning)
+            .ThenBy(i => i.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public static (bool Enabled, int TotalExpected, int RunningCount, List<string> MissingDisplayNames) GetResidentMonitorSummary(TrayDeepHideSettings settings)
+    {
+        if (!settings.Enabled || !settings.EnableResidentMonitor || settings.ProcessNames.Count == 0)
+            return (false, 0, 0, []);
+
+        var hiddenProcs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        lock (s_gate)
+        {
+            PruneDeadEntriesLocked(s_hidden);
+            foreach (var kv in s_hidden) hiddenProcs.Add(kv.Value.Proc);
+            foreach (var kv in s_tempReleasedAll) hiddenProcs.Add(kv.Value.Proc);
+            foreach (var kv in s_singleTempReleased) hiddenProcs.Add(kv.Value.Proc);
+        }
+
+        var missing = new List<string>();
+        int running = 0;
+        foreach (string proc in settings.ProcessNames)
+        {
+            if (hiddenProcs.Contains(proc) || IsProcessRunningByName(proc))
+            {
+                running++;
+            }
+            else
+            {
+                string exe = settings.KnownExePaths.TryGetValue(proc, out var p) ? p : "";
+                missing.Add(NativeMethods.ResolveAppFriendlyName(proc, string.IsNullOrWhiteSpace(exe) ? null : exe));
+            }
+        }
+        return (true, settings.ProcessNames.Count, running, missing);
+    }
+
+    public bool ToggleTemporaryReleaseAll()
+    {
+        bool nowReleased;
+        List<((long Hwnd, uint UId) Key, HiddenEntry Entry)> toAct;
+        lock (s_gate)
+        {
+            if (!s_tempReleaseAllActive)
+            {
+                if (s_hidden.Count == 0) return false;
+                s_tempReleaseAllActive = true;
+                nowReleased = true;
+                toAct = s_hidden.Select(kv => (kv.Key, kv.Value)).ToList();
+                foreach (var (k, v) in toAct)
+                {
+                    s_hidden.Remove(k);
+                    s_tempReleasedAll[k] = v;
+                    s_temporaryBypassProcesses.Add(v.Proc);
+                }
+            }
+            else
+            {
+                s_tempReleaseAllActive = false;
+                nowReleased = false;
+                toAct = s_tempReleasedAll.Select(kv => (kv.Key, kv.Value)).ToList();
+                s_tempReleasedAll.Clear();
+                foreach (var (k, v) in toAct)
+                {
+                    if (!s_singleTempReleased.Values.Any(x => string.Equals(x.Proc, v.Proc, StringComparison.OrdinalIgnoreCase)))
+                        s_temporaryBypassProcesses.Remove(v.Proc);
+                    if (NativeMethods.IsWindow((IntPtr)k.Hwnd))
+                        s_hidden[k] = v;
+                }
+            }
+        }
+
+        foreach (var (k, v) in toAct)
+        {
+            try
+            {
+                if (nowReleased) RestoreEntry(k, v);
+                else if (NativeMethods.IsWindow((IntPtr)k.Hwnd)) RehideEntry(k, v);
+            }
+            catch { }
+        }
+        SyncRuntimeSnapshot();
+        HiddenStateChanged?.Invoke();
+        return nowReleased;
+    }
+
+    public static bool TemporarilyReleaseSingleIcon(SecondaryTrayItem item)
+    {
+        if (item.OwnerHwnd == IntPtr.Zero || !NativeMethods.IsWindow(item.OwnerHwnd))
+            return false;
+
+        var key = (item.OwnerHwnd.ToInt64(), item.UId);
+        HiddenEntry? entry = null;
+        lock (s_gate)
+        {
+            if (s_hidden.TryGetValue(key, out var e))
+            {
+                s_hidden.Remove(key);
+                s_singleTempReleased[key] = e;
+                s_temporaryBypassProcesses.Add(e.Proc);
+                entry = e;
+            }
+            else if (s_singleTempReleased.TryGetValue(key, out var existing))
+            {
+                entry = existing;
+            }
+        }
+
+        if (entry == null)
+        {
+            entry = new HiddenEntry(
+                item.ProcessName, item.Tooltip, item.Pid, item.Toolbar, item.CommandId,
+                item.ViaToolbar, item.InOverflow, item.GuidItem, item.ExePath,
+                item.CallbackMessage, item.IconVersion, item.IconWidth, item.IconHeight, item.IconBgra, item.DisplayName);
+            lock (s_gate)
+            {
+                s_singleTempReleased[key] = entry;
+                s_temporaryBypassProcesses.Add(item.ProcessName);
+            }
+        }
+
+        try { RestoreEntry(key, entry); } catch { }
+        SyncRuntimeSnapshot();
+        HiddenStateChanged?.Invoke();
+        return true;
+    }
+
+    public static bool RehideSingleIcon(SecondaryTrayItem item)
+    {
+        if (item.OwnerHwnd == IntPtr.Zero) return false;
+        var key = (item.OwnerHwnd.ToInt64(), item.UId);
+        HiddenEntry? entry = null;
+        lock (s_gate)
+        {
+            if (s_singleTempReleased.TryGetValue(key, out var e))
+            {
+                s_singleTempReleased.Remove(key);
+                entry = e;
+                if (!s_tempReleaseAllActive &&
+                    !s_singleTempReleased.Values.Any(x => string.Equals(x.Proc, e.Proc, StringComparison.OrdinalIgnoreCase)))
+                {
+                    s_temporaryBypassProcesses.Remove(e.Proc);
+                }
+                if (NativeMethods.IsWindow(item.OwnerHwnd))
+                {
+                    s_hidden[key] = e;
+                }
+            }
+        }
+
+        if (entry != null && NativeMethods.IsWindow(item.OwnerHwnd))
+        {
+            try { RehideEntry(key, entry); } catch { }
+        }
+        SyncRuntimeSnapshot();
+        HiddenStateChanged?.Invoke();
+        return entry != null;
+    }
+
+    private static void RehideEntry((long Hwnd, uint UId) key, HiddenEntry entry)
+    {
+        if (entry.ViaToolbar)
+        {
+            if (NativeMethods.IsWindow(entry.Toolbar))
+                SendTimeout(entry.Toolbar, TB_HIDEBUTTON, (IntPtr)entry.Cmd, (IntPtr)1, out _);
+            return;
+        }
+        IntPtr hwnd = (IntPtr)key.Hwnd;
+        if (NativeMethods.IsWindow(hwnd))
+        {
+            if (!SetIconHidden(hwnd, key.UId, hidden: true, entry.GuidItem) && entry.GuidItem != Guid.Empty)
+                SetIconHidden(hwnd, key.UId, hidden: true);
+        }
+    }
+
+    private static void PruneDeadEntriesLocked(Dictionary<(long Hwnd, uint UId), HiddenEntry> dict)
+    {
+        if (dict.Count == 0) return;
+        var dead = dict.Keys.Where(k => !NativeMethods.IsWindow((IntPtr)k.Hwnd)).ToList();
+        foreach (var k in dead) dict.Remove(k);
+    }
+
+    private static bool IsProcessRunningByName(string processName)
+    {
+        try
+        {
+            var procs = System.Diagnostics.Process.GetProcessesByName(BindTargetRule.CleanProcessName(processName));
+            try
+            {
+                foreach (var p in procs)
+                {
+                    if (NativeMethods.IsProcessAlive((uint)p.Id)) return true;
+                }
+            }
+            finally
+            {
+                foreach (var p in procs) { try { p.Dispose(); } catch { } }
+            }
+        }
+        catch { }
+        return false;
     }
 
     private static void SyncRuntimeSnapshot()

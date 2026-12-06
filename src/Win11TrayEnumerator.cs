@@ -183,7 +183,8 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                         IsHidden = false,
                         IconWidth = iw,
                         IconHeight = ih,
-                        IconBgra = bgra
+                        IconBgra = bgra,
+                        ExePath = pGroup.ExePath
                     });
                 }
             }
@@ -229,7 +230,8 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                     IsHidden = false,
                     IconWidth = iw,
                     IconHeight = ih,
-                    IconBgra = bgra
+                    IconBgra = bgra,
+                    ExePath = pGroup.ExePath
                 });
                 break;
             }
@@ -521,6 +523,127 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
         return Environment.ExpandEnvironmentVariables(path);
     }
 
+    internal static bool TryFindVisibleTrayIconPoint(string processName, string? displayHint, out NativeMethods.POINT clickPoint)
+    {
+        clickPoint = default;
+        bool comInitializedHere = false;
+        Guid clsidUia = new("ff48dba4-60ef-4201-aa87-54103eef594e");
+        Guid iidUia = new("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee");
+        IntPtr pUia = IntPtr.Zero;
+        IntPtr pTrueCond = IntPtr.Zero;
+        IntPtr pRootEl = IntPtr.Zero;
+        IntPtr pArray = IntPtr.Zero;
+
+        try
+        {
+            int hr = Win32.CoCreateInstance(ref clsidUia, IntPtr.Zero, 1, ref iidUia, out pUia);
+            if (hr == CoENotInitialized)
+            {
+                int initHr = Win32.CoInitializeEx(IntPtr.Zero, CoInitApartmentThreaded);
+                if (initHr is 0 or 1) comInitializedHere = true;
+                if (initHr != RpcEChangedMode)
+                    hr = Win32.CoCreateInstance(ref clsidUia, IntPtr.Zero, 1, ref iidUia, out pUia);
+            }
+            if (hr != 0 || pUia == IntPtr.Zero) return false;
+
+            IntPtr uiaVtbl = Marshal.ReadIntPtr(pUia);
+            var createTrueCond = Marshal.GetDelegateForFunctionPointer<UiaCreateTrueConditionDelegate>(
+                Marshal.ReadIntPtr(uiaVtbl, 21 * IntPtr.Size));
+            if (createTrueCond(pUia, out pTrueCond) != 0 || pTrueCond == IntPtr.Zero) return false;
+
+            var elementFromHandle = Marshal.GetDelegateForFunctionPointer<UiaElementFromHandleDelegate>(
+                Marshal.ReadIntPtr(uiaVtbl, 6 * IntPtr.Size));
+            IntPtr shellTray = NativeMethods.FindWindowW("Shell_TrayWnd", null);
+            if (shellTray == IntPtr.Zero) return false;
+
+            if (elementFromHandle(pUia, shellTray, out pRootEl) != 0 || pRootEl == IntPtr.Zero) return false;
+            IntPtr elVtbl = Marshal.ReadIntPtr(pRootEl);
+            var findAll = Marshal.GetDelegateForFunctionPointer<UiaFindAllDelegate>(
+                Marshal.ReadIntPtr(elVtbl, 6 * IntPtr.Size));
+            if (findAll(pRootEl, TreeScopeDescendants, pTrueCond, out pArray) != 0 || pArray == IntPtr.Zero) return false;
+
+            IntPtr arrVtbl = Marshal.ReadIntPtr(pArray);
+            var getLength = Marshal.GetDelegateForFunctionPointer<UiaArrayLengthDelegate>(
+                Marshal.ReadIntPtr(arrVtbl, 3 * IntPtr.Size));
+            var getElement = Marshal.GetDelegateForFunctionPointer<UiaArrayGetElementDelegate>(
+                Marshal.ReadIntPtr(arrVtbl, 4 * IntPtr.Size));
+            if (getLength(pArray, out int len) != 0 || len <= 0) return false;
+
+            int bestScore = 0;
+            NativeMethods.POINT bestPt = default;
+            int cap = Math.Min(len, 256);
+            for (int i = 0; i < cap; i++)
+            {
+                IntPtr pItem = IntPtr.Zero;
+                try
+                {
+                    if (getElement(pArray, i, out pItem) != 0 || pItem == IntPtr.Zero) continue;
+                    IntPtr itemVtbl = Marshal.ReadIntPtr(pItem);
+                    var getCtrlType = Marshal.GetDelegateForFunctionPointer<UiaGetIntDelegate>(
+                        Marshal.ReadIntPtr(itemVtbl, 21 * IntPtr.Size));
+                    if (getCtrlType(pItem, out int ctrlType) != 0 || ctrlType != UiaButtonControlTypeId) continue;
+
+                    string autoId = ReadBstrProperty(pItem, itemVtbl, 29);
+                    if (!autoId.StartsWith("NotifyItemIcon", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    string name = ReadBstrProperty(pItem, itemVtbl, 23).Trim();
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+
+                    int score = 0;
+                    if (!string.IsNullOrWhiteSpace(displayHint))
+                    {
+                        if (string.Equals(name, displayHint, StringComparison.OrdinalIgnoreCase)) score = 10;
+                        else if (name.Contains(displayHint, StringComparison.OrdinalIgnoreCase) ||
+                                 displayHint.Contains(name, StringComparison.OrdinalIgnoreCase)) score = 7;
+                    }
+                    if (score == 0 && name.Contains(processName, StringComparison.OrdinalIgnoreCase))
+                        score = 5;
+                    if (score <= bestScore) continue;
+
+                    var getRect = Marshal.GetDelegateForFunctionPointer<UiaGetRectDelegate>(
+                        Marshal.ReadIntPtr(itemVtbl, 43 * IntPtr.Size));
+                    if (getRect(pItem, out var rect) != 0 || rect.Width <= 0 || rect.Height <= 0) continue;
+
+                    var pt = new NativeMethods.POINT
+                    {
+                        X = (rect.Left + rect.Right) / 2,
+                        Y = (rect.Top + rect.Bottom) / 2
+                    };
+                    var getClickable = Marshal.GetDelegateForFunctionPointer<UiaGetClickablePointDelegate>(
+                        Marshal.ReadIntPtr(itemVtbl, 84 * IntPtr.Size));
+                    if (getClickable(pItem, out var cPt, out int got) == 0 && got != 0 &&
+                        rect.Contains(cPt, inflate: 4))
+                    {
+                        pt = cPt;
+                    }
+
+                    bestScore = score;
+                    bestPt = pt;
+                }
+                finally
+                {
+                    ReleaseCom(pItem);
+                }
+            }
+
+            if (bestScore > 0)
+            {
+                clickPoint = bestPt;
+                return true;
+            }
+        }
+        catch { }
+        finally
+        {
+            ReleaseCom(pArray);
+            ReleaseCom(pRootEl);
+            ReleaseCom(pTrueCond);
+            ReleaseCom(pUia);
+            if (comInitializedHere) Win32.CoUninitialize();
+        }
+        return false;
+    }
+
     // ───────────────────────── 原生 VTable IUIAutomation 读取（零 RCW） ─────────────────────────
 
     private static List<UiaTrayButton> ReadUiaTrayButtons()
@@ -737,6 +860,12 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int UiaGetBstrDelegate(IntPtr pThis, out IntPtr bstr);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int UiaGetRectDelegate(IntPtr pThis, out NativeMethods.RECT rect);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int UiaGetClickablePointDelegate(IntPtr pThis, out NativeMethods.POINT pt, out int gotClickable);
 
     private static class Win32
     {

@@ -1,11 +1,15 @@
 using Microsoft.UI;
+using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
 using Windows.Graphics;
+using Windows.Graphics.Imaging;
+using Windows.Security.Cryptography;
 using Windows.System;
 using Windows.UI;
 using WinRT.Interop;
@@ -14,7 +18,7 @@ namespace SteamEdgeHide;
 
 public sealed partial class TrayFlyoutWindow : Window
 {
-    private const int FlyoutDipWidth = 356;
+    private const int FlyoutDipWidth = 344;
 
     private readonly IntPtr _hwnd;
     private readonly AppWindow _appWindow;
@@ -24,24 +28,21 @@ public sealed partial class TrayFlyoutWindow : Window
     private bool _suppressEvents;
     private bool _firstActivatedDone;
     private bool _hasAcquiredFocus;
+    private bool _contextMenuOpen;
     private long _shownAtTick;
     private long _lastDeactivatedTick;
     private NativeMethods.POINT _lastAnchorPt;
 
-    private static SolidColorBrush s_inkBrush => ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 9, 9, 11));
-    private static SolidColorBrush s_textInkBrush => ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
-    private static SolidColorBrush s_whiteBrush => ThemeManager.GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255));
-    private static SolidColorBrush s_softBgBrush => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 244, 244, 245));
-    private static SolidColorBrush s_borderBrush => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 228, 228, 231));
     private static readonly SolidColorBrush s_activeGreenDot = new(Color.FromArgb(255, 16, 185, 129));
     private static readonly SolidColorBrush s_pausedAmberDot = new(Color.FromArgb(255, 245, 158, 11));
-    private static readonly SolidColorBrush s_starActiveBrush = new(Color.FromArgb(255, 245, 158, 11));
-    private static SolidColorBrush s_starIdleBrush => ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170));
-    private static SolidColorBrush s_softDividerBrush => ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 241, 242, 244));
-    private readonly Dictionary<string, (FrameworkElement Row, Button Btn, FontIcon Icon)> _trayPrefMap = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Border[] _trayDividers = Enumerable.Range(0, 8)
-        .Select(_ => new Border { Height = 1, Background = s_softDividerBrush })
-        .ToArray();
+    private static readonly SolidColorBrush s_amberBg = new(Color.FromArgb(30, 245, 158, 11));
+    private static readonly SolidColorBrush s_amberBorder = new(Color.FromArgb(140, 245, 158, 11));
+    private static readonly SolidColorBrush s_amberFg = new(Color.FromArgb(255, 217, 119, 6));
+    private static readonly SolidColorBrush s_disabledDot = new(Color.FromArgb(255, 156, 163, 175));
+    private static readonly SolidColorBrush s_transparentBrush = new(Color.FromArgb(0, 0, 0, 0));
+
+    private static readonly Geometry s_pauseGeometry = CreatePauseOrPlayGeometry(paused: false);
+    private static readonly Geometry s_playGeometry = CreatePauseOrPlayGeometry(paused: true);
 
     public TrayFlyoutWindow()
     {
@@ -86,15 +87,8 @@ public sealed partial class TrayFlyoutWindow : Window
             }
         };
 
-        _trayPrefMap[PreferenceKeys.AutoStart] = (TrayRowAutoStart, TrayStarBtnAutoStart, TrayStarIconAutoStart);
-        _trayPrefMap[PreferenceKeys.Fullscreen] = (TrayRowFullscreen, TrayStarBtnFullscreen, TrayStarIconFullscreen);
-        _trayPrefMap[PreferenceKeys.DesktopDbl] = (TrayRowDesktopDbl, TrayStarBtnDesktopDbl, TrayStarIconDesktopDbl);
-        _trayPrefMap[PreferenceKeys.PinBorder] = (TrayRowPinBorder, TrayStarBtnPinBorder, TrayStarIconPinBorder);
-        _trayPrefMap[PreferenceKeys.EdgeBookmark] = (TrayRowEdgeBookmark, TrayStarBtnEdgeBookmark, TrayStarIconEdgeBookmark);
-        _trayPrefMap[PreferenceKeys.Personalization] = (TrayRowPersonalization, TrayStarBtnPersonalization, TrayStarIconPersonalization);
-        _trayPrefMap[PreferenceKeys.TrayDeepHide] = (TrayRowTrayDeepHide, TrayStarBtnTrayDeepHide, TrayStarIconTrayDeepHide);
-
         App.Current.UiStateChanged += OnGlobalStateChanged;
+        SystemTrayManager.HiddenStateChanged += OnGlobalStateChanged;
         RefreshView();
     }
 
@@ -105,8 +99,7 @@ public sealed partial class TrayFlyoutWindow : Window
 
     public void ToggleOrShowAt(int screenX, int screenY)
     {
-        if (App.Current.IsExiting)
-            return;
+        if (App.Current.IsExiting) return;
 
         if (_appWindow.IsVisible)
         {
@@ -162,6 +155,7 @@ public sealed partial class TrayFlyoutWindow : Window
         _outsideClickTimer.Stop();
         _allowRealClose = true;
         App.Current.UiStateChanged -= OnGlobalStateChanged;
+        SystemTrayManager.HiddenStateChanged -= OnGlobalStateChanged;
         Close();
     }
 
@@ -172,14 +166,12 @@ public sealed partial class TrayFlyoutWindow : Window
             _outsideClickTimer.Stop();
             return;
         }
-
-        if (Environment.TickCount64 - _shownAtTick < 220)
+        if (_contextMenuOpen || Environment.TickCount64 - _shownAtTick < 220)
             return;
 
         bool mousePressed = NativeMethods.IsKeyDown(NativeMethods.VK_LBUTTON) ||
                             NativeMethods.IsKeyDown(NativeMethods.VK_RBUTTON);
-        if (!mousePressed)
-            return;
+        if (!mousePressed) return;
 
         NativeMethods.GetCursorPos(out var pt);
         if (NativeMethods.GetWindowRect(_hwnd, out var rect) && !rect.Contains(pt, inflate: 2))
@@ -209,7 +201,7 @@ public sealed partial class TrayFlyoutWindow : Window
             return;
         }
 
-        if (!_hasAcquiredFocus || Environment.TickCount64 - _shownAtTick < 300)
+        if (_contextMenuOpen || !_hasAcquiredFocus || Environment.TickCount64 - _shownAtTick < 300)
             return;
 
         _lastDeactivatedTick = Environment.TickCount64;
@@ -239,15 +231,12 @@ public sealed partial class TrayFlyoutWindow : Window
         double measuredDipH = 0;
         try
         {
-            RootLayout.Measure(new Size(FlyoutDipWidth, 1200));
+            RootLayout.Measure(new Size(FlyoutDipWidth, 800));
             measuredDipH = RootLayout.DesiredSize.Height;
         }
-        catch
-        {
-            // Fallback before initial visual tree pass
-        }
+        catch { }
         if (measuredDipH < 200)
-            measuredDipH = 524;
+            measuredDipH = 390;
 
         int physW = (int)Math.Round(FlyoutDipWidth * scale);
         int physH = (int)Math.Round((measuredDipH + 2) * scale);
@@ -266,18 +255,9 @@ public sealed partial class TrayFlyoutWindow : Window
         int x = pt.X - physW / 2;
         x = Math.Clamp(x, work.Left + margin, Math.Max(work.Left + margin, work.Right - physW - margin));
 
-        int y;
-        int midY = mon.Top + mon.Height / 2;
-        if (pt.Y >= midY)
-        {
-            // Bottom taskbar: float cleanly above work area bottom
-            y = work.Bottom - physH - margin;
-        }
-        else
-        {
-            // Top taskbar: float cleanly below work area top
-            y = work.Top + margin;
-        }
+        int y = pt.Y >= mon.Top + mon.Height / 2
+            ? work.Bottom - physH - margin
+            : work.Top + margin;
         y = Math.Clamp(y, work.Top + margin, Math.Max(work.Top + margin, work.Bottom - physH - margin));
 
         _appWindow.MoveAndResize(new RectInt32(x, y, physW, physH));
@@ -300,70 +280,63 @@ public sealed partial class TrayFlyoutWindow : Window
             var cfg = app.Config;
             var ctrl = app.Controller;
 
-            TxtTrayStatus.Text = ctrl.GetStatusDescription();
             bool paused = ctrl.IsPaused;
-            StatusIndicatorDot.Background = paused ? s_pausedAmberDot : s_activeGreenDot;
-            IconPauseToggle.Glyph = paused ? "\uE768" : "\uE769";
-            TxtPauseToggle.Text = paused ? "恢复运行" : "暂停引擎";
-            BtnPauseToggle.Background = paused ? s_inkBrush : s_softBgBrush;
-            BtnPauseToggle.Foreground = paused ? s_whiteBrush : s_textInkBrush;
-            BtnPauseToggle.BorderBrush = paused ? s_inkBrush : s_borderBrush;
+            var resident = SystemTrayManager.GetResidentMonitorSummary(cfg.TrayDeepHide);
+            bool hasMissingResident = resident.Enabled && resident.MissingDisplayNames.Count > 0;
 
-            TxtQuickSlideLabel.Text = string.IsNullOrWhiteSpace(cfg.Hotkeys.ToggleSlide)
-                ? "呼出 / 收起"
-                : $"呼出/收起 ({cfg.Hotkeys.ToggleSlide})";
+            if (paused)
+            {
+                StatusIndicatorDot.Background = s_pausedAmberDot;
+                TxtTrayStatus.Text = "已暂停 · 窗口停泊保护";
+            }
+            else if (hasMissingResident)
+            {
+                StatusIndicatorDot.Background = s_pausedAmberDot;
+                TxtTrayStatus.Text = $"运行中 · {ctrl.DockedCount} 贴边 · {resident.MissingDisplayNames.Count} 未启动";
+            }
+            else
+            {
+                StatusIndicatorDot.Background = s_activeGreenDot;
+                TxtTrayStatus.Text = $"运行中 · {ctrl.DockedCount} 贴边";
+            }
 
-            bool autoStart = app.IsAutoStartEnabled();
-            if (TglTrayAutoStart.IsOn != autoStart) TglTrayAutoStart.IsOn = autoStart;
-            if (TglTrayFullscreen.IsOn != cfg.BlockOnFullscreen) TglTrayFullscreen.IsOn = cfg.BlockOnFullscreen;
-            if (TglTrayDesktopDbl.IsOn != cfg.DesktopDoubleClick.Enabled) TglTrayDesktopDbl.IsOn = cfg.DesktopDoubleClick.Enabled;
-            if (TglTrayPinBorder.IsOn != cfg.PinBorder.Enabled) TglTrayPinBorder.IsOn = cfg.PinBorder.Enabled;
-            if (TglTrayDeepHideFlyout.IsOn != cfg.TrayDeepHide.Enabled) TglTrayDeepHideFlyout.IsOn = cfg.TrayDeepHide.Enabled;
-            TxtTrayDeepHideSummary.Text = TrayPrivacyDialogs.DescribeHint(cfg);
+            // 暂停胶囊态联动
+            var cardSurface = ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
+            var hairline = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 213, 222, 232));
+            var inkPrimary = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
+            BtnPauseToggle.Background = paused ? s_amberBg : cardSurface;
+            BtnPauseToggle.BorderBrush = paused ? s_amberBorder : hairline;
+            BtnPauseToggle.Foreground = paused ? s_amberFg : inkPrimary;
+            IconPausePath.Fill = paused ? s_amberFg : inkPrimary;
+            IconPausePath.Data = paused ? s_playGeometry : s_pauseGeometry;
+            TxtPauseToggle.Text = paused ? "恢复引擎" : "暂停引擎";
 
-            string shapeShort = cfg.Bookmark.DefaultStyle.ShapeStyle == BookmarkShapeStyle.LuminousThread
+            ToolTipService.SetToolTip(BtnQuickSlide, string.IsNullOrWhiteSpace(cfg.Hotkeys.ToggleSlide)
+                ? "呼出或收起所有贴边窗口"
+                : $"呼出或收起所有贴边窗口 ({cfg.Hotkeys.ToggleSlide})");
+
+            // 已收纳系统托盘微舱
+            RefreshMicroTraySection(cfg);
+
+            // 3 行单控件设置卡
+            TxtTrayBookmarkSummary.Text = cfg.Bookmark.DefaultStyle.ShapeStyle == BookmarkShapeStyle.LuminousThread
                 ? "极简光丝"
                 : "紧凑底座";
-            string trayBmHint = cfg.Bookmark.TriggerMode switch
-            {
-                BookmarkTriggerMode.EdgeBump => "极速甩边",
-                BookmarkTriggerMode.HoverClassic => $"悬停 {cfg.Bookmark.HoverDelayMs}ms",
-                _ => "点击直出"
-            };
-            TxtTrayBookmarkSummary.Text = cfg.Bookmark.IsBookmarkTopmost
-                ? $"{shapeShort} · {trayBmHint}"
-                : $"{shapeShort} · {trayBmHint} · 允许遮挡";
 
-            var (accR, accG, accB) = ThemeManager.ResolveAccentRgb(cfg.Personalization);
-            TrayPersonalizationAccentDot.Background = new SolidColorBrush(Color.FromArgb(255, accR, accG, accB));
-            string themeTxt = cfg.Personalization.ThemeMode switch
+            if (cfg.PinBorder.Enabled)
             {
-                AppThemeMode.Dark => "深色",
-                AppThemeMode.Light => "浅色",
-                _ => ThemeManager.IsSystemDarkMode() ? "系统深色" : "系统浅色"
-            };
-            string matTxt = cfg.Personalization.BackdropMode switch
+                var (pr, pg, pb) = PinBorderSettings.ParseRgb(cfg.PinBorder.ColorHex);
+                TrayPinColorDot.Background = new SolidColorBrush(Color.FromArgb(255, pr, pg, pb));
+                TxtTrayBorderSummary.Text = $"{cfg.PinBorder.Thickness}px";
+            }
+            else
             {
-                AppBackdropMode.Mica => ThemeManager.IsMicaSupported ? "云母" : "亚克力",
-                AppBackdropMode.Solid => "纯色",
-                _ => $"亚克力 {cfg.Personalization.PanelOpacityPercent}%"
-            };
-            TxtTrayPersonalizationSummary.Text = $"{themeTxt} · {matTxt}";
+                TrayPinColorDot.Background = s_disabledDot;
+                TxtTrayBorderSummary.Text = "已关闭";
+            }
 
-            TxtTrayDblSummary.Text = cfg.DesktopDoubleClick.Mode switch
-            {
-                DesktopDoubleClickMode.ToggleSelectedRules => cfg.DesktopDoubleClick.SelectedRuleIds.Count > 0
-                    ? $"指定 {cfg.DesktopDoubleClick.SelectedRuleIds.Count} 项软件贴边/唤出"
-                    : "切换全部绑定软件贴边/唤出",
-                DesktopDoubleClickMode.DockLastActiveWindow => "将刚选中的活动窗口贴边隐藏",
-                _ => "双击空白处唤出/收起全部"
-            };
-
-            var (pr, pg, pb) = PinBorderSettings.ParseRgb(cfg.PinBorder.ColorHex);
-            TrayPinColorDot.Background = new SolidColorBrush(Color.FromArgb(255, pr, pg, pb));
-            TxtTrayBorderSummary.Text = $"粗细 {cfg.PinBorder.Thickness}px · 圆角 {cfg.PinBorder.CornerRadius}px · {cfg.PinBorder.OpacityPercent}%";
-
-            ApplyTrayFavoriteOrder(cfg);
+            if (TglTrayFullscreen.IsOn != cfg.BlockOnFullscreen)
+                TglTrayFullscreen.IsOn = cfg.BlockOnFullscreen;
         }
         finally
         {
@@ -371,64 +344,222 @@ public sealed partial class TrayFlyoutWindow : Window
         }
     }
 
-    private void ApplyTrayFavoriteOrder(AppConfig cfg)
+    private void RefreshMicroTraySection(AppConfig cfg)
     {
-        if (_trayPrefMap.Count == 0) return;
+        var items = SystemTrayManager.GetSecondaryTrayItemsStatic(cfg.TrayDeepHide);
+        bool locked = cfg.TrayDeepHide.IsProtected && !App.Current.IsSecondaryTraySessionUnlocked;
 
-        var favSet = new HashSet<string>(cfg.FavoritePreferences, StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, entry) in _trayPrefMap)
+        if (items.Count == 0)
         {
-            bool fav = favSet.Contains(key);
-            entry.Icon.Glyph = fav ? "\uE735" : "\uE734";
-            entry.Icon.Foreground = fav ? s_starActiveBrush : s_starIdleBrush;
-            ToolTipService.SetToolTip(entry.Btn, fav ? "取消收藏" : "收藏并置顶到首位");
+            TrayMicroActivePanel.Visibility = Visibility.Collapsed;
+            BtnMicroFallbackRow.Visibility = Visibility.Visible;
+            TxtMicroFallbackLabel.Text = "暂无已收纳托盘 · 点击管理";
+            return;
         }
 
-        var sortedKeys = PreferenceKeys.BuildSortedOrder(cfg.FavoritePreferences, PreferenceKeys.DefaultTrayOrder);
-        var desired = new List<UIElement>(sortedKeys.Count * 2 - 1);
-        int divIdx = 0;
-        for (int i = 0; i < sortedKeys.Count; i++)
+        if (locked)
         {
-            if (!_trayPrefMap.TryGetValue(sortedKeys[i], out var item)) continue;
-            if (desired.Count > 0 && divIdx < _trayDividers.Length)
-            {
-                desired.Add(_trayDividers[divIdx++]);
-            }
-            desired.Add(item.Row);
+            TrayMicroActivePanel.Visibility = Visibility.Collapsed;
+            BtnMicroFallbackRow.Visibility = Visibility.Visible;
+            TxtMicroFallbackLabel.Text = $"已加密收纳 {items.Count} 个托盘图标 · 点击解锁展开";
+            return;
         }
 
-        bool sameOrder = TrayPrefsStack.Children.Count == desired.Count;
-        if (sameOrder)
+        BtnMicroFallbackRow.Visibility = Visibility.Collapsed;
+        TrayMicroActivePanel.Visibility = Visibility.Visible;
+        TxtMicroTrayHeader.Text = $"已收纳系统托盘 ({items.Count})";
+
+        TrayMicroSlotsGrid.Children.Clear();
+        TrayMicroSlotsGrid.ColumnDefinitions.Clear();
+        for (int c = 0; c < 6; c++)
         {
-            for (int i = 0; i < desired.Count; i++)
-            {
-                if (!ReferenceEquals(TrayPrefsStack.Children[i], desired[i]))
-                {
-                    sameOrder = false;
-                    break;
-                }
-            }
+            TrayMicroSlotsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         }
 
-        if (!sameOrder)
+        int showCount = items.Count > 6 ? 5 : items.Count;
+        for (int i = 0; i < showCount; i++)
         {
-            TrayPrefsStack.Children.Clear();
-            foreach (var el in desired)
-            {
-                TrayPrefsStack.Children.Add(el);
-            }
-            if (_appWindow.IsVisible)
-            {
-                DispatcherQueue.TryEnqueue(() => PositionNearAnchor(_lastAnchorPt));
-            }
+            var slot = BuildMicroSlot(items[i]);
+            Grid.SetColumn(slot, i);
+            TrayMicroSlotsGrid.Children.Add(slot);
+        }
+
+        if (items.Count > 6)
+        {
+            var moreBtn = BuildMoreOverflowSlot(items.Count - 5);
+            Grid.SetColumn(moreBtn, 5);
+            TrayMicroSlotsGrid.Children.Add(moreBtn);
         }
     }
 
-    private void OnToggleFavoritePrefClick(object sender, RoutedEventArgs e)
+    private Border BuildMicroSlot(SecondaryTrayItem item)
     {
-        if (sender is Button btn && btn.Tag is string key)
+        var subtle = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
+        var hover = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 213, 222, 232));
+
+        var cell = new Border
         {
-            App.Current.ToggleFavoritePreference(key);
+            Height = 36,
+            CornerRadius = new CornerRadius(8),
+            Background = subtle,
+            Opacity = item.IsRunning ? 1.0 : 0.42
+        };
+
+        var root = new Grid();
+        if (item.IconBgra != null && item.IconWidth > 0 && item.IconHeight > 0)
+        {
+            var img = new Image
+            {
+                Width = 20,
+                Height = 20,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _ = AssignIconAsync(img, item);
+            root.Children.Add(img);
+        }
+        else
+        {
+            string letter = string.IsNullOrWhiteSpace(item.DisplayName) ? "?" : item.DisplayName[..1].ToUpperInvariant();
+            root.Children.Add(new TextBlock
+            {
+                Text = letter,
+                FontFamily = new FontFamily("Microsoft YaHei"),
+                Language = "zh-CN",
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11))
+            });
+        }
+
+        if (!item.IsRunning || item.IsTemporarilyReleased)
+        {
+            root.Children.Add(new Border
+            {
+                Width = 6,
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                Background = s_pausedAmberDot,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 4, 4)
+            });
+        }
+
+        cell.Child = root;
+        ToolTipService.SetToolTip(cell, item.IsRunning ? item.DisplayName : $"{item.DisplayName}（未运行，点击启动）");
+
+        cell.PointerEntered += (_, _) => cell.Background = hover;
+        cell.PointerExited += (_, _) => cell.Background = subtle;
+        cell.PointerPressed += (_, e) =>
+        {
+            e.Handled = true;
+            var props = e.GetCurrentPoint(cell).Properties;
+            if (props.IsMiddleButtonPressed ||
+                (props.IsRightButtonPressed && NativeMethods.IsKeyDown(NativeMethods.VK_SHIFT)))
+            {
+                App.Current.TrayActionService.ShowMiddleClickMenu(
+                    item,
+                    cell,
+                    open => _contextMenuOpen = open,
+                    HideFlyout);
+                return;
+            }
+            if (props.IsRightButtonPressed)
+            {
+                NativeMethods.GetCursorPos(out var curPt);
+                _ = App.Current.TrayActionService.ExecuteRightClickAsync(item, curPt, HideFlyout);
+                return;
+            }
+            if (props.IsLeftButtonPressed)
+            {
+                App.Current.TrayActionService.ExecuteLeftClick(item, HideFlyout);
+            }
+        };
+
+        return cell;
+    }
+
+    private Border BuildMoreOverflowSlot(int remainCount)
+    {
+        var subtle = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
+        var hover = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 213, 222, 232));
+
+        var cell = new Border
+        {
+            Height = 36,
+            CornerRadius = new CornerRadius(8),
+            Background = subtle,
+            Child = new TextBlock
+            {
+                Text = $"+{remainCount}",
+                FontFamily = new FontFamily("Microsoft YaHei"),
+                Language = "zh-CN",
+                FontSize = 11.5,
+                FontWeight = FontWeights.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112))
+            }
+        };
+        ToolTipService.SetToolTip(cell, "展开全部已收纳托盘图标");
+        cell.PointerEntered += (_, _) => cell.Background = hover;
+        cell.PointerExited += (_, _) => cell.Background = subtle;
+        cell.PointerPressed += (_, e) =>
+        {
+            e.Handled = true;
+            OnExpandAllTrayClick(cell, new RoutedEventArgs());
+        };
+        return cell;
+    }
+
+    private static async Task AssignIconAsync(Image img, SecondaryTrayItem item)
+    {
+        try
+        {
+            if (item.IconBgra == null || item.IconWidth <= 0 || item.IconHeight <= 0) return;
+            var buffer = CryptographicBuffer.CreateFromByteArray(item.IconBgra);
+            using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(
+                buffer,
+                BitmapPixelFormat.Bgra8,
+                item.IconWidth,
+                item.IconHeight,
+                BitmapAlphaMode.Premultiplied);
+            var source = new SoftwareBitmapSource();
+            await source.SetBitmapAsync(bitmap);
+            img.Source = source;
+        }
+        catch { }
+    }
+
+    private static Geometry CreatePauseOrPlayGeometry(bool paused)
+    {
+        var pathData = paused
+            ? "M4.5,3 L12.5,8 L4.5,13 Z"
+            : "M4.5,3 L6.5,3 L6.5,13 L4.5,13 Z M9.5,3 L11.5,3 L11.5,13 L9.5,13 Z";
+        return (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), pathData);
+    }
+
+    private async void OnExpandAllTrayClick(object sender, RoutedEventArgs e)
+    {
+        HideFlyout();
+        await App.Current.OpenSecondaryTrayAtCursorOrIconAsync(_lastAnchorPt.X, _lastAnchorPt.Y);
+    }
+
+    private async void OnMicroFallbackRowClick(object sender, RoutedEventArgs e)
+    {
+        HideFlyout();
+        var items = SystemTrayManager.GetSecondaryTrayItemsStatic(App.Current.Config.TrayDeepHide);
+        if (items.Count == 0)
+        {
+            await App.Current.OpenTrayManagerAsync();
+        }
+        else
+        {
+            await App.Current.OpenSecondaryTrayAtCursorOrIconAsync(_lastAnchorPt.X, _lastAnchorPt.Y);
         }
     }
 
@@ -456,28 +587,10 @@ public sealed partial class TrayFlyoutWindow : Window
         await App.Current.RestoreAllHiddenItemsAsync();
     }
 
-    private void OnAutoStartToggled(object sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents) return;
-        App.Current.SetAutoStart(TglTrayAutoStart.IsOn);
-    }
-
     private void OnFullscreenToggled(object sender, RoutedEventArgs e)
     {
         if (_suppressEvents) return;
         App.Current.SetFullscreenBlock(TglTrayFullscreen.IsOn);
-    }
-
-    private void OnDesktopDblToggled(object sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents) return;
-        App.Current.SetDesktopDoubleClickEnabled(TglTrayDesktopDbl.IsOn);
-    }
-
-    private void OnPinBorderToggled(object sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents) return;
-        App.Current.SetPinBorderEnabled(TglTrayPinBorder.IsOn);
     }
 
     private void OnOpenEdgeBookmarkSettingsClick(object sender, RoutedEventArgs e)
@@ -486,41 +599,16 @@ public sealed partial class TrayFlyoutWindow : Window
         App.Current.OpenBookmarkSettingsDialogFromTray();
     }
 
-    private void OnOpenPersonalizationClick(object sender, RoutedEventArgs e)
-    {
-        HideFlyout();
-        App.Current.OpenPersonalizationDialogFromTray();
-    }
-
-    private async void OnTrayDeepHideToggled(object sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents) return;
-        bool on = TglTrayDeepHideFlyout.IsOn;
-        var cfg = App.Current.Config;
-        // 关闭时可能弹出验证框，开启但尚未选择软件时会打开管理面板：均需先收起托盘面板
-        if (!on || cfg.TrayDeepHide.ProcessNames.Count == 0)
-        {
-            HideFlyout();
-        }
-        await App.Current.SetTrayDeepHideAsync(on);
-    }
-
-    private async void OnOpenTrayManagerClick(object sender, RoutedEventArgs e)
-    {
-        HideFlyout();
-        await App.Current.OpenTrayManagerAsync();
-    }
-
-    private void OnOpenDesktopDblSettingsClick(object sender, RoutedEventArgs e)
-    {
-        HideFlyout();
-        App.Current.OpenDesktopDblDialogFromTray();
-    }
-
     private void OnOpenPinBorderSettingsClick(object sender, RoutedEventArgs e)
     {
         HideFlyout();
         App.Current.OpenPinBorderDialogFromTray();
+    }
+
+    private void OnOpenPersonalizationClick(object sender, RoutedEventArgs e)
+    {
+        HideFlyout();
+        App.Current.OpenPersonalizationDialogFromTray();
     }
 
     private void OnOpenHotkeysClick(object sender, RoutedEventArgs e)
@@ -529,7 +617,7 @@ public sealed partial class TrayFlyoutWindow : Window
         App.Current.OpenHotkeysDialogFromTray();
     }
 
-    private void OnExitAppClick(object sender, RoutedEventArgs e)
+    private void OnExitClick(object sender, RoutedEventArgs e)
     {
         HideFlyout();
         App.Current.ExitCleanly();

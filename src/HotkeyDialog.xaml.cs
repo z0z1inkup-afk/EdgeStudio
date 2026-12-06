@@ -31,6 +31,7 @@ public sealed partial class HotkeyDialog : ContentDialog
         SetBoxValue(BoxPause, config.Hotkeys.TogglePause);
         SetBoxValue(BoxDeepHide, config.Hotkeys.ToggleDeepHideTray);
         SetBoxValue(BoxMainWindow, config.Hotkeys.ToggleMainWindow);
+        SetBoxValue(BoxSecondaryTray, config.Hotkeys.ToggleSecondaryTray);
 
         _slotEnabled = config.Bookmark.EnableSlotHotkeys;
         _slotModifiers = HotkeyManager.NormalizeModifiersString(config.Bookmark.SlotHotkeyModifiers);
@@ -183,6 +184,7 @@ public sealed partial class HotkeyDialog : ContentDialog
                 "Pause" => BoxPause,
                 "DeepHide" => BoxDeepHide,
                 "MainWindow" => BoxMainWindow,
+                "SecondaryTray" => BoxSecondaryTray,
                 _ => null
             };
             if (target != null)
@@ -201,6 +203,7 @@ public sealed partial class HotkeyDialog : ContentDialog
         SetBoxValue(BoxPause, "");
         SetBoxValue(BoxDeepHide, "Ctrl+Alt+H");
         SetBoxValue(BoxMainWindow, "Ctrl+Alt+E");
+        SetBoxValue(BoxSecondaryTray, "");
         _slotModifiers = "Alt";
         _slotEnabled = false;
         RefreshSlotBoxDisplay(focused: false);
@@ -217,7 +220,8 @@ public sealed partial class HotkeyDialog : ContentDialog
             TogglePinWindow = _values.GetValueOrDefault(BoxPin, ""),
             TogglePause = _values.GetValueOrDefault(BoxPause, ""),
             ToggleDeepHideTray = _values.GetValueOrDefault(BoxDeepHide, ""),
-            ToggleMainWindow = _values.GetValueOrDefault(BoxMainWindow, "")
+            ToggleMainWindow = _values.GetValueOrDefault(BoxMainWindow, ""),
+            ToggleSecondaryTray = _values.GetValueOrDefault(BoxSecondaryTray, "")
         };
 
         var allErrors = new List<string>();

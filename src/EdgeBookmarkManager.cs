@@ -168,6 +168,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
     private readonly object _interactLock = new();
     private bool _contextMenuOpen;
     private bool _lastIsDark;
+    private bool _lastIsBookmarkTopmost = true;
     private (byte R, byte G, byte B) _lastThemeAccent = (37, 99, 235);
     private IntPtr _contextMenuHwnd;
     private BookmarkContextMenuModel? _contextMenuModel;
@@ -479,8 +480,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
                     }
                     else
                     {
-                        NativeMethods.SetWindowPos(hWnd, IntPtr.Zero, res.X, res.Y, 0, 0,
-                            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+                        MoveBookmarkWindow(hWnd, res.X, res.Y, entry.AppliedTopmost ?? _lastIsBookmarkTopmost);
                         entry.X = res.X;
                         entry.Y = res.Y;
                     }
@@ -685,8 +685,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
                     }
                     else
                     {
-                        NativeMethods.SetWindowPos(hWnd, IntPtr.Zero, res.X, res.Y, 0, 0,
-                            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+                        MoveBookmarkWindow(hWnd, res.X, res.Y, dock.AppliedTopmost ?? _lastIsBookmarkTopmost);
                         dock.X = res.X;
                         dock.Y = res.Y;
                     }
@@ -850,7 +849,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
                     {
                         EnqueueInteraction(new BookmarkInteractionEvent(
                             BookmarkInteractionKind.LeftClick,
-                            TargetHwnd: dock.CurrentSlots[hit].TargetHwnd));
+                            TargetHwnd: dock.CurrentSlots[hit].TargetHwnd,
+                            RuleId: dock.CurrentSlots[hit].RuleId));
                     }
                 }
                 return IntPtr.Zero;
@@ -878,7 +878,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 {
                     EnqueueInteraction(new BookmarkInteractionEvent(
                         BookmarkInteractionKind.MiddleClick,
-                        TargetHwnd: dock.CurrentSlots[mHit].TargetHwnd));
+                        TargetHwnd: dock.CurrentSlots[mHit].TargetHwnd,
+                        RuleId: dock.CurrentSlots[mHit].RuleId));
                 }
                 return IntPtr.Zero;
 
@@ -925,7 +926,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 {
                     EnqueueInteraction(new BookmarkInteractionEvent(
                         msg == NativeMethods.WM_XBUTTONDOWN ? BookmarkInteractionKind.XButtonPeekDown : BookmarkInteractionKind.XButtonPeekUp,
-                        TargetHwnd: dock.CurrentSlots[dock.HoveredSlotIndex].TargetHwnd));
+                        TargetHwnd: dock.CurrentSlots[dock.HoveredSlotIndex].TargetHwnd,
+                        RuleId: dock.CurrentSlots[dock.HoveredSlotIndex].RuleId));
                     return new IntPtr(1);
                 }
                 break;
@@ -1401,6 +1403,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
     public void ApplyTopmostState(bool isTopmost)
     {
+        _lastIsBookmarkTopmost = isTopmost;
         foreach (var entry in _entries.Values)
         {
             if (entry.BookmarkHwnd == IntPtr.Zero || !NativeMethods.IsWindow(entry.BookmarkHwnd))
@@ -1417,10 +1420,73 @@ internal sealed class EdgeBookmarkManager : IDisposable
         }
     }
 
+    private static bool IsWindowActuallyTopmost(IntPtr hwnd) =>
+        hwnd != IntPtr.Zero &&
+        NativeMethods.IsWindow(hwnd) &&
+        (NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE) & NativeMethods.WS_EX_TOPMOST) != 0;
+
+    private static void MoveBookmarkWindow(IntPtr hwnd, int x, int y, bool isTopmost)
+    {
+        if (isTopmost)
+        {
+            NativeMethods.SetWindowPos(
+                hwnd,
+                NativeMethods.HWND_TOPMOST,
+                x, y, 0, 0,
+                NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+        }
+        else
+        {
+            NativeMethods.SetWindowPos(
+                hwnd,
+                IntPtr.Zero,
+                x, y, 0, 0,
+                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+        }
+    }
+
+    public void ReinforceTopmostZOrder(IntPtr excludeFullscreenMonitor = default)
+    {
+        if (!_lastIsBookmarkTopmost)
+            return;
+
+        const uint flags = NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE;
+        foreach (var entry in _entries.Values)
+        {
+            if (!entry.IsShown || entry.BookmarkHwnd == IntPtr.Zero || !NativeMethods.IsWindow(entry.BookmarkHwnd))
+                continue;
+            if (excludeFullscreenMonitor != IntPtr.Zero && entry.MonitorHandle == excludeFullscreenMonitor)
+                continue;
+
+            NativeMethods.SetWindowPos(entry.BookmarkHwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0, flags);
+            if (entry.TooltipHwnd != IntPtr.Zero && NativeMethods.IsWindow(entry.TooltipHwnd))
+                NativeMethods.SetWindowPos(entry.TooltipHwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0, flags);
+            entry.AppliedTopmost = true;
+        }
+
+        foreach (var dock in _miniDocks.Values)
+        {
+            if (!dock.IsShown || dock.DockHwnd == IntPtr.Zero || !NativeMethods.IsWindow(dock.DockHwnd))
+                continue;
+            if (excludeFullscreenMonitor != IntPtr.Zero && dock.Key.MonitorHandle == excludeFullscreenMonitor)
+                continue;
+
+            NativeMethods.SetWindowPos(dock.DockHwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0, flags);
+            if (dock.BubbleShown && dock.BubbleHwnd != IntPtr.Zero && NativeMethods.IsWindow(dock.BubbleHwnd))
+                NativeMethods.SetWindowPos(dock.BubbleHwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0, flags);
+            dock.AppliedTopmost = true;
+        }
+
+        if (_contextMenuOpen && _contextMenuHwnd != IntPtr.Zero && NativeMethods.IsWindow(_contextMenuHwnd))
+        {
+            NativeMethods.SetWindowPos(_contextMenuHwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0, flags);
+        }
+    }
+
     private static void ApplyWindowZOrder(IntPtr mainHwnd, IntPtr auxHwnd, bool isTopmost, ref bool? appliedTopmost)
     {
         IntPtr insertAfter = isTopmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST;
-        const uint flags = NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING;
+        const uint flags = NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE;
         NativeMethods.SetWindowPos(mainHwnd, insertAfter, 0, 0, 0, 0, flags);
         if (auxHwnd != IntPtr.Zero && NativeMethods.IsWindow(auxHwnd))
         {
@@ -1437,6 +1503,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
         IntPtr activeFullscreenMonitor,
         bool isBookmarkTopmost = true)
     {
+        _lastIsBookmarkTopmost = isBookmarkTopmost;
         if (isPaused || requests.Count == 0)
         {
             DestroyAll();
@@ -1446,9 +1513,9 @@ internal sealed class EdgeBookmarkManager : IDisposable
         var visibleRequests = new List<BookmarkRenderRequest>(requests.Count);
         foreach (var req in requests)
         {
-            if (req.TargetHwnd == IntPtr.Zero ||
-                req.Edge == DockEdge.None ||
-                (req.SlotState != BookmarkSlotState.TrayResident && !NativeMethods.IsWindow(req.TargetHwnd)))
+            if (req.Edge == DockEdge.None ||
+                (req.SlotState != BookmarkSlotState.TrayResident &&
+                 (req.TargetHwnd == IntPtr.Zero || !NativeMethods.IsWindow(req.TargetHwnd))))
             {
                 continue;
             }
@@ -1492,7 +1559,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
             }
             if (singleItems.Count > 0)
             {
-                foreach (var r in singleItems) singleWanted.Add(r.TargetHwnd);
+                foreach (var r in singleItems) singleWanted.Add(ResolveSingleEntryKey(r));
                 LayoutAndRenderSingleGroup(group.Key.MonitorHandle, group.Key.Edge, singleItems, isDark, themeAccent, bookmarkSettings, isBookmarkTopmost, nowTick);
             }
         }
@@ -1650,7 +1717,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
         int targetW = dock.IsDraggingPosition ? dock.DragPreviewW : pw;
         int targetH = dock.IsDraggingPosition ? dock.DragPreviewH : ph;
-        string slotKey = string.Join(';', ctx.Slots.Select(s => $"{s.TargetHwnd}:{s.Title}:{s.SlotState}:{s.IsActiveLocked}:{s.IsPinnedCompare}:{s.HasUnreadPulse}:{Math.Round(s.UnreadPulseIntensity, 2)}"));
+        string slotKey = string.Join(';', ctx.Slots.Select(s => $"{s.TargetHwnd}:{s.RuleId}:{s.Title}:{s.SlotState}:{s.IsActiveLocked}:{s.IsPinnedCompare}:{s.HasUnreadPulse}:{Math.Round(s.UnreadPulseIntensity, 2)}:{(s.Visual != null ? 1 : 0)}"));
         string renderKey = $"{effectiveEdge}|{targetW}x{targetH}|{Math.Round(scale, 2)}|{isDark}|{themeAccent}|{baseStyle.ColorAccentMode}|{baseStyle.ShowIcon}|{baseStyle.ShowName}|{baseStyle.Alignment}|{ctx.OpacityPercent}|{dock.HoveredSlotIndex}|{dock.DragInsertIndex}|{dock.IsDraggingPosition}|{ctx.Visual != null}|{slotKey}";
 
         if (dock.LastRenderKey != renderKey)
@@ -1666,9 +1733,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
         }
         else if (!dock.IsDraggingPosition && (dock.X != x || dock.Y != y))
         {
-            NativeMethods.SetWindowPos(
-                dock.DockHwnd, IntPtr.Zero, x, y, 0, 0,
-                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+            MoveBookmarkWindow(dock.DockHwnd, x, y, isBookmarkTopmost);
             dock.X = x;
             dock.Y = y;
         }
@@ -1679,7 +1744,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
             ApplyWindowZOrder(dock.DockHwnd, dock.BubbleHwnd, isBookmarkTopmost, ref dock.AppliedTopmost);
             dock.IsShown = true;
         }
-        else if (dock.AppliedTopmost != isBookmarkTopmost)
+        else if (dock.AppliedTopmost != isBookmarkTopmost || (isBookmarkTopmost && !IsWindowActuallyTopmost(dock.DockHwnd)))
         {
             ApplyWindowZOrder(dock.DockHwnd, dock.BubbleHwnd, isBookmarkTopmost, ref dock.AppliedTopmost);
         }
@@ -1767,8 +1832,13 @@ internal sealed class EdgeBookmarkManager : IDisposable
             NativeMethods.ShowWindow(dock.BubbleHwnd, NativeMethods.SW_SHOWNOACTIVATE);
             IntPtr insertAfter = isBookmarkTopmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST;
             NativeMethods.SetWindowPos(dock.BubbleHwnd, insertAfter, 0, 0, 0, 0,
-                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
             dock.BubbleShown = true;
+        }
+        else if (isBookmarkTopmost && !IsWindowActuallyTopmost(dock.BubbleHwnd))
+        {
+            NativeMethods.SetWindowPos(dock.BubbleHwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
         }
     }
 
@@ -1802,7 +1872,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
         for (int i = 0; i < items.Count; i++)
         {
             var req = items[i];
-            _entries.TryGetValue(req.TargetHwnd, out var existing);
+            _entries.TryGetValue(ResolveSingleEntryKey(req), out var existing);
             var visual = AppIconColorExtractor.GetVisual(
                 req.TargetHwnd,
                 req.Pid,
@@ -1930,7 +2000,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
         float expandProgress, float hoverGlow,
         bool isBookmarkTopmost)
     {
-        if (!_entries.TryGetValue(req.TargetHwnd, out var entry))
+        IntPtr entryKey = ResolveSingleEntryKey(req);
+        if (!_entries.TryGetValue(entryKey, out var entry))
         {
             IntPtr bmHwnd = CreateBookmarkWindow(isBookmarkTopmost);
             if (bmHwnd == IntPtr.Zero) return;
@@ -1942,9 +2013,10 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 TooltipHwnd = tipHwnd,
                 AppliedTopmost = isBookmarkTopmost
             };
-            _entries[req.TargetHwnd] = entry;
+            _entries[entryKey] = entry;
             s_hwndToManager[bmHwnd] = this;
         }
+        entry.TargetHwnd = req.TargetHwnd;
 
         entry.RuleId = req.RuleId;
         entry.AppName = req.AppName;
@@ -1994,9 +2066,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
         }
         else if (needMove)
         {
-            NativeMethods.SetWindowPos(
-                entry.BookmarkHwnd, IntPtr.Zero, x, y, 0, 0,
-                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+            MoveBookmarkWindow(entry.BookmarkHwnd, x, y, isBookmarkTopmost);
             entry.X = x;
             entry.Y = y;
         }
@@ -2014,7 +2084,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
             ApplyWindowZOrder(entry.BookmarkHwnd, entry.TooltipHwnd, isBookmarkTopmost, ref entry.AppliedTopmost);
             entry.IsShown = true;
         }
-        else if (entry.AppliedTopmost != isBookmarkTopmost)
+        else if (entry.AppliedTopmost != isBookmarkTopmost || (isBookmarkTopmost && !IsWindowActuallyTopmost(entry.BookmarkHwnd)))
         {
             ApplyWindowZOrder(entry.BookmarkHwnd, entry.TooltipHwnd, isBookmarkTopmost, ref entry.AppliedTopmost);
         }
@@ -2332,6 +2402,60 @@ internal sealed class EdgeBookmarkManager : IDisposable
             }
         }
         _miniDocks.Clear();
+    }
+
+    private static IntPtr ResolveSingleEntryKey(BookmarkRenderRequest req)
+    {
+        if (req.TargetHwnd != IntPtr.Zero)
+            return req.TargetHwnd;
+        string seed = !string.IsNullOrWhiteSpace(req.RuleId) ? req.RuleId : req.ProcessName;
+        int hash = StringComparer.OrdinalIgnoreCase.GetHashCode(seed ?? string.Empty);
+        long v = -((long)(uint)hash + 1L);
+        return new IntPtr(v);
+    }
+
+    public sealed record MiniDockSlotSnapshot(
+        string RuleId,
+        string ProcessName,
+        long TargetHwnd,
+        BookmarkSlotState SlotState,
+        bool HasVisual);
+
+    public sealed record MiniDockDebugSnapshot(
+        DockEdge Edge,
+        bool IsShown,
+        int Width,
+        int Height,
+        IReadOnlyList<MiniDockSlotSnapshot> Slots);
+
+    public IReadOnlyList<MiniDockDebugSnapshot> GetMiniDockDebugSnapshot()
+    {
+        var result = new List<MiniDockDebugSnapshot>(_miniDocks.Count);
+        foreach (var dock in _miniDocks.Values)
+        {
+            var slots = new List<MiniDockSlotSnapshot>(dock.CurrentSlots.Count);
+            foreach (var s in dock.CurrentSlots)
+            {
+                var visual = AppIconColorExtractor.GetVisual(
+                    s.TargetHwnd,
+                    s.Pid,
+                    s.ProcessName,
+                    string.IsNullOrWhiteSpace(s.ExePath) ? null : s.ExePath);
+                slots.Add(new MiniDockSlotSnapshot(
+                    s.RuleId,
+                    s.ProcessName,
+                    s.TargetHwnd.ToInt64(),
+                    s.SlotState,
+                    visual != null));
+            }
+            result.Add(new MiniDockDebugSnapshot(
+                dock.Key.Edge,
+                dock.IsShown,
+                dock.Width,
+                dock.Height,
+                slots));
+        }
+        return result;
     }
 
     public void Dispose()

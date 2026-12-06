@@ -627,6 +627,7 @@ public static class PersonalizationDialogs
             tglAllowOcclude.IsOn = !defGlobal.IsBookmarkTopmost;
             styleEditor.ApplyStyle(defGlobal.DefaultStyle);
             styleEditor.SetTopmostPreview(defGlobal.IsBookmarkTopmost);
+            onTopmostPreviewChanged?.Invoke(defGlobal.IsBookmarkTopmost);
         };
 
         dlg.Content = root;

@@ -2,6 +2,13 @@ using System.Runtime.InteropServices;
 
 namespace SteamEdgeHide;
 
+public enum TrayBadgeState
+{
+    None,
+    AllReadyGreen,
+    MissingAmber
+}
+
 public sealed class NativeTrayIcon : IDisposable
 {
     private const string WindowClassName = "EdgeStudio_TrayHost_Wnd";
@@ -25,10 +32,12 @@ public sealed class NativeTrayIcon : IDisposable
     private readonly NativeMethods.WndProcDelegate _wndProc;
     private IntPtr _hwnd;
     private IntPtr _hIcon;
+    private TrayBadgeState _badgeState = TrayBadgeState.None;
     private bool _isAdded;
     private string _tooltip = "EdgeStudio · 窗口贴边隐藏与置顶";
 
-    public event Action? OpenMainRequested;
+    public event Action<int, int>? LeftClickRequested;
+    public event Action? LeftDoubleClickRequested;
     public event Action<int, int>? ContextMenuRequested;
 
     public bool IsVisible => _isAdded;
@@ -132,7 +141,41 @@ public sealed class NativeTrayIcon : IDisposable
                 Marshal.GetFunctionPointerForDelegate(_wndProc));
         }
 
-        _hIcon = CreateMinimalistHighContrastIcon();
+        _hIcon = CreateMinimalistHighContrastIcon(TrayBadgeState.None);
+    }
+
+    internal bool TryGetIconRect(out NativeMethods.RECT rect)
+    {
+        rect = default;
+        if (!_isAdded || _hwnd == IntPtr.Zero) return false;
+        var id = new NativeMethods.NOTIFYICONIDENTIFIER
+        {
+            cbSize = (uint)Marshal.SizeOf<NativeMethods.NOTIFYICONIDENTIFIER>(),
+            hWnd = _hwnd,
+            uID = 1,
+            guidItem = Guid.Empty
+        };
+        return NativeMethods.Shell_NotifyIconGetRect(ref id, out rect) == 0 && rect.Width > 0 && rect.Height > 0;
+    }
+
+    public void SetBadgeState(TrayBadgeState state)
+    {
+        if (_badgeState == state) return;
+        _badgeState = state;
+        IntPtr nextIcon = CreateMinimalistHighContrastIcon(state);
+        if (nextIcon == IntPtr.Zero) return;
+
+        IntPtr prev = _hIcon;
+        _hIcon = nextIcon;
+        if (_isAdded && _hwnd != IntPtr.Zero)
+        {
+            var data = CreateBaseData(NIF_ICON);
+            Shell_NotifyIconW(NIM_MODIFY, ref data);
+        }
+        if (prev != IntPtr.Zero)
+        {
+            DestroyIcon(prev);
+        }
     }
 
     public void SetVisible(bool visible)
@@ -197,9 +240,15 @@ public sealed class NativeTrayIcon : IDisposable
         if (msg == WM_TRAYCALLBACK)
         {
             uint mouseMsg = (uint)(lParam.ToInt64() & 0xFFFF);
-            if (mouseMsg is NativeMethods.WM_LBUTTONUP or NativeMethods.WM_LBUTTONDBLCLK)
+            if (mouseMsg == NativeMethods.WM_LBUTTONUP)
             {
-                OpenMainRequested?.Invoke();
+                NativeMethods.GetCursorPos(out var pt);
+                LeftClickRequested?.Invoke(pt.X, pt.Y);
+                return IntPtr.Zero;
+            }
+            if (mouseMsg == NativeMethods.WM_LBUTTONDBLCLK)
+            {
+                LeftDoubleClickRequested?.Invoke();
                 return IntPtr.Zero;
             }
             if (mouseMsg is NativeMethods.WM_RBUTTONUP or NativeMethods.WM_CONTEXTMENU)
@@ -216,7 +265,7 @@ public sealed class NativeTrayIcon : IDisposable
     /// <summary>
     /// Procedurally renders a crisp 32x32 ARGB minimalist monochrome icon (#09090B squircle + white dock bar).
     /// </summary>
-    public static IntPtr CreateMinimalistHighContrastIcon()
+    public static IntPtr CreateMinimalistHighContrastIcon(TrayBadgeState badge = TrayBadgeState.None)
     {
         const int size = 32;
         var bih = new BITMAPINFOHEADER
@@ -261,6 +310,31 @@ public sealed class NativeTrayIcon : IDisposable
                     b = (byte)Math.Round(b + (255 - b) * whiteMix);
 
                     byte a = (byte)Math.Round(255 * cov);
+                    if (badge != TrayBadgeState.None)
+                    {
+                        float dx = (x + 0.5f) - 25.5f;
+                        float dyDot = (y + 0.5f) - 25.5f;
+                        float dist = MathF.Sqrt(dx * dx + dyDot * dyDot);
+                        float ringCov = Math.Clamp(6.2f - dist, 0f, 1f);
+                        float dotCov = Math.Clamp(4.6f - dist, 0f, 1f);
+                        if (ringCov > 0f)
+                        {
+                            byte br = badge == TrayBadgeState.AllReadyGreen ? (byte)16 : (byte)245;
+                            byte bg = badge == TrayBadgeState.AllReadyGreen ? (byte)185 : (byte)158;
+                            byte bb = badge == TrayBadgeState.AllReadyGreen ? (byte)129 : (byte)11;
+
+                            // 浅色描边环 + 状态圆点
+                            r = (byte)Math.Round(r + (248 - r) * ringCov);
+                            g = (byte)Math.Round(g + (250 - g) * ringCov);
+                            b = (byte)Math.Round(b + (252 - b) * ringCov);
+
+                            r = (byte)Math.Round(r + (br - r) * dotCov);
+                            g = (byte)Math.Round(g + (bg - g) * dotCov);
+                            b = (byte)Math.Round(b + (bb - b) * dotCov);
+                            a = Math.Max(a, (byte)Math.Round(255 * ringCov));
+                        }
+                    }
+
                     // Premultiplied ARGB
                     byte pr = (byte)(r * a / 255);
                     byte pg = (byte)(g * a / 255);
