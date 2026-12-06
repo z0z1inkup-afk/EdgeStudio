@@ -4725,6 +4725,101 @@ public sealed class EdgeHideController : IDisposable
         RuntimeStateStore.UpdateWindows(list, taskbars);
     }
 
+    public bool TryGetManagedRuleStatus(
+        BindTargetRule rule,
+        out DesktopWindowCandidate? candidate,
+        out BookmarkSlotState slotState)
+    {
+        candidate = null;
+        slotState = BookmarkSlotState.Visible;
+
+        static int SlotPriority(BookmarkSlotState st) => st switch
+        {
+            BookmarkSlotState.Hidden => 0,
+            BookmarkSlotState.Visible => 1,
+            BookmarkSlotState.Minimized => 2,
+            BookmarkSlotState.TrayResident => 3,
+            _ => 4
+        };
+
+        var matches = new List<(DockedSession Session, BookmarkSlotState EffectiveSlot, bool ValidHwnd)>();
+        foreach (var s in _sessions.Values)
+        {
+            bool ruleMatch = string.Equals(s.RuleId, rule.Id, StringComparison.Ordinal) ||
+                             string.Equals(s.ProcessName, rule.ProcessName, StringComparison.OrdinalIgnoreCase);
+            if (!ruleMatch)
+                continue;
+
+            bool validHwnd = s.HasValidHwnd && s.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(s.Hwnd);
+            bool alive = validHwnd || (s.Pid != 0 && NativeMethods.IsProcessAlive(s.Pid));
+            if (!alive)
+                continue;
+
+            BookmarkSlotState effSlot = (s.State == DockState.Hidden ||
+                                         s.State == DockState.SlidingToHidden ||
+                                         s.IsHiddenByEdgeStudio)
+                ? BookmarkSlotState.Hidden
+                : s.SlotState;
+
+            matches.Add((s, effSlot, validHwnd));
+        }
+
+        if (matches.Count == 0)
+            return false;
+
+        var best = matches
+            .OrderByDescending(m => string.Equals(m.Session.RuleId, rule.Id, StringComparison.Ordinal))
+            .ThenBy(m => SlotPriority(m.EffectiveSlot))
+            .ThenByDescending(m => m.ValidHwnd)
+            .First();
+
+        var bestSession = best.Session;
+        slotState = best.EffectiveSlot;
+
+        if (best.ValidHwnd)
+        {
+            string? exePath = !string.IsNullOrWhiteSpace(bestSession.CachedExePath)
+                ? bestSession.CachedExePath
+                : NativeMethods.GetProcessFullPath(bestSession.Pid);
+            string cls = NativeMethods.GetWindowClass(bestSession.Hwnd);
+            string title = NativeMethods.GetWindowTitle(bestSession.Hwnd);
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                title = !string.IsNullOrWhiteSpace(bestSession.LastHiddenTitle)
+                    ? bestSession.LastHiddenTitle
+                    : bestSession.DisplayName;
+            }
+
+            int width = bestSession.DockWidth;
+            int height = bestSession.DockHeight;
+            if (width <= 0 || height <= 0)
+            {
+                if (NativeMethods.GetWindowRect(bestSession.Hwnd, out var rc) && rc.Width > 0 && rc.Height > 0)
+                {
+                    width = rc.Width;
+                    height = rc.Height;
+                }
+                else
+                {
+                    width = rule.SavedWidth > 0 ? rule.SavedWidth : 800;
+                    height = rule.SavedHeight > 0 ? rule.SavedHeight : 600;
+                }
+            }
+
+            candidate = new DesktopWindowCandidate(
+                bestSession.Hwnd,
+                bestSession.Pid,
+                bestSession.ProcessName,
+                exePath,
+                cls,
+                title,
+                width,
+                height);
+        }
+
+        return true;
+    }
+
     public void Dispose()
     {
         _timer.Stop();

@@ -18,11 +18,21 @@ using WinRT.Interop;
 
 namespace SteamEdgeHide;
 
+public enum WorkspaceRunState
+{
+    Offline = 0,
+    Visible = 1,
+    DockedHidden = 2,
+    Minimized = 3,
+    TrayBackground = 4
+}
+
 public sealed class WorkspaceAppRowViewModel : INotifyPropertyChanged
 {
     private string _displayName = "";
     private string _summary = "";
     private bool _isRunning;
+    private bool _canPin;
     private bool _isEdgeEnabled;
     private Brush _statusDotBrush = null!;
     private string _statusDotTooltip = "";
@@ -59,12 +69,15 @@ public sealed class WorkspaceAppRowViewModel : INotifyPropertyChanged
     internal bool LastTrayHidden { get; set; }
     internal bool LastIsElevatedBlocked { get; set; }
     internal string LastRuleFilterSignature { get; set; } = "";
+    internal WorkspaceRunState LastRunState { get; set; } = WorkspaceRunState.Offline;
+    internal bool LastCanPin { get; set; }
     internal int LastThemeEpoch { get; set; } = -1;
     internal bool IsInitialized { get; set; }
 
     public string DisplayName { get => _displayName; set => SetField(ref _displayName, value); }
     public string Summary { get => _summary; set => SetField(ref _summary, value); }
     public bool IsRunning { get => _isRunning; set => SetField(ref _isRunning, value); }
+    public bool CanPin { get => _canPin; set => SetField(ref _canPin, value); }
     public bool IsEdgeEnabled { get => _isEdgeEnabled; set => SetField(ref _isEdgeEnabled, value); }
     public Brush StatusDotBrush { get => _statusDotBrush; set => SetField(ref _statusDotBrush, value); }
     public string StatusDotTooltip { get => _statusDotTooltip; set => SetField(ref _statusDotTooltip, value); }
@@ -560,8 +573,9 @@ public sealed partial class MainWindow : Window
 
     public void RefreshAllViews()
     {
-        var candidates = NativeMethods.EnumDesktopApplicationWindows();
-        ApplyWorkspaceRefreshOnUiThread(candidates, refreshGlobalSwitches: true);
+        var candidates = NativeMethods.EnumDesktopApplicationWindows(includeMinimized: true);
+        var runningProcs = NativeMethods.GetRunningProcessNamesSnapshot();
+        ApplyWorkspaceRefreshOnUiThread(candidates, runningProcs, refreshGlobalSwitches: true);
     }
 
     private async Task RefreshWorkspaceListAsync(bool force, bool refreshGlobalSwitches)
@@ -585,7 +599,9 @@ public sealed partial class MainWindow : Window
         _isWorkspaceRefreshInFlight = true;
         try
         {
-            var candidates = await Task.Run(NativeMethods.EnumDesktopApplicationWindows);
+            var (candidates, runningProcs) = await Task.Run(() => (
+                NativeMethods.EnumDesktopApplicationWindows(includeMinimized: true),
+                NativeMethods.GetRunningProcessNamesSnapshot()));
             if (_allowRealClose || App.Current.IsExiting)
                 return;
 
@@ -594,7 +610,7 @@ public sealed partial class MainWindow : Window
 
             if (DispatcherQueue.HasThreadAccess)
             {
-                ApplyWorkspaceRefreshOnUiThread(candidates, refreshGlobalSwitches);
+                ApplyWorkspaceRefreshOnUiThread(candidates, runningProcs, refreshGlobalSwitches);
             }
             else
             {
@@ -604,7 +620,7 @@ public sealed partial class MainWindow : Window
                         return;
                     if (!force && (!ShouldRunAutoRefresh || App.Current.IsModalDialogOpen))
                         return;
-                    ApplyWorkspaceRefreshOnUiThread(candidates, refreshGlobalSwitches);
+                    ApplyWorkspaceRefreshOnUiThread(candidates, runningProcs, refreshGlobalSwitches);
                 });
             }
         }
@@ -621,14 +637,17 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ApplyWorkspaceRefreshOnUiThread(List<DesktopWindowCandidate> candidates, bool refreshGlobalSwitches)
+    private void ApplyWorkspaceRefreshOnUiThread(
+        List<DesktopWindowCandidate> candidates,
+        HashSet<string> runningProcs,
+        bool refreshGlobalSwitches)
     {
         _lastCandidates = candidates;
         if (refreshGlobalSwitches)
         {
             RefreshGlobalSwitches();
         }
-        RefreshWorkspaceList(candidates);
+        RefreshWorkspaceList(candidates, runningProcs);
         SyncParticlePalette(candidates);
     }
 
@@ -838,19 +857,22 @@ public sealed partial class MainWindow : Window
         string ProcessName,
         BindTargetRule? Rule,
         DesktopWindowCandidate? Win,
-        bool IsRunning,
+        WorkspaceRunState RunState,
         bool IsPinned,
         int Priority,
         string SortTitle);
 
-    private void RefreshWorkspaceList(List<DesktopWindowCandidate>? candidates = null)
+    private void RefreshWorkspaceList(
+        List<DesktopWindowCandidate>? candidates = null,
+        HashSet<string>? runningProcs = null)
     {
         _suppressUiEvents = true;
         try
         {
             var cfg = App.Current.Config;
             var ctrl = App.Current.Controller;
-            candidates ??= NativeMethods.EnumDesktopApplicationWindows();
+            candidates ??= NativeMethods.EnumDesktopApplicationWindows(includeMinimized: true);
+            runningProcs ??= NativeMethods.GetRunningProcessNamesSnapshot();
 
             var existingRowMap = new Dictionary<string, WorkspaceAppRowViewModel>(
                 _workspaceRows.Count + _offlineRuleRows.Count,
@@ -868,11 +890,41 @@ public sealed partial class MainWindow : Window
             var activeEntries = new List<WorkspaceEntrySpec>();
             var offlineEntries = new List<WorkspaceEntrySpec>();
 
-            // 1. 归并已存规则与当前活动桌面窗口：仅存在桌面窗口的留在主列表，离线但开启的规则进入底部折叠条，离线关闭的静默保留
+            // 1. 归并已存规则与当前活动进程/窗口（含贴边隐藏、最小化、后台托盘常驻）
             foreach (var r in cfg.Targets)
             {
                 var matchedWin = PickBestCandidateForRule(r, candidates, ctrl);
-                bool hasVisibleWindow = matchedWin != null;
+                bool hasManaged = ctrl.TryGetManagedRuleStatus(r, out var managedWin, out var managedSlot);
+                if (matchedWin == null && managedWin != null)
+                {
+                    matchedWin = managedWin;
+                }
+
+                WorkspaceRunState runState;
+                if (hasManaged && managedSlot == BookmarkSlotState.Hidden)
+                {
+                    runState = WorkspaceRunState.DockedHidden;
+                }
+                else if ((hasManaged && managedSlot == BookmarkSlotState.Minimized) ||
+                         (matchedWin != null && NativeMethods.IsIconic(matchedWin.Hwnd)))
+                {
+                    runState = WorkspaceRunState.Minimized;
+                }
+                else if (matchedWin != null)
+                {
+                    runState = WorkspaceRunState.Visible;
+                }
+                else if ((hasManaged && managedSlot == BookmarkSlotState.TrayResident) ||
+                         runningProcs.Contains(r.ProcessName))
+                {
+                    runState = WorkspaceRunState.TrayBackground;
+                }
+                else
+                {
+                    runState = WorkspaceRunState.Offline;
+                }
+
+                bool isRunning = runState != WorkspaceRunState.Offline;
                 bool isPinned = matchedWin != null && ctrl.IsWindowPinned(matchedWin.Hwnd);
                 claimedProcs.Add(r.ProcessName);
 
@@ -891,16 +943,16 @@ public sealed partial class MainWindow : Window
                     title = ResolveRulePrimaryAppTitle(r, matchedWin);
                 }
 
-                if (hasVisibleWindow)
+                if (isRunning)
                 {
                     int priority = (r.Enabled || isPinned) ? 0 : 1;
                     activeEntries.Add(new WorkspaceEntrySpec(
-                        rowKey, r.ProcessName, r, matchedWin, true, isPinned, priority, title));
+                        rowKey, r.ProcessName, r, matchedWin, runState, isPinned, priority, title));
                 }
                 else if (r.Enabled)
                 {
                     offlineEntries.Add(new WorkspaceEntrySpec(
-                        rowKey, r.ProcessName, r, null, false, false, 2, title));
+                        rowKey, r.ProcessName, r, null, WorkspaceRunState.Offline, false, 2, title));
                 }
             }
 
@@ -917,6 +969,9 @@ public sealed partial class MainWindow : Window
                     .First();
 
                 bool isPinned = ctrl.IsWindowPinned(bestWin.Hwnd);
+                WorkspaceRunState runState = NativeMethods.IsIconic(bestWin.Hwnd)
+                    ? WorkspaceRunState.Minimized
+                    : WorkspaceRunState.Visible;
                 string rowKey = $"proc:{bestWin.ProcessName.ToLowerInvariant()}";
                 string title;
                 if (existingRowMap.TryGetValue(rowKey, out var cachedRow) &&
@@ -934,7 +989,7 @@ public sealed partial class MainWindow : Window
 
                 int priority = isPinned ? 0 : 1;
                 activeEntries.Add(new WorkspaceEntrySpec(
-                    rowKey, bestWin.ProcessName, null, bestWin, true, isPinned, priority, title));
+                    rowKey, bestWin.ProcessName, null, bestWin, runState, isPinned, priority, title));
             }
 
             int CompareEntries(WorkspaceEntrySpec a, WorkspaceEntrySpec b)
@@ -1005,7 +1060,7 @@ public sealed partial class MainWindow : Window
 
             if (existing != null)
             {
-                ApplyWorkspaceRow(existing, e.ProcessName, e.Rule, e.Win, e.IsRunning, e.IsPinned, cfg, themeEpoch, e.SortTitle);
+                ApplyWorkspaceRow(existing, e.ProcessName, e.Rule, e.Win, e.RunState, e.IsPinned, cfg, themeEpoch, e.SortTitle);
                 if (curIdx != i && i < target.Count)
                 {
                     target.Move(curIdx, i);
@@ -1014,7 +1069,7 @@ public sealed partial class MainWindow : Window
             else
             {
                 var vm = new WorkspaceAppRowViewModel { RowKey = e.RowKey };
-                ApplyWorkspaceRow(vm, e.ProcessName, e.Rule, e.Win, e.IsRunning, e.IsPinned, cfg, themeEpoch, e.SortTitle);
+                ApplyWorkspaceRow(vm, e.ProcessName, e.Rule, e.Win, e.RunState, e.IsPinned, cfg, themeEpoch, e.SortTitle);
                 if (i <= target.Count)
                     target.Insert(i, vm);
                 else
@@ -1064,18 +1119,19 @@ public sealed partial class MainWindow : Window
         string processName,
         BindTargetRule? rule,
         DesktopWindowCandidate? win,
-        bool isRunning,
+        WorkspaceRunState runState,
         bool isPinned,
         AppConfig cfg,
         int themeEpoch,
         string? cachedPrimaryTitle = null)
     {
-        bool normalizedRunning = isRunning && win != null;
+        bool isRunning = runState != WorkspaceRunState.Offline;
+        bool canPinWindow = win != null && win.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(win.Hwnd);
         bool isEdgeEnabled = rule is { Enabled: true };
         bool taskHidden = rule is { HideFromTaskbar: true };
         bool trayHidden = cfg.TrayDeepHide.Enabled &&
                           cfg.TrayDeepHide.ProcessNames.Contains(processName, StringComparer.OrdinalIgnoreCase);
-        bool elevatedBlocked = normalizedRunning && win != null && NativeMethods.IsTargetWindowElevatedBlocked(win.Hwnd);
+        bool elevatedBlocked = canPinWindow && NativeMethods.IsTargetWindowElevatedBlocked(win!.Hwnd);
 
         IntPtr winHwnd = win?.Hwnd ?? IntPtr.Zero;
         string winTitle = win?.Title ?? "";
@@ -1091,7 +1147,9 @@ public sealed partial class MainWindow : Window
             vm.LastWindowHwnd == winHwnd &&
             string.Equals(vm.ProcessName, processName, StringComparison.OrdinalIgnoreCase) &&
             ReferenceEquals(vm.Rule, rule) &&
-            vm.IsRunning == normalizedRunning &&
+            vm.IsRunning == isRunning &&
+            vm.LastRunState == runState &&
+            vm.LastCanPin == canPinWindow &&
             vm.IsEdgeEnabled == isEdgeEnabled &&
             vm.LastIsPinned == isPinned &&
             vm.LastTaskHidden == taskHidden &&
@@ -1117,17 +1175,25 @@ public sealed partial class MainWindow : Window
         string summary;
         if (rule != null)
         {
-            bool hasDistinctTitle = win != null &&
-                                    !IsWindowTitleRedundantWithAppTitle(win.Title, primaryTitle, processName);
-            summary = hasDistinctTitle
-                ? $"{win!.Title}  ·  {filterSummary}"
-                : (isRunning ? $"{processName}.exe  ·  {filterSummary}" : $"未运行  ·  {filterSummary}");
+            string suffix = string.IsNullOrWhiteSpace(filterSummary) ? $"{processName}.exe" : filterSummary;
+            summary = runState switch
+            {
+                WorkspaceRunState.DockedHidden => $"贴边隐藏中  ·  {suffix}",
+                WorkspaceRunState.Minimized => $"已最小化  ·  {suffix}",
+                WorkspaceRunState.TrayBackground => $"后台运行中  ·  {suffix}",
+                WorkspaceRunState.Offline => $"未运行  ·  {suffix}",
+                _ => (win != null && !IsWindowTitleRedundantWithAppTitle(win.Title, primaryTitle, processName))
+                    ? $"{win.Title}  ·  {suffix}"
+                    : $"{processName}.exe  ·  {suffix}"
+            };
         }
         else if (win != null)
         {
-            summary = IsWindowTitleRedundantWithAppTitle(win.Title, primaryTitle, processName)
-                ? $"{processName}.exe  ·  {win.Width}×{win.Height}"
-                : $"{win.Title}  ·  {processName}.exe · {win.Width}×{win.Height}";
+            summary = runState == WorkspaceRunState.Minimized
+                ? $"已最小化  ·  {processName}.exe · {win.Width}×{win.Height}"
+                : (IsWindowTitleRedundantWithAppTitle(win.Title, primaryTitle, processName)
+                    ? $"{processName}.exe  ·  {win.Width}×{win.Height}"
+                    : $"{win.Title}  ·  {processName}.exe · {win.Width}×{win.Height}");
         }
         else
         {
@@ -1142,14 +1208,17 @@ public sealed partial class MainWindow : Window
         bool isActive = (isEdgeEnabled && isRunning) || isPinned;
         string dotTip = elevatedBlocked
             ? "目标软件以管理员权限运行（UIPI 隔离），请以管理员身份启动 EdgeStudio 后再贴边或隐藏"
-            : (isEdgeEnabled, isPinned, isRunning) switch
+            : (runState, isEdgeEnabled, isPinned) switch
             {
-                (true, true, _) => "运行中 · 已启用贴边隐藏且钉在最前端",
-                (true, false, true) => "运行中 · 已启用贴边隐藏",
-                (true, false, false) => "未运行 · 已启用贴边规则，启动后自动接管",
-                (false, true, _) => "运行中 · 已钉在最前端",
-                (false, false, true) => "运行中 · 未启用贴边或置顶",
-                _ => "未运行 · 规则开关已关闭"
+                (WorkspaceRunState.Offline, true, _) => "未运行 · 已启用贴边规则，启动后自动接管",
+                (WorkspaceRunState.Offline, false, _) => "未运行 · 规则开关已关闭",
+                (_, true, true) => "运行中 · 已启用贴边隐藏且钉在最前端",
+                (WorkspaceRunState.DockedHidden, true, false) => "运行中 · 当前正贴边隐藏在屏幕边缘",
+                (WorkspaceRunState.Minimized, true, false) => "运行中 · 窗口已最小化并保持书签常驻",
+                (WorkspaceRunState.TrayBackground, true, false) => "运行中 · 当前在后台或系统托盘运行",
+                (_, true, false) => "运行中 · 已启用贴边隐藏",
+                (_, false, true) => "运行中 · 已钉在最前端",
+                _ => "运行中 · 未启用贴边或置顶"
             };
 
         vm.ProcessName = processName;
@@ -1157,9 +1226,10 @@ public sealed partial class MainWindow : Window
         vm.PrimaryWindow = win;
         vm.DisplayName = primaryTitle;
         vm.Summary = summary;
-        vm.IsRunning = normalizedRunning;
+        vm.IsRunning = isRunning;
+        vm.CanPin = canPinWindow;
         vm.LastIsElevatedBlocked = elevatedBlocked;
-        vm.RowOpacity = normalizedRunning ? 1.0 : 0.65;
+        vm.RowOpacity = isRunning ? 1.0 : 0.65;
         vm.HasRule = rule != null;
         vm.DeleteIconForeground = rule != null
             ? ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122))
@@ -1174,11 +1244,13 @@ public sealed partial class MainWindow : Window
         vm.PinBtnBackground = new SolidColorBrush(Colors.Transparent);
         vm.PinBtnForeground = isPinned
             ? accentBrush
-            : (normalizedRunning ? s_textInkBrush : ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170)));
+            : (canPinWindow ? s_textInkBrush : ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170)));
         vm.PinBtnBorder = new SolidColorBrush(Colors.Transparent);
-        vm.PinTooltip = !normalizedRunning
+        vm.PinTooltip = !isRunning
             ? "软件未运行（启动后可置顶）"
-            : (isPinned ? "已钉在最前端，点击取消置顶" : "点击将窗口钉在最前端");
+            : (!canPinWindow
+                ? "软件正在后台运行（展开窗口后可置顶）"
+                : (isPinned ? "已钉在最前端，点击取消置顶" : "点击将窗口钉在最前端"));
 
         vm.HideIconBtnBackground = new SolidColorBrush(Colors.Transparent);
         vm.HideIconBtnForeground = anyIconHidden ? accentBrush : s_textInkBrush;
@@ -1205,6 +1277,8 @@ public sealed partial class MainWindow : Window
         vm.LastTaskHidden = taskHidden;
         vm.LastTrayHidden = trayHidden;
         vm.LastRuleFilterSignature = filterSummary;
+        vm.LastRunState = runState;
+        vm.LastCanPin = canPinWindow;
         vm.LastThemeEpoch = themeEpoch;
         vm.IsInitialized = true;
     }
@@ -1467,10 +1541,12 @@ public sealed partial class MainWindow : Window
             });
         }
 
-        var liveCandidates = NativeMethods.EnumDesktopApplicationWindows();
+        var liveCandidates = NativeMethods.EnumDesktopApplicationWindows(includeMinimized: true);
+        var runningProcs = NativeMethods.GetRunningProcessNamesSnapshot();
         bool hasVisibleWindow = liveCandidates.Any(c =>
             string.Equals(c.ProcessName, procName, StringComparison.OrdinalIgnoreCase));
-        if (!hasVisibleWindow)
+        bool isRunningInBg = runningProcs.Contains(procName);
+        if (!hasVisibleWindow && !isRunningInBg)
         {
             _offlineExpanded = true;
         }
@@ -1495,7 +1571,10 @@ public sealed partial class MainWindow : Window
 
     private void OnPinRowClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is WorkspaceAppRowViewModel row && row.PrimaryWindow != null)
+        if (sender is Button btn && btn.Tag is WorkspaceAppRowViewModel row &&
+            row.PrimaryWindow != null &&
+            row.PrimaryWindow.Hwnd != IntPtr.Zero &&
+            NativeMethods.IsWindow(row.PrimaryWindow.Hwnd))
         {
             App.Current.Controller.TogglePinWindow(row.PrimaryWindow.Hwnd);
             RefreshAllViews();

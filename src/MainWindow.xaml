@@ -679,7 +679,7 @@
                                                 <Button
                                                     Style="{StaticResource GhostIconButtonStyle}"
                                                     Opacity="{Binding PinGhostOpacity}"
-                                                    IsEnabled="{Binding IsRunning}"
+                                                    IsEnabled="{Binding CanPin}"
                                                     Foreground="{Binding PinBtnForeground}"
                                                     Tag="{Binding}"
                                                     CommandParameter="Pin"

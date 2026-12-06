@@ -4,6 +4,16 @@
 
 ---
 
+## [v3.4.1] - 2026-12-06
+
+### 🐛 问题修复
+- **修复运行中软件在主工作台被误显示为「未运行」的问题**（`src/NativeMethods.cs`、`src/EdgeHideController.cs`、`src/MainWindow.xaml.cs`、`src/MainWindow.xaml`）
+  - 扩展 `EnumDesktopApplicationWindows(includeMinimized: true)`，结合 `GetWindowPlacement` 的 `rcNormalPosition` 准确识别处于最小化态的桌面窗口；
+  - 新增 `EdgeHideController.TryGetManagedRuleStatus()` 与后台 `GetRunningProcessNamesSnapshot()` 校验，将正处于 **贴边隐藏中**（挂在 MiniDock 上）、**已最小化** 或 **后台 / 系统托盘运行中** 的已配置软件全部准确保留在主列表中；
+  - 新增 `WorkspaceRunState` 五态细分与精准状态文案（「贴边隐藏中 / 已最小化 / 后台运行中 / 未运行」），并新增 `CanPin` 属性独立控制置顶按钮可用性，仅在真正拥有有效窗口句柄时允许置顶操作。
+
+---
+
 ## [v3.4.0] - 2026-12-06
 
 ### ✨ 二级托盘区（隐身托盘收纳盒）完整上线

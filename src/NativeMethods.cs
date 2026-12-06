@@ -234,6 +234,17 @@ internal static class NativeMethods
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    public struct WINDOWPLACEMENT
+    {
+        public int length;
+        public int flags;
+        public int showCmd;
+        public POINT ptMinPosition;
+        public POINT ptMaxPosition;
+        public RECT rcNormalPosition;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     public struct MINMAXINFO
     {
         public POINT ptReserved;
@@ -517,6 +528,9 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT lpwndpl);
 
     [DllImport("user32.dll")]
     public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
@@ -1152,14 +1166,18 @@ internal static class NativeMethods
         }
     }
 
-    public static List<DesktopWindowCandidate> EnumDesktopApplicationWindows()
+    public static List<DesktopWindowCandidate> EnumDesktopApplicationWindows(bool includeMinimized = false)
     {
         var results = new List<DesktopWindowCandidate>();
         uint selfPid = (uint)Environment.ProcessId;
 
         EnumWindows((hWnd, _) =>
         {
-            if (!IsWindowVisible(hWnd) || IsIconic(hWnd))
+            if (!IsWindowVisible(hWnd))
+                return true;
+
+            bool isMinimized = IsIconic(hWnd);
+            if (isMinimized && !includeMinimized)
                 return true;
 
             int exStyle = GetWindowLong(hWnd, GWL_EXSTYLE);
@@ -1178,7 +1196,20 @@ internal static class NativeMethods
             if (string.IsNullOrWhiteSpace(title))
                 return true;
 
-            if (!GetWindowRect(hWnd, out var rect) || rect.Width < 100 || rect.Height < 80)
+            RECT rect;
+            if (isMinimized)
+            {
+                var wp = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+                if (!GetWindowPlacement(hWnd, ref wp))
+                    return true;
+                rect = wp.rcNormalPosition;
+            }
+            else if (!GetWindowRect(hWnd, out rect))
+            {
+                return true;
+            }
+
+            if (rect.Width < 100 || rect.Height < 80)
                 return true;
 
             GetWindowThreadProcessId(hWnd, out uint pid);
@@ -1206,6 +1237,43 @@ internal static class NativeMethods
         }, IntPtr.Zero);
 
         return results;
+    }
+
+    public static HashSet<string> GetRunningProcessNamesSnapshot()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int selfPid = Environment.ProcessId;
+        System.Diagnostics.Process[] procs;
+        try
+        {
+            procs = System.Diagnostics.Process.GetProcesses();
+        }
+        catch
+        {
+            return names;
+        }
+
+        foreach (var p in procs)
+        {
+            try
+            {
+                if (p.Id == selfPid || p.Id == 0)
+                    continue;
+                if (!string.IsNullOrWhiteSpace(p.ProcessName))
+                {
+                    names.Add(p.ProcessName);
+                }
+            }
+            catch
+            {
+                // Ignore transient/protected processes
+            }
+            finally
+            {
+                p.Dispose();
+            }
+        }
+        return names;
     }
 
     public static bool TryGetVisibleWindowFrameBounds(IntPtr hWnd, out RECT bounds)
