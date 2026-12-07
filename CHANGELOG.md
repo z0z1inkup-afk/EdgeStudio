@@ -4,6 +4,16 @@
 
 ---
 
+## [v3.4.3] - 2026-12-07
+
+### 🐛 问题修复
+- **修复应用内在线自更新报「`app` 处的项正在使用中」导致自动回滚的问题**（`src/UpdateService.cs`）
+  - 启动 `powershell.exe` 执行 `apply_update.ps1` 时显式指定 `WorkingDirectory = UpdatesRootDir`（`%LocalAppData%\EdgeStudio\updates`），不再继承 `...\EdgeStudio\app` 工作目录，根除更新脚本自身锁定 `app` 文件夹的问题；
+  - 在 `apply_update.ps1` 顶部主动执行 `Set-Location -LiteralPath $env:TEMP` 双重保险释放句柄，并为 `Move-Item` 备份旧 `app` 目录增加最多 15 次（`300ms` 间隔）短暂占用重试机制；
+  - **升级提示**：`v3.4.2` 及更早版本因运行旧版自更新器仍会触发目录占用回滚，本次请手动下载 `v3.4.3` 免安装压缩包解压覆盖升级（不影响 `%LocalAppData%\EdgeStudio\config.json` 个人配置）；升级至 `v3.4.3` 后，后续所有新版本均可正常使用应用内一键自更新。
+
+---
+
 ## [v3.4.2] - 2026-12-07
 
 ### 🐛 问题修复

@@ -752,6 +752,7 @@ public sealed class UpdateService
             {
                 FileName = "powershell.exe",
                 Arguments = args.ToString(),
+                WorkingDirectory = UpdatesRootDir,
                 UseShellExecute = requiresElevation,
                 CreateNoWindow = !requiresElevation,
                 WindowStyle = ProcessWindowStyle.Hidden
@@ -790,6 +791,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# 立刻切换工作目录离开安装目录，避免脚本进程自身占用 $InstallDir\app 句柄导致 Move-Item 失败
+try { Set-Location -LiteralPath $env:TEMP } catch {}
 
 # 1. 等待旧版本主进程完全退出（最长 20 秒）
 for ($i = 0; $i -lt 80; $i++) {
@@ -839,7 +843,20 @@ if (Test-Path -LiteralPath $launcherBak) { Remove-Item -LiteralPath $launcherBak
 
 try {
     if (Test-Path -LiteralPath $appDir) {
-        Move-Item -LiteralPath $appDir -Destination $appBak -Force
+        $moved = $false
+        $lastMoveErr = $null
+        for ($retry = 0; $retry -lt 15; $retry++) {
+            try {
+                Move-Item -LiteralPath $appDir -Destination $appBak -Force
+                $moved = $true
+                break
+            }
+            catch {
+                $lastMoveErr = $_
+                Start-Sleep -Milliseconds 300
+            }
+        }
+        if (-not $moved) { throw $lastMoveErr }
     }
     if (Test-Path -LiteralPath $launcher) {
         Copy-Item -LiteralPath $launcher -Destination $launcherBak -Force
