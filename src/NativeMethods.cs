@@ -371,6 +371,9 @@ internal static class NativeMethods
     public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
     [DllImport("user32.dll")]
+    public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
     public static extern bool IsWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -846,7 +849,7 @@ internal static class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
 
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")]
     public static extern bool QueryFullProcessImageName(
         IntPtr hProcess,
         uint dwFlags,
@@ -978,7 +981,7 @@ internal static class NativeMethods
         if (hProc == IntPtr.Zero) return null;
         try
         {
-            var sb = new StringBuilder(512);
+            var sb = new StringBuilder(1024);
             int size = sb.Capacity;
             return QueryFullProcessImageName(hProc, 0, sb, ref size) && size > 0
                 ? sb.ToString(0, size)

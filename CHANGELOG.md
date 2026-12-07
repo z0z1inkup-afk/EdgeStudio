@@ -4,6 +4,17 @@
 
 ---
 
+## [v3.4.4] - 2026-12-07
+
+### 🐛 问题修复
+- **修复 Windows 11 (22H2+) 下微星小飞机（`MSIAfterburner.exe`）等传统 MFC / 动态句柄 `uID` / 管理员提权软件在「隐藏系统托盘」中无法扫描与隐藏的问题**（`src/NativeMethods.cs`、`src/SystemTrayManager.cs`、`src/Win11TrayEnumerator.cs`）
+  - 升级 `ProbeIconExists` 优先使用纯只读、零副作用的 `Shell_NotifyIconGetRect`（拆分 `ProbeIconExistsReadOnly`），未命中时再由 `Shell_NotifyIconW` 兜底；为隐藏/恢复失败补充 `SetLastError` 与 High IL 提权拒绝诊断日志（`%LocalAppData%\EdgeStudio\tray_diag.log`）；
+  - 针对 `MSIAfterburner.exe`、`RTSS.exe` 等将动态窗口句柄作为托盘 `uID`（`nid.uID == (uint)hwnd`）的经典 MFC 软件，在 `ProbeProcessIcons` 中新增 `(uint)hwnd` 探测，并将 `CommonProbeUIds` 扩展至 `0..32` 与经典 MFC 资源 ID（含 `IDR_MAINFRAME = 128` 及 `128..135, 1024..5000`）；
+  - 新增第一轮未命中注册表项的 `EnumChildWindows` 子窗口定向回退、第二轮 UIA 反查合并注册表非 GUID `UID` 与去空格/符号规范化名称匹配（解决 `"MSI Afterburner"` 与 `"MSIAfterburner"` 空格差异），以及第三轮纯只读 `Shell_NotifyIconGetRect` 轻量化兜底扫描，同时完整保留 `v3.4.2` Google 云端硬盘等 `NIF_GUID` 软件防重复枚举逻辑与 Win10 枚举链路；
+  - 加固 `GetProcessFullPath`（显式 `QueryFullProcessImageNameW` 与 `1024` 字符缓冲）、`ResolveProcessName` 进程句柄释放及空 `ExePath` 注册表回填。
+
+---
+
 ## [v3.4.3] - 2026-12-07
 
 ### 🐛 问题修复

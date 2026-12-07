@@ -8,7 +8,7 @@ namespace SteamEdgeHide;
 /// Windows 11 (22H2+ Build &gt;= 22621) 系统托盘图标枚举器：
 /// 1. 严格遵循 WinUI 3 / .NET 10 COM 红线，通过原生 VTable 调用 IUIAutomation 遍历 XAML 任务栏外显区与折叠区；
 /// 2. 结合 HKCU\Control Panel\NotifyIconSettings、运行中进程顶层及 HWND_MESSAGE 窗口枚举定位候选句柄与 uID；
-/// 3. 使用无损 Shell_NotifyIconW(NIM_MODIFY, NIF_STATE, dwState=0, dwStateMask=NIS_HIDDEN) 精准锁定有效 (hWnd, uID)。
+/// 3. 优先使用纯只读的 Shell_NotifyIconGetRect（零副作用）探测，未命中时再以 Shell_NotifyIconW(NIM_MODIFY, NIF_STATE, dwState=0, dwStateMask=NIS_HIDDEN) 兜底锁定有效 (hWnd, uID)。
 /// </summary>
 public sealed class Win11TrayEnumerator : ITrayIconEnumerator
 {
@@ -19,12 +19,19 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
     private const int CoENotInitialized = unchecked((int)0x800401F0);
     private static readonly IntPtr HwndMessage = new(-3);
 
-    // 高频 Tray uID 探测集（优先尝试注册表读取的精确 UID，未命中时再扫描常用值）
+    // 高频 Tray uID 探测集（优先尝试注册表读取的精确 UID，未命中时再扫描常用值，含经典 MFC IDR_MAINFRAME=128 及传感器监控递增值 0..32）
     private static readonly uint[] CommonProbeUIds =
     [
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
-        16, 32, 64, 100, 101, 102, 200, 1000, 1001
+        11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+        21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+        64, 100, 101, 102,
+        128, 129, 130, 131, 132, 133, 134, 135,
+        200, 1000, 1001, 1024, 1025, 1026,
+        2000, 3000, 4096, 5000
     ];
+
+    private static readonly uint[] ReadOnlyFallbackUIds = [0, 1, 128];
 
     private sealed record UiaTrayButton(string Name, string AutomationId, bool InOverflow);
 
@@ -90,6 +97,29 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
 
         // 2. 读取 Win11 NotifyIconSettings 与当前存活进程的窗口集合（含顶层与 HWND_MESSAGE 消息窗口）
         List<RegistryTrayMeta> regEntries = ReadNotifyIconSettings();
+        var regNonGuidUIdsByProc = new Dictionary<string, List<uint>>(StringComparer.OrdinalIgnoreCase);
+        var regExePathByProc = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in regEntries)
+        {
+            if (r.GuidItem == Guid.Empty && r.UId.HasValue)
+            {
+                if (!regNonGuidUIdsByProc.TryGetValue(r.ProcessName, out var uidList))
+                {
+                    uidList = [];
+                    regNonGuidUIdsByProc[r.ProcessName] = uidList;
+                }
+                if (!uidList.Contains(r.UId.Value))
+                    uidList.Add(r.UId.Value);
+            }
+
+            if (!regExePathByProc.ContainsKey(r.ProcessName) &&
+                !string.IsNullOrWhiteSpace(r.ExePath) &&
+                File.Exists(r.ExePath))
+            {
+                regExePathByProc[r.ProcessName] = r.ExePath;
+            }
+        }
+
         Dictionary<uint, ProcessWindowGroup> procGroups = CollectRunningProcessWindows(processFilter);
         if (procGroups.Count == 0)
             return results;
@@ -171,6 +201,32 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                     guidToRegUIds,
                     skipCommonProbeIfGuidHit: allRegHaveGuid,
                     nonGuidRegUIds: nonGuidRegUIds);
+
+                if (foundHits.Count == 0 &&
+                    !(allRegHaveGuid && candidateGuids.Count > 0 && candidateGuids.All(matchedGuids.Contains)))
+                {
+                    List<IntPtr> childHwnds = CollectChildWindowsForGroup(pGroup, maxNewHwnds: 256);
+                    if (childHwnds.Count > 0)
+                    {
+                        pGroup.Hwnds.AddRange(childHwnds);
+                        foundHits = ProbeProcessIcons(
+                            pGroup,
+                            candidateUIds,
+                            candidateGuids,
+                            matchedKeys,
+                            matchedGuids,
+                            guidToRegUIds,
+                            skipCommonProbeIfGuidHit: allRegHaveGuid,
+                            nonGuidRegUIds: nonGuidRegUIds,
+                            targetHwnds: childHwnds);
+                    }
+                }
+
+                string effectiveExePath = !string.IsNullOrWhiteSpace(pGroup.ExePath)
+                    ? pGroup.ExePath
+                    : (group.Select(r => r.ExePath).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p))
+                        ?? (regExePathByProc.TryGetValue(pGroup.ProcessName, out var fallbackRegExe) ? fallbackRegExe : ""));
+
                 foreach (var (hwnd, uid, guid) in foundHits)
                 {
                     matchedKeys.Add((hwnd.ToInt64(), uid));
@@ -200,7 +256,8 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                     byte[]? bgra = null;
                     if (withIcons)
                     {
-                        if (!SystemTrayManager.TryGetExeIconPixels(pGroup.ExePath, out iw, out ih, out bgra))
+                        if (string.IsNullOrWhiteSpace(effectiveExePath) ||
+                            !SystemTrayManager.TryGetExeIconPixels(effectiveExePath, out iw, out ih, out bgra))
                         {
                             SystemTrayManager.TryGetIconPixels(IntPtr.Zero, pGroup.Pid, out iw, out ih, out bgra);
                         }
@@ -221,7 +278,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                         IconWidth = iw,
                         IconHeight = ih,
                         IconBgra = bgra,
-                        ExePath = pGroup.ExePath
+                        ExePath = effectiveExePath
                     });
                 }
             }
@@ -236,18 +293,38 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
             var rankedProcs = RankProcessesForUiaName(btn.Name, procGroups.Values);
             foreach (var pGroup in rankedProcs.Take(3))
             {
-                var foundHits = ProbeProcessIcons(pGroup, CommonProbeUIds, [], matchedKeys, matchedGuids, stopAtFirstHit: true);
+                IReadOnlyList<uint> secondRoundUIds = CommonProbeUIds;
+                if (regNonGuidUIdsByProc.TryGetValue(pGroup.ProcessName, out var regUIds) && regUIds.Count > 0)
+                {
+                    var merged = new List<uint>(regUIds.Count + CommonProbeUIds.Length);
+                    foreach (uint u in regUIds)
+                    {
+                        if (!merged.Contains(u)) merged.Add(u);
+                    }
+                    foreach (uint u in CommonProbeUIds)
+                    {
+                        if (!merged.Contains(u)) merged.Add(u);
+                    }
+                    secondRoundUIds = merged;
+                }
+
+                var foundHits = ProbeProcessIcons(pGroup, secondRoundUIds, [], matchedKeys, matchedGuids, stopAtFirstHit: true);
                 if (foundHits.Count == 0) continue;
 
                 var (hwnd, uid, guid) = foundHits[0];
                 matchedKeys.Add((hwnd.ToInt64(), uid));
                 usedUiaIndices.Add(i);
 
+                string effectiveExePath = !string.IsNullOrWhiteSpace(pGroup.ExePath)
+                    ? pGroup.ExePath
+                    : (regExePathByProc.TryGetValue(pGroup.ProcessName, out var regExe) ? regExe : "");
+
                 int iw = 0, ih = 0;
                 byte[]? bgra = null;
                 if (withIcons)
                 {
-                    if (!SystemTrayManager.TryGetExeIconPixels(pGroup.ExePath, out iw, out ih, out bgra))
+                    if (string.IsNullOrWhiteSpace(effectiveExePath) ||
+                        !SystemTrayManager.TryGetExeIconPixels(effectiveExePath, out iw, out ih, out bgra))
                     {
                         SystemTrayManager.TryGetIconPixels(IntPtr.Zero, pGroup.Pid, out iw, out ih, out bgra);
                     }
@@ -268,9 +345,83 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                     IconWidth = iw,
                     IconHeight = ih,
                     IconBgra = bgra,
-                    ExePath = pGroup.ExePath
+                    ExePath = effectiveExePath
                 });
                 break;
+            }
+        }
+
+        // 6. 第三轮：纯只读 Shell_NotifyIconGetRect 轻量化兜底（覆盖注册表缺失/旧 HWND UID 失效且折叠区未展开的进程，如 nid.uID == (uint)hwnd）
+        var foundProcs = new HashSet<string>(results.Select(r => r.ProcessName), StringComparer.OrdinalIgnoreCase);
+        foreach (var pGroup in procGroups.Values)
+        {
+            if (foundProcs.Contains(pGroup.ProcessName))
+                continue;
+
+            var foundHits = ProbeProcessIcons(
+                pGroup,
+                ReadOnlyFallbackUIds,
+                [],
+                matchedKeys,
+                matchedGuids,
+                stopAtFirstHit: false,
+                readOnlyProbeOnly: true,
+                probeHwndAsUId: true);
+            if (foundHits.Count == 0) continue;
+
+            foundProcs.Add(pGroup.ProcessName);
+            string effectiveExePath = !string.IsNullOrWhiteSpace(pGroup.ExePath)
+                ? pGroup.ExePath
+                : (regExePathByProc.TryGetValue(pGroup.ProcessName, out var regExe) ? regExe : "");
+
+            foreach (var (hwnd, uid, guid) in foundHits)
+            {
+                matchedKeys.Add((hwnd.ToInt64(), uid));
+
+                int uiaIdx = FindBestMatchingUiaIndex(uiaButtons, usedUiaIndices, pGroup, null);
+                string display;
+                bool inOverflow = true;
+                if (uiaIdx >= 0)
+                {
+                    usedUiaIndices.Add(uiaIdx);
+                    display = uiaButtons[uiaIdx].Name;
+                    inOverflow = uiaButtons[uiaIdx].InOverflow;
+                }
+                else
+                {
+                    display = !string.IsNullOrWhiteSpace(pGroup.FileDescription)
+                        ? pGroup.FileDescription
+                        : pGroup.ProcessName;
+                }
+
+                int iw = 0, ih = 0;
+                byte[]? bgra = null;
+                if (withIcons)
+                {
+                    if (string.IsNullOrWhiteSpace(effectiveExePath) ||
+                        !SystemTrayManager.TryGetExeIconPixels(effectiveExePath, out iw, out ih, out bgra))
+                    {
+                        SystemTrayManager.TryGetIconPixels(IntPtr.Zero, pGroup.Pid, out iw, out ih, out bgra);
+                    }
+                }
+
+                results.Add(new TrayIconInfo
+                {
+                    ProcessName = pGroup.ProcessName,
+                    DisplayText = CleanTip(display, pGroup.ProcessName),
+                    Pid = pGroup.Pid,
+                    OwnerHwnd = hwnd,
+                    UId = uid,
+                    CommandId = 0,
+                    Toolbar = IntPtr.Zero,
+                    GuidItem = guid,
+                    InOverflow = inOverflow,
+                    IsHidden = false,
+                    IconWidth = iw,
+                    IconHeight = ih,
+                    IconBgra = bgra,
+                    ExePath = effectiveExePath
+                });
             }
         }
 
@@ -286,9 +437,13 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
         Dictionary<Guid, List<uint>>? guidToRegUIds = null,
         bool skipCommonProbeIfGuidHit = false,
         IReadOnlyList<uint>? nonGuidRegUIds = null,
-        bool stopAtFirstHit = false)
+        bool stopAtFirstHit = false,
+        IReadOnlyList<IntPtr>? targetHwnds = null,
+        bool readOnlyProbeOnly = false,
+        bool probeHwndAsUId = true)
     {
         var hits = new List<(IntPtr Hwnd, uint UId, Guid GuidItem)>();
+        IReadOnlyList<IntPtr> hwnds = targetHwnds ?? pGroup.Hwnds;
 
         // 1. 优先按 GuidItem 为外层探测：Shell_NotifyIconW(NIF_GUID) 按 guidItem 全局匹配并忽略具体 hwnd，
         // 同一 guidItem 全局最多只能命中 1 个有效窗口，命中后立即 break 跳出窗口循环，防止多窗口重复计数。
@@ -298,13 +453,16 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                 continue;
 
             uint syntheticUid = (uint)guid.GetHashCode();
-            foreach (IntPtr hwnd in pGroup.Hwnds)
+            foreach (IntPtr hwnd in hwnds)
             {
                 if (!NativeMethods.IsWindow(hwnd)) continue;
                 if (alreadyMatched.Contains((hwnd.ToInt64(), syntheticUid)))
                     continue;
 
-                if (SystemTrayManager.ProbeIconExists(hwnd, 0, guid))
+                bool exists = readOnlyProbeOnly
+                    ? SystemTrayManager.ProbeIconExistsReadOnly(hwnd, 0, guid)
+                    : SystemTrayManager.ProbeIconExists(hwnd, 0, guid);
+                if (exists)
                 {
                     matchedGuids.Add(guid);
                     alreadyMatched.Add((hwnd.ToInt64(), syntheticUid));
@@ -322,17 +480,42 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
             }
         }
 
-        // 2. 若该进程在注册表中的条目全部为 GUID 图标且已命中，则仅补充探测非 GUID 注册表 UID（跳过盲扫 CommonProbeUIds）
+        // 2. 若该进程在注册表中的条目全部为 GUID 图标且已全部命中（含已隐藏去重跳过），则不再探测普通 uID
+        if (skipCommonProbeIfGuidHit &&
+            candidateGuids.Count > 0 &&
+            candidateGuids.All(matchedGuids.Contains) &&
+            (nonGuidRegUIds == null || nonGuidRegUIds.Count == 0))
+        {
+            return hits;
+        }
+
         IReadOnlyList<uint> uidsToProbe = (skipCommonProbeIfGuidHit && hits.Count > 0)
             ? (nonGuidRegUIds ?? [])
             : candidateUIds;
 
-        if (uidsToProbe.Count == 0)
+        if (uidsToProbe.Count == 0 && !probeHwndAsUId)
             return hits;
 
-        foreach (IntPtr hwnd in pGroup.Hwnds)
+        foreach (IntPtr hwnd in hwnds)
         {
             if (!NativeMethods.IsWindow(hwnd)) continue;
+
+            if (probeHwndAsUId)
+            {
+                uint hwndAsUid = unchecked((uint)hwnd.ToInt64());
+                if (hwndAsUid != 0 && !alreadyMatched.Contains((hwnd.ToInt64(), hwndAsUid)))
+                {
+                    bool exists = readOnlyProbeOnly
+                        ? SystemTrayManager.ProbeIconExistsReadOnly(hwnd, hwndAsUid)
+                        : SystemTrayManager.ProbeIconExists(hwnd, hwndAsUid);
+                    if (exists)
+                    {
+                        alreadyMatched.Add((hwnd.ToInt64(), hwndAsUid));
+                        hits.Add((hwnd, hwndAsUid, Guid.Empty));
+                        if (stopAtFirstHit) return hits;
+                    }
+                }
+            }
 
             foreach (uint uid in uidsToProbe)
             {
@@ -341,7 +524,10 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                     continue;
                 }
 
-                if (SystemTrayManager.ProbeIconExists(hwnd, uid))
+                bool exists = readOnlyProbeOnly
+                    ? SystemTrayManager.ProbeIconExistsReadOnly(hwnd, uid)
+                    : SystemTrayManager.ProbeIconExists(hwnd, uid);
+                if (exists)
                 {
                     alreadyMatched.Add((hwnd.ToInt64(), uid));
                     hits.Add((hwnd, uid, Guid.Empty));
@@ -351,6 +537,44 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
         }
 
         return hits;
+    }
+
+    private static List<IntPtr> CollectChildWindowsForGroup(ProcessWindowGroup pGroup, int maxNewHwnds = 256)
+    {
+        var childHwnds = new List<IntPtr>();
+        if (pGroup.Hwnds.Count == 0 || maxNewHwnds <= 0)
+            return childHwnds;
+
+        var existing = new HashSet<IntPtr>(pGroup.Hwnds);
+        var added = new HashSet<IntPtr>();
+        var parentSnapshot = pGroup.Hwnds.ToArray();
+
+        foreach (IntPtr parentHwnd in parentSnapshot)
+        {
+            if (childHwnds.Count >= maxNewHwnds)
+                break;
+            if (parentHwnd == IntPtr.Zero || !NativeMethods.IsWindow(parentHwnd))
+                continue;
+
+            NativeMethods.EnumChildWindows(parentHwnd, (child, _) =>
+            {
+                if (child == IntPtr.Zero || !NativeMethods.IsWindow(child))
+                    return true;
+                NativeMethods.GetWindowThreadProcessId(child, out uint childPid);
+                if (childPid != pGroup.Pid)
+                    return true;
+
+                if (!existing.Contains(child) && added.Add(child))
+                {
+                    childHwnds.Add(child);
+                    if (childHwnds.Count >= maxNewHwnds)
+                        return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
+
+        return childHwnds;
     }
 
     private static int FindBestMatchingUiaIndex(
@@ -418,7 +642,34 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
              pGroup.MainTitle.Contains(uiaName, StringComparison.OrdinalIgnoreCase)))
             return 3;
 
+        string compactUia = CompactToken(uiaName);
+        if (compactUia.Length >= 3)
+        {
+            string compactDesc = CompactToken(pGroup.FileDescription);
+            if (compactDesc.Length >= 3 &&
+                (compactUia.Contains(compactDesc, StringComparison.OrdinalIgnoreCase) ||
+                 compactDesc.Contains(compactUia, StringComparison.OrdinalIgnoreCase)))
+                return 6;
+
+            string compactProd = CompactToken(pGroup.ProductName);
+            if (compactProd.Length >= 3 &&
+                (compactUia.Contains(compactProd, StringComparison.OrdinalIgnoreCase) ||
+                 compactProd.Contains(compactUia, StringComparison.OrdinalIgnoreCase)))
+                return 5;
+
+            string compactProc = CompactToken(pGroup.ProcessName);
+            if (compactProc.Length >= 3 &&
+                compactUia.Contains(compactProc, StringComparison.OrdinalIgnoreCase))
+                return 4;
+        }
+
         return 0;
+    }
+
+    private static string CompactToken(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        return new string(text.Where(c => !char.IsWhiteSpace(c) && c is not ('-' or '_' or '.')).ToArray());
     }
 
     private static string CleanTip(string raw, string fallbackProc)
