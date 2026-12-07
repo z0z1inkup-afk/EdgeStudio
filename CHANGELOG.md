@@ -4,6 +4,26 @@
 
 ---
 
+## [v3.4.2] - 2026-12-07
+
+### 🐛 问题修复
+- **修复 Windows 11 系统托盘收纳重复图标与计数异常**（`src/Win11TrayEnumerator.cs`、`src/SystemTrayManager.cs`）
+  - 针对使用 `NIF_GUID` 注册托盘图标的软件（如 Google 云端硬盘 `GoogleDriveFS.exe`），重构 `ProbeProcessIcons` 为以 `GuidItem` 外层循环探测并引入跨窗口/跨进程 `matchedGuids` 集合，单个 `GuidItem` 命中首个有效窗口即停止，彻底解决同一图标被进程内多个窗口重复匹配显示多个图标与错误计数的问题；
+  - 在 `SystemTrayManager` 的隐藏写入、快照读取与二级托盘区输出层增加 `GuidItem` + `(OwnerHwnd, UId)` 双重去重与单图标临时放出/收回回退匹配。
+- **修复「软件个性化与外观中心」材质切换无变化与底部圆角被截断的问题**（`src/ThemeManager.cs`、`src/PersonalizationDialogs.cs`、`src/UIEffects/SettingsUiKit.cs`、`src/App.xaml(.cs)`、`src/MainWindow.xaml.cs`、`src/TrayFlyoutWindow.xaml.cs`、`src/SecondaryTrayFlyout.xaml(.cs)`）
+  - 将「材质与通透度」统一重命名为 **「材质与透明度」**；
+  - 新增 `WorkspaceCardBrush` 并透传实时预览 `PersonalizationSettings`，重建亚克力（`DesktopAcrylicBackdrop`）、云母（Win11 `MicaKind.BaseAlt`）与极简纯色三档分层透明度曲线，使切换材质在主工作台、托盘浮窗与右侧预览台上均立竿见影；
+  - 将外观中心弹窗 `maxHeight` 调整至 `660`、收紧内部间距并对右侧预览台做拉伸对齐，彻底修复左下「材质与透明度」卡片与右侧预览台底部圆角及底边框被裁切的问题。
+
+### ✨ 体验优化
+- **「启用托盘深度隐藏」设为默认开启**（`src/AppConfig.cs`、`src/TrayPrivacyDialogs.cs`、`src/MainWindow.xaml.cs`）
+  - 全新安装默认开启「启用托盘深度隐藏」（旧配置仅在名单为空时一次性平滑升级为开启，空名单时保持 0 轮询零开销）；修正「一键恢复」空态禁用逻辑与主工作台左栏「未配置」状态显示。
+- **全面重写「教程与关于」并新增实时外观主题切换**（`src/OnboardingDialog.cs`、`src/ThemeManager.cs`）
+  - 弹窗顶部新增 **跟随设备 / 浅色 / 深色** 实时切换器，点选后即时同步刷新当前弹窗、底部按钮、主工作台与托盘浮窗并自动保存；
+  - 按 `v3.4.x` 实际功能重写「3 步快速上手」与「核心功能速览」2×2 卡片，清除过时说明与 Win10 缺失字形 `\uED1A`，保留醒目永久免费防盗卖红框声明与 5 秒倒计时。
+
+---
+
 ## [v3.4.1] - 2026-12-06
 
 ### 🐛 问题修复

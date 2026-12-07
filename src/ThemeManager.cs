@@ -158,18 +158,44 @@ public static class ThemeManager
         var (onAr, onAg, onAb) = AppIconColorExtractor.ResolveReadableTextColor(ar, ag, ab);
         var onAccent = Color.FromArgb(255, onAr, onAg, onAb);
 
-        byte canvasAlpha = p.BackdropMode switch
+        double t = Math.Clamp((p.PanelOpacityPercent - 60) / 40.0, 0.0, 1.0);
+        bool useMica = p.BackdropMode == AppBackdropMode.Mica && IsMicaSupported;
+
+        byte canvasAlpha;
+        byte glassCardAlpha;
+        byte workspaceCardAlpha;
+        double modalTintOpacity;
+
+        if (p.BackdropMode == AppBackdropMode.Solid)
         {
-            AppBackdropMode.Solid => 255,
-            AppBackdropMode.Mica when IsMicaSupported => (byte)Math.Clamp((int)Math.Round(p.PanelOpacityPercent * 1.9), 90, 225),
-            _ => (byte)Math.Clamp((int)Math.Round(p.PanelOpacityPercent * 2.48), 130, 255)
-        };
+            canvasAlpha = 255;
+            glassCardAlpha = 255;
+            workspaceCardAlpha = 255;
+            modalTintOpacity = 1.0;
+        }
+        else if (useMica)
+        {
+            // Win11 原生云母：极轻薄画布遮罩 + 半透明卡片，让系统壁纸色温漫反射清晰透出
+            canvasAlpha = (byte)Math.Round(t * (dark ? 64 : 72));
+            glassCardAlpha = (byte)Math.Round(132 + t * 66);
+            workspaceCardAlpha = (byte)Math.Round(148 + t * 64);
+            modalTintOpacity = 0.78 + t * 0.14;
+        }
+        else
+        {
+            // 亚克力磨砂：即使 100% 仍保留柔和透底光影，调低滑块时呈现更高通透感
+            canvasAlpha = (byte)Math.Round((dark ? 36 : 48) + t * (dark ? 106 : 108));
+            glassCardAlpha = (byte)Math.Round(148 + t * 66);
+            workspaceCardAlpha = (byte)Math.Round(160 + t * 66);
+            modalTintOpacity = 0.62 + t * 0.24;
+        }
 
         if (dark)
         {
             SetResourceBrushColor(res, "CanvasTintBrush", Color.FromArgb(canvasAlpha, 17, 20, 18));
             SetResourceBrushColor(res, "CardSurfaceBrush", Color.FromArgb(255, 27, 32, 29));
-            SetResourceBrushColor(res, "GlassCardBrush", Color.FromArgb(232, 27, 32, 29));
+            SetResourceBrushColor(res, "GlassCardBrush", Color.FromArgb(glassCardAlpha, 27, 32, 29));
+            SetResourceBrushColor(res, "WorkspaceCardBrush", Color.FromArgb(workspaceCardAlpha, 27, 32, 29));
             SetResourceBrushColor(res, "SubtleSurfaceBrush", Color.FromArgb(255, 35, 41, 37));
             SetResourceBrushColor(res, "HoverSurfaceBrush", Color.FromArgb(255, 40, 48, 43));
             SetResourceBrushColor(res, "HeroCanvasBgBrush", Color.FromArgb(255, 23, 28, 25));
@@ -204,7 +230,7 @@ public static class ThemeManager
             if (res.TryGetValue("ModalGlassBrush", out object? modalObj) && modalObj is AcrylicBrush modalBrush)
             {
                 modalBrush.TintColor = Color.FromArgb(255, 27, 32, 29);
-                modalBrush.TintOpacity = p.BackdropMode == AppBackdropMode.Solid ? 1.0 : Math.Clamp(p.PanelOpacityPercent / 100.0, 0.72, 0.98);
+                modalBrush.TintOpacity = modalTintOpacity;
                 modalBrush.FallbackColor = Color.FromArgb(255, 27, 32, 29);
             }
         }
@@ -212,7 +238,8 @@ public static class ThemeManager
         {
             SetResourceBrushColor(res, "CanvasTintBrush", Color.FromArgb(canvasAlpha, 229, 234, 240));
             SetResourceBrushColor(res, "CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
-            SetResourceBrushColor(res, "GlassCardBrush", Color.FromArgb(240, 249, 250, 252));
+            SetResourceBrushColor(res, "GlassCardBrush", Color.FromArgb(glassCardAlpha, 249, 250, 252));
+            SetResourceBrushColor(res, "WorkspaceCardBrush", Color.FromArgb(workspaceCardAlpha, 249, 250, 252));
             SetResourceBrushColor(res, "SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
             SetResourceBrushColor(res, "HoverSurfaceBrush", Color.FromArgb(255, 240, 243, 247));
             SetResourceBrushColor(res, "HeroCanvasBgBrush", Color.FromArgb(255, 232, 237, 243));
@@ -247,7 +274,7 @@ public static class ThemeManager
             if (res.TryGetValue("ModalGlassBrush", out object? modalObj) && modalObj is AcrylicBrush modalBrush)
             {
                 modalBrush.TintColor = Color.FromArgb(255, 249, 250, 252);
-                modalBrush.TintOpacity = p.BackdropMode == AppBackdropMode.Solid ? 1.0 : Math.Clamp(p.PanelOpacityPercent / 100.0, 0.72, 0.98);
+                modalBrush.TintOpacity = modalTintOpacity;
                 modalBrush.FallbackColor = Color.FromArgb(255, 249, 250, 252);
             }
         }
@@ -293,8 +320,8 @@ public static class ThemeManager
             }
             else if (p.BackdropMode == AppBackdropMode.Mica && IsMicaSupported)
             {
-                if (window.SystemBackdrop is not MicaBackdrop)
-                    window.SystemBackdrop = new MicaBackdrop();
+                if (window.SystemBackdrop is not MicaBackdrop mica || mica.Kind != MicaKind.BaseAlt)
+                    window.SystemBackdrop = new MicaBackdrop { Kind = MicaKind.BaseAlt };
             }
             else if (IsAcrylicSupported)
             {
@@ -346,6 +373,11 @@ public static class ThemeManager
     }
 
     private static void OnContentDialogOpened(ContentDialog dlg, ContentDialogOpenedEventArgs args)
+    {
+        RefreshDialogButtonsTheme(dlg);
+    }
+
+    public static void RefreshDialogButtonsTheme(ContentDialog dlg)
     {
         // 利用依赖属性 Local Value 优先级高于 PrimaryAsDefaultButton VisualState Setters 的特性，
         // 在不修改密封 VisualState.Setters 的前提下，确保「保存并应用」与「取消/恢复默认」样式完全统一

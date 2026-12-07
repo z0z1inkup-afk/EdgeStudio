@@ -4,6 +4,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using SteamEdgeHide.UIEffects;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.UI;
 
@@ -17,26 +18,29 @@ public static class OnboardingDialog
 
     private static SolidColorBrush s_inkPrimary => ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
     private static SolidColorBrush s_inkSecondary => ThemeManager.GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42));
-    private static SolidColorBrush s_inkMuted => ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122));
-    private static SolidColorBrush s_white => ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 255, 255, 255));
-    private static SolidColorBrush s_subtleBg => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 244, 244, 245));
-    private static SolidColorBrush s_hoverCardBg => ThemeManager.GetBrush("HoverSurfaceBrush", Color.FromArgb(255, 250, 250, 250));
-    private static SolidColorBrush s_hairline => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 228, 228, 231));
-    private static SolidColorBrush s_divider => ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 241, 242, 244));
+    private static SolidColorBrush s_inkMuted => ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112));
+    private static SolidColorBrush s_white => ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
+    private static SolidColorBrush s_subtleBg => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
+    private static SolidColorBrush s_hoverCardBg => ThemeManager.GetBrush("HoverSurfaceBrush", Color.FromArgb(255, 240, 243, 247));
+    private static SolidColorBrush s_hairline => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
+    private static SolidColorBrush s_accent => ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
+    private static SolidColorBrush s_onAccent => ThemeManager.GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255));
+    private static SolidColorBrush s_tonalBg => ThemeManager.GetBrush("TonalBgBrush", Color.FromArgb(24, 37, 99, 235));
 
     private static SolidColorBrush s_alertBg => ThemeManager.GetBrush("DangerSurfaceBrush", Color.FromArgb(255, 254, 242, 242));
-    private static SolidColorBrush s_alertBorder => ThemeManager.GetBrush("DangerBorderBrush", Color.FromArgb(255, 252, 165, 165));
+    private static SolidColorBrush s_alertBorder => ThemeManager.GetBrush("DangerBorderBrush", Color.FromArgb(255, 248, 180, 180));
     private static SolidColorBrush s_alertTitle => ThemeManager.GetBrush("DangerTitleBrush", Color.FromArgb(255, 185, 28, 28));
     private static SolidColorBrush s_alertBody => ThemeManager.GetBrush("DangerBodyBrush", Color.FromArgb(255, 127, 29, 29));
 
     /// <summary>
-    /// 展示首次启动使用教程、作者信息与防盗卖维权提示窗口。
+    /// 展示首次启动使用教程、实时外观选择、作者信息与防盗卖维权提示窗口。
     /// 返回 true 表示用户点击了「已知晓，之后不再显示」。
     /// </summary>
     public static async Task<bool> ShowAsync(XamlRoot xamlRoot, bool enforceCountdown)
     {
         var res = Application.Current.Resources;
         var font = res["EditorialFontFamily"] as FontFamily ?? new FontFamily("Microsoft YaHei");
+        var personalization = App.Current.Config.Personalization;
 
         var dlg = new ContentDialog
         {
@@ -45,13 +49,11 @@ public static class OnboardingDialog
             Background = res["ModalGlassBrush"] as Brush ?? s_white,
             BorderBrush = res["HairlineBorderBrush"] as Brush ?? s_hairline,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(20),
             DefaultButton = ContentDialogButton.Primary,
             Language = "zh-CN"
         };
-        if (App.Current?.Config?.Personalization != null)
-            ThemeManager.ApplyToDialog(dlg, App.Current.Config.Personalization);
-        dlg.Resources["ContentDialogMaxWidth"] = 620.0;
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 660, maxWidth: 760, maxHeight: 680);
+        ThemeManager.ApplyToDialog(dlg, personalization);
 
         if (res["PrimaryInkButtonStyle"] is Style priStyle)
             dlg.PrimaryButtonStyle = priStyle;
@@ -60,48 +62,104 @@ public static class OnboardingDialog
 
         var root = new StackPanel
         {
-            Width = 544,
-            Spacing = 18,
-            Padding = new Thickness(0, 2, 4, 2),
+            Width = 660,
+            Spacing = 12,
+            Padding = new Thickness(0, 2, 4, 4),
             Language = "zh-CN"
         };
 
         // ── 1. 顶部欢迎标题 ──
-        var headerStack = new StackPanel { Spacing = 4 };
+        var headerStack = new StackPanel { Spacing = 3 };
         headerStack.Children.Add(new TextBlock
         {
-            Text = "欢迎使用 EdgeStudio · 快速上手与防盗卖声明",
+            Text = "欢迎使用 EdgeStudio",
             FontFamily = font,
+            Language = "zh-CN",
             FontSize = 20,
             FontWeight = FontWeights.Bold,
-            CharacterSpacing = -15,
             Foreground = s_inkPrimary
         });
         headerStack.Children.Add(new TextBlock
         {
-            Text = "现代极简桌面窗口贴边隐藏、单窗口置顶与系统托盘图标深度隐藏工作台",
+            Text = "轻量级 Windows 窗口贴边隐藏、单窗口置顶与系统托盘隐身收纳工作台",
             FontFamily = font,
+            Language = "zh-CN",
             FontSize = 12,
             LineHeight = 18,
             Foreground = s_inkMuted
         });
         root.Children.Add(headerStack);
 
-        // ── 2. 防盗卖与免费维权声明框（醒目红框，便于买家同屏截图退款） ──
+        // ── 2. 实时界面外观切换条（跟随设备 / 浅色 / 深色）──
+        var themeGrid = new Grid { ColumnSpacing = 12 };
+        themeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        themeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var themeTexts = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        themeTexts.Children.Add(new TextBlock
+        {
+            Text = "选择界面外观",
+            FontFamily = font,
+            Language = "zh-CN",
+            FontSize = 13,
+            FontWeight = FontWeights.Bold,
+            Foreground = s_inkPrimary
+        });
+        themeTexts.Children.Add(new TextBlock
+        {
+            Text = "切换选项即可实时预览并同步应用到整个软件",
+            FontFamily = font,
+            Language = "zh-CN",
+            FontSize = 11.5,
+            Foreground = s_inkMuted
+        });
+        Grid.SetColumn(themeTexts, 0);
+        themeGrid.Children.Add(themeTexts);
+
+        var segTheme = new SegmentedControlHost(
+            [
+                new SegmentedOption("跟随设备", Tooltip: "随 Windows 系统浅/深色自动切换"),
+                new SegmentedOption("浅色", Tooltip: "雾凇浅灰护眼浅色模式"),
+                new SegmentedOption("深色", Tooltip: "沉稳低眩光深色模式")
+            ],
+            initialIndex: personalization.ThemeMode switch
+            {
+                AppThemeMode.Light => 1,
+                AppThemeMode.Dark => 2,
+                _ => 0
+            },
+            compact: true,
+            fixedWidth: 236);
+        segTheme.Root.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(segTheme.Root, 1);
+        themeGrid.Children.Add(segTheme.Root);
+
+        var themeCard = new Border
+        {
+            Background = s_subtleBg,
+            BorderBrush = s_hairline,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 10, 14, 10),
+            Child = themeGrid
+        };
+        root.Children.Add(themeCard);
+
+        // ── 3. 防盗卖与免费维权声明框（保留醒目红框，便于买家同屏截图退款） ──
         var alertCard = new Border
         {
             Background = s_alertBg,
             BorderBrush = s_alertBorder,
             BorderThickness = new Thickness(1.5),
-            CornerRadius = new CornerRadius(16),
-            Padding = new Thickness(18, 14, 18, 14)
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 11, 14, 11)
         };
-        var alertStack = new StackPanel { Spacing = 6 };
+        var alertStack = new StackPanel { Spacing = 5 };
         var alertTitleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         alertTitleRow.Children.Add(new FontIcon
         {
             Glyph = "\uE7BA",
-            FontSize = 15,
+            FontSize = 14,
             Foreground = s_alertTitle,
             VerticalAlignment = VerticalAlignment.Center
         });
@@ -109,7 +167,8 @@ public static class OnboardingDialog
         {
             Text = "重要声明：本软件永久完全免费 · 严禁任何形式盗卖！",
             FontFamily = font,
-            FontSize = 14,
+            Language = "zh-CN",
+            FontSize = 13.5,
             FontWeight = FontWeights.Bold,
             Foreground = s_alertTitle,
             VerticalAlignment = VerticalAlignment.Center
@@ -117,10 +176,11 @@ public static class OnboardingDialog
         alertStack.Children.Add(alertTitleRow);
         alertStack.Children.Add(new TextBlock
         {
-            Text = $"本软件由作者 {AuthorName} 独立开发并永久免费公开分享，未授权任何个人、网店或平台收费售卖、付费代装或捆绑引流。",
+            Text = $"本软件由作者 {AuthorName} 独立开发并永久免费开源分享，未授权任何个人、网店或平台收费售卖、付费代装或捆绑引流。",
             FontFamily = font,
-            FontSize = 12,
-            LineHeight = 19,
+            Language = "zh-CN",
+            FontSize = 11.5,
+            LineHeight = 17,
             TextWrapping = TextWrapping.Wrap,
             Foreground = s_alertBody
         });
@@ -128,21 +188,107 @@ public static class OnboardingDialog
         {
             Text = "【受骗维权提示】若你是通过闲鱼、淘宝、拼多多等渠道花钱购买获得本软件，说明你已遭遇无良商家盗卖！请直接截取当前窗口画面作为凭证，向交易平台申请全额退款并举报卖家！",
             FontFamily = font,
-            FontSize = 12,
+            Language = "zh-CN",
+            FontSize = 11.5,
             FontWeight = FontWeights.Bold,
-            LineHeight = 19,
+            LineHeight = 17,
             TextWrapping = TextWrapping.Wrap,
             Foreground = s_alertTitle
         });
         alertCard.Child = alertStack;
         root.Children.Add(alertCard);
 
-        // ── 3. 作者信息与官方 B 站主页卡 ──
+        // ── 4. 三步快速上手 ──
+        var stepsSection = new StackPanel { Spacing = 8 };
+        stepsSection.Children.Add(new TextBlock
+        {
+            Text = "3 步快速上手",
+            FontFamily = font,
+            Language = "zh-CN",
+            FontSize = 13,
+            FontWeight = FontWeights.Bold,
+            Foreground = s_inkPrimary
+        });
+
+        var stepsGrid = new Grid { ColumnSpacing = 10 };
+        stepsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        stepsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        stepsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var step1 = CreateStepCard(font, "01", "开启贴边开关", "在主界面右侧找到软件并打开开关，或把鼠标移到目标窗口上按 Ctrl+Alt+B 绑定。");
+        var step2 = CreateStepCard(font, "02", "拖到屏幕边缘", "把窗口拖向屏幕左 / 右 / 上 / 底任意边缘松手，窗口自动隐身并化为边缘书签。");
+        var step3 = CreateStepCard(font, "03", "随点随用藏回", "点击边缘书签（或按 Alt+S）立刻滑出，点其他空白区域后自动藏回边缘。");
+        Grid.SetColumn(step1, 0);
+        Grid.SetColumn(step2, 1);
+        Grid.SetColumn(step3, 2);
+        stepsGrid.Children.Add(step1);
+        stepsGrid.Children.Add(step2);
+        stepsGrid.Children.Add(step3);
+        stepsSection.Children.Add(stepsGrid);
+        root.Children.Add(stepsSection);
+
+        // ── 5. 核心功能速览（2×2 结构化卡片） ──
+        var featureSection = new StackPanel { Spacing = 8 };
+        featureSection.Children.Add(new TextBlock
+        {
+            Text = "核心功能速览",
+            FontFamily = font,
+            Language = "zh-CN",
+            FontSize = 13,
+            FontWeight = FontWeights.Bold,
+            Foreground = s_inkPrimary
+        });
+
+        var featureGrid = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
+        featureGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        featureGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        featureGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        featureGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var f1 = CreateFeatureItem(
+            font,
+            "\uE8AB",
+            "边缘书签与自由操控",
+            "支持「紧凑底座」与「极简光丝」双形态；Ctrl+左键 拖动书签自由换边，Shift+左键 调整底座内顺序，滚轮快速切换窗口，中键或右键可临时钉住对照。");
+        var f2 = CreateFeatureItem(
+            font,
+            "\uE890",
+            "托盘隐身与二级收纳盒",
+            "在「隐藏系统托盘」勾选软件即可将其从右下角彻底隐身；单击 EdgeStudio 托盘图标展开二级收纳盒（左键唤窗、右键原版菜单），双击打开主界面，支持密码/九宫格锁。");
+        var f3 = CreateFeatureItem(
+            font,
+            "\uE718",
+            "窗口置顶与防丢失守护",
+            "点击列表图钉或按 Ctrl+Alt+T 将任意窗口稳固置顶并叠加高亮描边；全屏游戏或视频时自动全部隐藏；内置四层防丢失看门狗，异常退出也能自动还原全部窗口与托盘。");
+        var f4 = CreateFeatureItem(
+            font,
+            "\uE765",
+            "常用快捷键速查",
+            "Alt+S 呼出/收起贴边窗口 · Ctrl+Alt+E 显隐主界面与本软件托盘 · Ctrl+Alt+B 绑定指针窗口 · Ctrl+Alt+T 置顶指针窗口（均可在「快捷键设置」自由修改）。");
+
+        Grid.SetRow(f1, 0);
+        Grid.SetColumn(f1, 0);
+        Grid.SetRow(f2, 0);
+        Grid.SetColumn(f2, 1);
+        Grid.SetRow(f3, 1);
+        Grid.SetColumn(f3, 0);
+        Grid.SetRow(f4, 1);
+        Grid.SetColumn(f4, 1);
+        featureGrid.Children.Add(f1);
+        featureGrid.Children.Add(f2);
+        featureGrid.Children.Add(f3);
+        featureGrid.Children.Add(f4);
+        featureSection.Children.Add(featureGrid);
+        root.Children.Add(featureSection);
+
+        // ── 6. 作者信息与官方主页卡 ──
         var authorCard = new Border
         {
             Background = s_subtleBg,
-            CornerRadius = new CornerRadius(16),
-            Padding = new Thickness(18, 14, 18, 14)
+            BorderBrush = s_hairline,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 11, 14, 11)
         };
         var authorGrid = new Grid { ColumnSpacing = 8 };
         authorGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -150,19 +296,21 @@ public static class OnboardingDialog
         authorGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         authorGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var authorInfoStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        var authorInfoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         authorInfoStack.Children.Add(new TextBlock
         {
             Text = $"软件作者：{AuthorName}  ·  {UpdateService.CurrentVersionDisplay}",
             FontFamily = font,
+            Language = "zh-CN",
             FontSize = 13,
             FontWeight = FontWeights.Bold,
             Foreground = s_inkPrimary
         });
         authorInfoStack.Children.Add(new TextBlock
         {
-            Text = $"B 站：{BilibiliSpaceUrl}",
+            Text = $"B 站主页：{BilibiliSpaceUrl}",
             FontFamily = font,
+            Language = "zh-CN",
             FontSize = 11.5,
             TextTrimming = TextTrimming.CharacterEllipsis,
             IsTextSelectionEnabled = true,
@@ -173,7 +321,7 @@ public static class OnboardingDialog
 
         var btnCopyLink = new Button
         {
-            Content = "复制",
+            Content = "复制链接",
             Height = 30,
             Padding = new Thickness(10, 0, 10, 0),
             CornerRadius = new CornerRadius(8),
@@ -232,9 +380,9 @@ public static class OnboardingDialog
             Height = 30,
             Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(8),
-            Background = s_inkPrimary,
-            Foreground = s_white,
-            BorderBrush = s_inkPrimary,
+            Background = s_accent,
+            Foreground = s_onAccent,
+            BorderBrush = s_accent,
             BorderThickness = new Thickness(1),
             FontFamily = font,
             FontSize = 11.5,
@@ -257,52 +405,29 @@ public static class OnboardingDialog
         authorCard.Child = authorGrid;
         root.Children.Add(authorCard);
 
-        // ── 4. 软件核心功能与快速上手教程 ──
-        var guideSection = new StackPanel { Spacing = 10 };
-        guideSection.Children.Add(new TextBlock
+        // 实时外观切换逻辑：立即同步本弹窗、主工作台与托盘浮窗，并自动保存
+        segTheme.SelectionChanged += idx =>
         {
-            Text = "快速上手指南与核心功能",
-            FontFamily = font,
-            FontSize = 13,
-            FontWeight = FontWeights.Bold,
-            Foreground = s_inkPrimary
-        });
+            var p = App.Current.Config.Personalization;
+            p.ThemeMode = idx switch
+            {
+                1 => AppThemeMode.Light,
+                2 => AppThemeMode.Dark,
+                _ => AppThemeMode.System
+            };
 
-        guideSection.Children.Add(CreateGuideItem(
-            font,
-            "\uE8AB",
-            "1. 任意窗口贴边自动隐藏",
-            "在右侧「已绑定的软件规则」点击「浏览选择软件」，或在下方「活动桌面窗口」直接点击「+ 贴边」（也可按 Ctrl+Alt+B 绑定鼠标指向窗口）。窗口移至屏幕左/右/上边缘后自动收纳仅留窄边，鼠标移入屏幕边缘或按 Alt+S 立即丝滑唤出。"));
-
-        guideSection.Children.Add(CreateGuideItem(
-            font,
-            "\uE718",
-            "2. 单窗口钉在最前端 & 高亮穿透描边",
-            "点击窗口右侧「钉在最前端」或按 Ctrl+Alt+T 可将任意窗口稳固置顶；在左侧「置顶窗口高亮描边」点击「描边」可自由定制颜色、粗细与圆角穿透外框。"));
-
-        guideSection.Children.Add(CreateGuideItem(
-            font,
-            "\uED1A",
-            "3. 第三方系统托盘图标深度隐藏",
-            "在左侧「托盘图标深度隐藏」点击「管理」，勾选后台挂机软件即可将其图标从右下角任务栏与「显示隐藏图标」折叠框中彻底抹除（默认按 Ctrl+Alt+H 一键切换隐藏/恢复，支持设置密码或九宫格手势无痕保护）。",
-            fallbackGlyph: "\uE890"));
-
-        guideSection.Children.Add(CreateGuideItem(
-            font,
-            "\uE735",
-            "4. 全屏游戏沉浸全隐 · 桌面双击 · 常用收藏",
-            "开启「全屏游戏/视频时全部隐藏」后进入全屏游戏自动彻底隐藏贴边书签与任务栏；支持双击桌面壁纸空白处快捷唤出/收起；点击左侧任意设置前的星标 ☆ 即可将其置顶放到首位。"));
-
-        root.Children.Add(guideSection);
-
-        dlg.Content = new ScrollViewer
-        {
-            MaxHeight = 560,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = root
+            App.Current.ApplyThemeSettings(p);
+            ThemeManager.ApplyToDialog(dlg, p);
+            ThemeManager.RefreshDialogButtonsTheme(dlg);
+            dlg.Background = res["ModalGlassBrush"] as Brush ?? s_white;
+            dlg.BorderBrush = s_hairline;
+            segTheme.RefreshTheme();
+            App.Current.SaveConfigInternal();
         };
 
-        // ── 5. 5 秒强制阅读倒计时与「之后不再显示」控制 ──
+        dlg.Content = root;
+
+        // ── 7. 5 秒强制阅读倒计时与「之后不再显示」控制 ──
         DispatcherQueueTimer? countdownTimer = null;
         bool canClose = !enforceCountdown;
         int remaining = MandatoryReadSeconds;
@@ -353,20 +478,65 @@ public static class OnboardingDialog
         return result == ContentDialogResult.Primary;
     }
 
-    private static Border CreateGuideItem(
+    private static Border CreateStepCard(FontFamily font, string stepNumber, string title, string description)
+    {
+        var stack = new StackPanel { Spacing = 5 };
+        var topRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        topRow.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(6, 1, 6, 1),
+            Background = s_tonalBg,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = stepNumber,
+                FontFamily = font,
+                Language = "zh-CN",
+                FontSize = 11,
+                FontWeight = FontWeights.Bold,
+                Foreground = s_accent
+            }
+        });
+        topRow.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontFamily = font,
+            Language = "zh-CN",
+            FontSize = 12.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = s_inkPrimary,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        stack.Children.Add(topRow);
+        stack.Children.Add(new TextBlock
+        {
+            Text = description,
+            FontFamily = font,
+            Language = "zh-CN",
+            FontSize = 11.5,
+            LineHeight = 17,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = s_inkMuted
+        });
+
+        return new Border
+        {
+            Background = s_hoverCardBg,
+            BorderBrush = s_hairline,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12, 10, 12, 10),
+            Child = stack
+        };
+    }
+
+    private static Border CreateFeatureItem(
         FontFamily font,
         string glyph,
         string title,
-        string description,
-        string? fallbackGlyph = null)
+        string description)
     {
-        var card = new Border
-        {
-            Background = s_hoverCardBg,
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(14, 12, 14, 12)
-        };
-
         var grid = new Grid { ColumnSpacing = 10 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -381,7 +551,7 @@ public static class OnboardingDialog
             Margin = new Thickness(0, 1, 0, 0),
             Child = new FontIcon
             {
-                Glyph = fallbackGlyph ?? glyph,
+                Glyph = glyph,
                 FontSize = 13,
                 Foreground = s_inkPrimary,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -391,12 +561,13 @@ public static class OnboardingDialog
         Grid.SetColumn(iconBadge, 0);
         grid.Children.Add(iconBadge);
 
-        var textStack = new StackPanel { Spacing = 2 };
+        var textStack = new StackPanel { Spacing = 3 };
         textStack.Children.Add(new TextBlock
         {
             Text = title,
             FontFamily = font,
-            FontSize = 13,
+            Language = "zh-CN",
+            FontSize = 12.5,
             FontWeight = FontWeights.Bold,
             Foreground = s_inkPrimary
         });
@@ -404,15 +575,23 @@ public static class OnboardingDialog
         {
             Text = description,
             FontFamily = font,
-            FontSize = 12,
-            LineHeight = 18,
+            Language = "zh-CN",
+            FontSize = 11.5,
+            LineHeight = 17,
             TextWrapping = TextWrapping.Wrap,
             Foreground = s_inkMuted
         });
         Grid.SetColumn(textStack, 1);
         grid.Children.Add(textStack);
 
-        card.Child = grid;
-        return card;
+        return new Border
+        {
+            Background = s_hoverCardBg,
+            BorderBrush = s_hairline,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12, 10, 12, 10),
+            Child = grid
+        };
     }
 }

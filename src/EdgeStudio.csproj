@@ -17,7 +17,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>EdgeStudio</AssemblyName>
     <RootNamespace>SteamEdgeHide</RootNamespace>
-    <Version>3.4.1</Version>
+    <Version>3.4.2</Version>
     <Product>EdgeStudio</Product>
     <Description>现代极简桌面窗口贴边隐藏与置顶工作台 (WinUI 3)</Description>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>

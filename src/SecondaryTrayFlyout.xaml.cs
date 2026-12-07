@@ -84,9 +84,14 @@ public sealed partial class SecondaryTrayFlyout : Window
         App.Current.UiStateChanged += OnTrayStateChanged;
     }
 
-    public void ApplyCurrentTheme()
+    public void ApplyCurrentTheme(PersonalizationSettings? overrideSettings = null)
     {
-        ThemeManager.ApplyToWindow(this, _hwnd, _appWindow, App.Current.Config.Personalization, customizeTitleBar: false);
+        ThemeManager.ApplyToWindow(
+            this,
+            _hwnd,
+            _appWindow,
+            overrideSettings ?? App.Current.Config.Personalization,
+            customizeTitleBar: false);
     }
 
     internal void ShowAnchored(int fallbackScreenX, int fallbackScreenY, NativeMethods.RECT? trayIconRect)

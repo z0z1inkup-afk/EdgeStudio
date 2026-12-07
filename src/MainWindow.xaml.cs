@@ -189,7 +189,7 @@ public sealed partial class MainWindow : Window
         Md3SurfaceHelper.AttachToGrid(
             WorkspaceCard,
             cornerRadius: 20,
-            fillBrush: ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252)),
+            fillBrush: ThemeManager.GetBrush("WorkspaceCardBrush", Color.FromArgb(255, 249, 250, 252)),
             strokeBrush: ThemeManager.GetBrush("PanelBorderBrush", Color.FromArgb(255, 201, 211, 223)),
             strokeThickness: 1.0,
             isMajorPanel: true);
@@ -257,11 +257,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    public void ApplyCurrentTheme()
+    public void ApplyCurrentTheme(PersonalizationSettings? overrideSettings = null)
     {
         _themeEpoch++;
-        ThemeManager.ApplyToWindow(this, _hwnd, _appWindow, App.Current.Config.Personalization, customizeTitleBar: true);
-        SyncParticlePalette(_lastCandidates);
+        var p = overrideSettings ?? App.Current.Config.Personalization;
+        ThemeManager.ApplyToWindow(this, _hwnd, _appWindow, p, customizeTitleBar: true);
+        SyncParticlePalette(_lastCandidates, p);
     }
 
     private void ApplyWindowTaskbarIcon()
@@ -651,10 +652,10 @@ public sealed partial class MainWindow : Window
         SyncParticlePalette(candidates);
     }
 
-    private void SyncParticlePalette(List<DesktopWindowCandidate>? candidates)
+    private void SyncParticlePalette(List<DesktopWindowCandidate>? candidates, PersonalizationSettings? overrideSettings = null)
     {
-        var cfg = App.Current.Config;
-        bool isDark = ThemeManager.ResolveIsDark(cfg.Personalization);
+        var p = overrideSettings ?? App.Current.Config.Personalization;
+        bool isDark = ThemeManager.ResolveIsDark(p);
         ParticleBackground.UpdatePalette(PoissonParticleCanvas.DefaultPaletteColors, isDark);
     }
 
@@ -744,9 +745,12 @@ public sealed partial class MainWindow : Window
             TxtDesktopDblStatus.Text = dblOn ? "已开启" : "已关闭";
             TxtDesktopDblStatus.Foreground = dblOn ? inkSecondary : inkMuted;
 
-            bool trayOn = cfg.TrayDeepHide.Enabled && cfg.TrayDeepHide.ProcessNames.Count > 0;
-            TxtTrayDeepHideStatus.Text = trayOn ? $"隐藏 {cfg.TrayDeepHide.ProcessNames.Count} 个" : "已关闭";
-            TxtTrayDeepHideStatus.Foreground = trayOn ? inkSecondary : inkMuted;
+            bool trayEnabled = cfg.TrayDeepHide.Enabled;
+            int trayCount = cfg.TrayDeepHide.ProcessNames.Count;
+            TxtTrayDeepHideStatus.Text = !trayEnabled
+                ? "已关闭"
+                : (trayCount > 0 ? $"隐藏 {trayCount} 个" : "未配置");
+            TxtTrayDeepHideStatus.Foreground = (trayEnabled && trayCount > 0) ? inkSecondary : inkMuted;
             TxtTrayDeepHideHint.Text = TrayPrivacyDialogs.DescribeHint(cfg);
 
             string bmModeHint = cfg.Bookmark.TriggerMode switch

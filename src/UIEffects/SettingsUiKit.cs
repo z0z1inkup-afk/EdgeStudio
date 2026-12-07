@@ -397,7 +397,8 @@ public static class SettingsUiKit
             Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
             BorderBrush = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226)),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(12)
+            Padding = new Thickness(12),
+            VerticalAlignment = VerticalAlignment.Stretch
         };
 
         var stack = new StackPanel { Spacing = 10 };

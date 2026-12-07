@@ -394,21 +394,14 @@ public sealed class SystemTrayManager : IDisposable
     {
         lock (s_gate)
         {
+            PruneAndDeduplicateLocked(s_hidden);
             var result = new List<(IntPtr Hwnd, uint UId, HiddenEntry Entry)>(s_hidden.Count);
-            var dead = new List<(long Hwnd, uint UId)>();
+            var seenGuids = new HashSet<Guid>();
             foreach (var kv in s_hidden)
             {
-                IntPtr h = (IntPtr)kv.Key.Hwnd;
-                if (!NativeMethods.IsWindow(h))
-                {
-                    dead.Add(kv.Key);
+                if (kv.Value.GuidItem != Guid.Empty && !seenGuids.Add(kv.Value.GuidItem))
                     continue;
-                }
-                result.Add((h, kv.Key.UId, kv.Value));
-            }
-            foreach (var k in dead)
-            {
-                s_hidden.Remove(k);
+                result.Add(((IntPtr)kv.Key.Hwnd, kv.Key.UId, kv.Value));
             }
             return result;
         }
@@ -480,6 +473,16 @@ public sealed class SystemTrayManager : IDisposable
         {
             if (icon.IsHidden || !effectiveNames.Contains(icon.ProcessName)) continue;
 
+            if (icon.GuidItem != Guid.Empty)
+            {
+                bool alreadyExists;
+                lock (s_gate)
+                {
+                    alreadyExists = HasLiveGuidLocked(icon.GuidItem);
+                }
+                if (alreadyExists) continue;
+            }
+
             bool viaToolbar = false;
             if (!SetIconHidden(icon.OwnerHwnd, icon.UId, hidden: true, icon.GuidItem))
             {
@@ -512,6 +515,9 @@ public sealed class SystemTrayManager : IDisposable
 
             lock (s_gate)
             {
+                if (icon.GuidItem != Guid.Empty && HasLiveGuidLocked(icon.GuidItem))
+                    continue;
+
                 s_hidden[(icon.OwnerHwnd.ToInt64(), icon.UId)] = new HiddenEntry(
                     icon.ProcessName,
                     icon.DisplayText,
@@ -730,9 +736,9 @@ public sealed class SystemTrayManager : IDisposable
 
         lock (s_gate)
         {
-            PruneDeadEntriesLocked(s_hidden);
-            PruneDeadEntriesLocked(s_tempReleasedAll);
-            PruneDeadEntriesLocked(s_singleTempReleased);
+            PruneAndDeduplicateLocked(s_hidden);
+            PruneAndDeduplicateLocked(s_tempReleasedAll);
+            PruneAndDeduplicateLocked(s_singleTempReleased);
 
             IEnumerable<(long Hwnd, uint UId, HiddenEntry Entry, bool TempReleased)> Combined()
             {
@@ -744,8 +750,13 @@ public sealed class SystemTrayManager : IDisposable
                     yield return (kv.Key.Hwnd, kv.Key.UId, kv.Value, true);
             }
 
+            var seenKeys = new HashSet<(long Hwnd, uint UId)>();
+            var seenGuids = new HashSet<Guid>();
             foreach (var (hwndRaw, uid, e, tempRel) in Combined())
             {
+                if (!seenKeys.Add((hwndRaw, uid))) continue;
+                if (e.GuidItem != Guid.Empty && !seenGuids.Add(e.GuidItem)) continue;
+
                 presentProcs.Add(e.Proc);
                 string exe = !string.IsNullOrWhiteSpace(e.ExePath)
                     ? e.ExePath
@@ -831,7 +842,7 @@ public sealed class SystemTrayManager : IDisposable
         var hiddenProcs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         lock (s_gate)
         {
-            PruneDeadEntriesLocked(s_hidden);
+            PruneAndDeduplicateLocked(s_hidden);
             foreach (var kv in s_hidden) hiddenProcs.Add(kv.Value.Proc);
             foreach (var kv in s_tempReleasedAll) hiddenProcs.Add(kv.Value.Proc);
             foreach (var kv in s_singleTempReleased) hiddenProcs.Add(kv.Value.Proc);
@@ -919,7 +930,19 @@ public sealed class SystemTrayManager : IDisposable
                 s_temporaryBypassProcesses.Add(e.Proc);
                 entry = e;
             }
-            else if (s_singleTempReleased.TryGetValue(key, out var existing))
+            else if (item.GuidItem != Guid.Empty)
+            {
+                var byGuid = s_hidden.FirstOrDefault(kv => kv.Value.GuidItem == item.GuidItem);
+                if (byGuid.Value != null)
+                {
+                    key = byGuid.Key;
+                    s_hidden.Remove(key);
+                    s_singleTempReleased[key] = byGuid.Value;
+                    s_temporaryBypassProcesses.Add(byGuid.Value.Proc);
+                    entry = byGuid.Value;
+                }
+            }
+            if (entry == null && s_singleTempReleased.TryGetValue(key, out var existing))
             {
                 entry = existing;
             }
@@ -947,11 +970,20 @@ public sealed class SystemTrayManager : IDisposable
     public static bool RehideSingleIcon(SecondaryTrayItem item)
     {
         if (item.OwnerHwnd == IntPtr.Zero) return false;
-        var key = (item.OwnerHwnd.ToInt64(), item.UId);
+        (long Hwnd, uint UId) key = (item.OwnerHwnd.ToInt64(), item.UId);
         HiddenEntry? entry = null;
         lock (s_gate)
         {
-            if (s_singleTempReleased.TryGetValue(key, out var e))
+            if (!s_singleTempReleased.TryGetValue(key, out var e) && item.GuidItem != Guid.Empty)
+            {
+                var byGuid = s_singleTempReleased.FirstOrDefault(kv => kv.Value.GuidItem == item.GuidItem);
+                if (byGuid.Value != null)
+                {
+                    key = byGuid.Key;
+                    e = byGuid.Value;
+                }
+            }
+            if (e != null)
             {
                 s_singleTempReleased.Remove(key);
                 entry = e;
@@ -960,7 +992,7 @@ public sealed class SystemTrayManager : IDisposable
                 {
                     s_temporaryBypassProcesses.Remove(e.Proc);
                 }
-                if (NativeMethods.IsWindow(item.OwnerHwnd))
+                if (NativeMethods.IsWindow((IntPtr)key.Hwnd))
                 {
                     s_hidden[key] = e;
                 }
@@ -992,11 +1024,45 @@ public sealed class SystemTrayManager : IDisposable
         }
     }
 
-    private static void PruneDeadEntriesLocked(Dictionary<(long Hwnd, uint UId), HiddenEntry> dict)
+    private static bool HasLiveGuidLocked(Guid guidItem)
+    {
+        if (guidItem == Guid.Empty) return false;
+        foreach (var kv in s_hidden)
+        {
+            if (kv.Value.GuidItem == guidItem && NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
+                return true;
+        }
+        foreach (var kv in s_tempReleasedAll)
+        {
+            if (kv.Value.GuidItem == guidItem && NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
+                return true;
+        }
+        foreach (var kv in s_singleTempReleased)
+        {
+            if (kv.Value.GuidItem == guidItem && NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
+                return true;
+        }
+        return false;
+    }
+
+    private static void PruneAndDeduplicateLocked(Dictionary<(long Hwnd, uint UId), HiddenEntry> dict)
     {
         if (dict.Count == 0) return;
-        var dead = dict.Keys.Where(k => !NativeMethods.IsWindow((IntPtr)k.Hwnd)).ToList();
-        foreach (var k in dead) dict.Remove(k);
+        var toRemove = new List<(long Hwnd, uint UId)>();
+        var seenGuids = new HashSet<Guid>();
+        foreach (var kv in dict)
+        {
+            if (!NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
+            {
+                toRemove.Add(kv.Key);
+                continue;
+            }
+            if (kv.Value.GuidItem != Guid.Empty && !seenGuids.Add(kv.Value.GuidItem))
+            {
+                toRemove.Add(kv.Key);
+            }
+        }
+        foreach (var k in toRemove) dict.Remove(k);
     }
 
     private static bool IsProcessRunningByName(string processName)

@@ -34,6 +34,7 @@
             <SolidColorBrush x:Key="CanvasTintBrush" Color="#EEE5EAF0" />
             <SolidColorBrush x:Key="CardSurfaceBrush" Color="#F9FAFC" />
             <SolidColorBrush x:Key="GlassCardBrush" Color="#F0F9FAFC" />
+            <SolidColorBrush x:Key="WorkspaceCardBrush" Color="#F9FAFC" />
             <SolidColorBrush x:Key="SubtleSurfaceBrush" Color="#EBF0F5" />
             <SolidColorBrush x:Key="HoverSurfaceBrush" Color="#F0F3F7" />
             <SolidColorBrush x:Key="HeroCanvasBgBrush" Color="#E8EDF3" />

@@ -186,8 +186,8 @@ public enum TrayProtectMode
 
 public sealed class TrayDeepHideSettings
 {
-    /// <summary>当前是否处于「深度隐藏」状态（程序启动后会自动对名单内软件重新应用）。</summary>
-    public bool Enabled { get; set; } = false;
+    /// <summary>当前是否处于「深度隐藏」状态（默认开启，程序启动后会自动对名单内软件重新应用）。</summary>
+    public bool Enabled { get; set; } = true;
 
     /// <summary>被勾选接管的托盘软件进程名（不含 .exe）。</summary>
     public List<string> ProcessNames { get; set; } = [];
@@ -779,6 +779,7 @@ public sealed class AppConfig
     public bool TargetsInitialized { get; set; } = true;
     public bool SizeMemoryUpgraded { get; set; } = true;
     public bool WinUiLayoutUpgraded { get; set; } = true;
+    public bool TrayDeepHideDefaultUpgraded { get; set; } = false;
     public DesktopDoubleClickSettings DesktopDoubleClick { get; set; } = new();
     public PinBorderSettings PinBorder { get; set; } = new();
     public TrayDeepHideSettings TrayDeepHide { get; set; } = new();
@@ -891,6 +892,14 @@ public sealed class AppConfig
 
         TrayDeepHide ??= new TrayDeepHideSettings();
         TrayDeepHide.Normalize();
+        if (!TrayDeepHideDefaultUpgraded)
+        {
+            if (TrayDeepHide.ProcessNames.Count == 0)
+            {
+                TrayDeepHide.Enabled = true;
+            }
+            TrayDeepHideDefaultUpgraded = true;
+        }
 
         Personalization ??= new PersonalizationSettings();
         Personalization.Normalize();
@@ -1021,7 +1030,7 @@ public sealed class AppConfig
                         {
                             bool sameMachine = !string.IsNullOrWhiteSpace(loaded.MachineId) &&
                                                string.Equals(loaded.MachineId, currentMachineId, StringComparison.OrdinalIgnoreCase);
-                            bool needSave = !sameMachine || !loaded.TargetsInitialized || !loaded.SizeMemoryUpgraded || !loaded.WinUiLayoutUpgraded;
+                            bool needSave = !sameMachine || !loaded.TargetsInitialized || !loaded.SizeMemoryUpgraded || !loaded.WinUiLayoutUpgraded || !loaded.TrayDeepHideDefaultUpgraded;
 
                             if (!sameMachine)
                             {
@@ -1067,6 +1076,7 @@ public sealed class AppConfig
             TargetsInitialized = true;
             SizeMemoryUpgraded = true;
             WinUiLayoutUpgraded = true;
+            TrayDeepHideDefaultUpgraded = true;
             Normalize();
             Directory.CreateDirectory(ConfigDir);
             string json = JsonSerializer.Serialize(this, JsonOptions);

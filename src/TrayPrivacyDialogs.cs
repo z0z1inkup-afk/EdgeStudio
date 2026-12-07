@@ -405,7 +405,7 @@ public static class TrayPrivacyDialogs
         void UpdateCount()
         {
             txtCount.Text = $"已隐藏 ({selected.Count})";
-            btnRestoreAll.IsEnabled = selected.Count > 0 || settings.Enabled || SystemTrayManager.HiddenProcessCount > 0;
+            btnRestoreAll.IsEnabled = selected.Count > 0 || SystemTrayManager.HiddenProcessCount > 0;
         }
 
         void RebuildPoissonChips()
@@ -551,8 +551,6 @@ public static class TrayPrivacyDialogs
                         cb.IsChecked = false;
                     if (settings.ProcessNames.RemoveAll(n => string.Equals(n, proc, StringComparison.OrdinalIgnoreCase)) > 0)
                     {
-                        if (settings.ProcessNames.Count == 0)
-                            settings.Enabled = false;
                         App.Current.TrayManager.Reconcile();
                         App.Current.NotifyRulesMutated();
                     }
@@ -939,7 +937,7 @@ public static class TrayPrivacyDialogs
             settings.ProtectMode = newMode;
         }
 
-        settings.Enabled = tglApply.IsOn && selected.Count > 0;
+        settings.Enabled = tglApply.IsOn;
         settings.Normalize();
         return true;
     }

@@ -368,9 +368,9 @@ public partial class App : Application
     public void ApplyThemeSettings(PersonalizationSettings settings)
     {
         ThemeManager.ApplyApplicationTheme(settings);
-        _mainWindow?.ApplyCurrentTheme();
-        _trayFlyout?.ApplyCurrentTheme();
-        _secondaryTrayFlyout?.ApplyCurrentTheme();
+        _mainWindow?.ApplyCurrentTheme(settings);
+        _trayFlyout?.ApplyCurrentTheme(settings);
+        _secondaryTrayFlyout?.ApplyCurrentTheme(settings);
         _controller.UpdateConfig(_config);
         UiStateChanged?.Invoke();
     }

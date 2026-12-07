@@ -6,7 +6,7 @@
 
     <Border
         x:Name="RootBorder"
-        Background="{StaticResource CardSurfaceBrush}"
+        Background="{StaticResource CanvasTintBrush}"
         BorderBrush="{StaticResource HairlineBorderBrush}"
         BorderThickness="1"
         CornerRadius="0"

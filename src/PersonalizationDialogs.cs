@@ -19,23 +19,23 @@ public static class PersonalizationDialogs
         var draft = config.Personalization.Clone();
 
         var dlg = PreferenceDialogs.CreateStyledDialog(xamlRoot);
-        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 680, maxWidth: 780, maxHeight: 600);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 680, maxWidth: 780, maxHeight: 660);
         ThemeManager.ApplyToDialog(dlg, draft);
 
-        var root = new StackPanel { Width = 680, Spacing = 14 };
+        var root = new StackPanel { Width = 680, Spacing = 12, Padding = new Thickness(0, 0, 0, 2) };
         root.Children.Add(SettingsUiKit.CreateDialogHeader(
             "软件个性化与外观中心",
-            "自定义工作台主题深浅、全局强调色、面板材质与通透度"));
+            "自定义工作台主题深浅、全局强调色、面板材质与透明度"));
 
         var bodyGrid = new Grid { ColumnSpacing = 20 };
         bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(248) });
 
         // ── 左侧控制区 ──
-        var leftStack = new StackPanel { Spacing = 12 };
+        var leftStack = new StackPanel { Spacing = 10 };
 
         // 卡片 1：主题与色彩
-        var themeColorBody = new StackPanel { Spacing = 12 };
+        var themeColorBody = new StackPanel { Spacing = 10 };
 
         var themeModeGroup = new StackPanel { Spacing = 6 };
         themeModeGroup.Children.Add(SettingsUiKit.CreateFieldLabel("界面主题模式"));
@@ -137,10 +137,10 @@ public static class PersonalizationDialogs
         customAccentStack.Children.Add(swatchesPanel);
         customAccentStack.Children.Add(hexRow);
         themeColorBody.Children.Add(customAccentStack);
-        leftStack.Children.Add(SettingsUiKit.CreateCard("主题与色彩", themeColorBody));
+        leftStack.Children.Add(SettingsUiKit.CreateCard("主题与色彩", themeColorBody, padding: new Thickness(14, 11, 14, 11)));
 
-        // 卡片 2：材质与通透度
-        var matBody = new StackPanel { Spacing = 12 };
+        // 卡片 2：材质与透明度
+        var matBody = new StackPanel { Spacing = 10 };
         var backdropGroup = new StackPanel { Spacing = 6 };
         backdropGroup.Children.Add(SettingsUiKit.CreateFieldLabel("窗口材质偏好"));
         var segBackdrop = new SegmentedControlHost(
@@ -171,17 +171,17 @@ public static class PersonalizationDialogs
             v => $"{Math.Round(v):0}%");
         matBody.Children.Add(opacityRow);
 
-        leftStack.Children.Add(SettingsUiKit.CreateCard("材质与通透度", matBody));
+        leftStack.Children.Add(SettingsUiKit.CreateCard("材质与透明度", matBody, padding: new Thickness(14, 11, 14, 11)));
         Grid.SetColumn(leftStack, 0);
         bodyGrid.Children.Add(leftStack);
 
-        // ── 右侧固定 248px 实时预览舞台 ──
+        // ── 右侧固定 248px 实时预览舞台（含桌面色斑层以区分亚克力/云母/纯色） ──
         var previewCard = new Border
         {
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(14, 14, 14, 14),
-            Margin = new Thickness(8, 22, 8, 22)
+            Margin = new Thickness(8, 20, 8, 20)
         };
         var previewStack = new StackPanel { Spacing = 12 };
 
@@ -243,14 +243,35 @@ public static class PersonalizationDialogs
         previewStack.Children.Add(previewBtn);
         previewCard.Child = previewStack;
 
+        // 模拟彩色桌面壁纸光斑层，让预览台直观区分亚克力透底、云母色温融合与纯色遮挡
+        var wallpaperOrbsCanvas = new Canvas
+        {
+            Width = 222,
+            Height = 180,
+            IsHitTestVisible = false
+        };
+        var orbPrimary = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 110, Height = 110 };
+        Canvas.SetLeft(orbPrimary, -16);
+        Canvas.SetTop(orbPrimary, -12);
+        var orbSecondary = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 96, Height = 96 };
+        Canvas.SetLeft(orbSecondary, 132);
+        Canvas.SetTop(orbSecondary, 88);
+        wallpaperOrbsCanvas.Children.Add(orbPrimary);
+        wallpaperOrbsCanvas.Children.Add(orbSecondary);
+
+        var stageHost = new Grid();
+        stageHost.Children.Add(wallpaperOrbsCanvas);
+        stageHost.Children.Add(previewCard);
+
         var pillTheme = SettingsUiKit.CreateMetaPill("浅色主题", out var txtPillTheme);
         var pillMaterial = SettingsUiKit.CreateMetaPill("Acrylic 88%", out var txtPillMaterial);
         var previewStage = SettingsUiKit.CreateDesktopPreviewStage(
             248,
-            previewCard,
+            stageHost,
             [pillTheme, pillMaterial],
             "修改参数时主工作台同步实时预览，取消将完整还原",
             out var wallpaperBox);
+        previewStage.VerticalAlignment = VerticalAlignment.Stretch;
         Grid.SetColumn(previewStage, 1);
         bodyGrid.Children.Add(previewStage);
 
@@ -280,6 +301,7 @@ public static class PersonalizationDialogs
 
             ThemeManager.ApplyToDialog(dlg, draft);
             applyLivePreview(draft);
+            ThemeManager.RefreshDialogButtonsTheme(dlg);
 
             bool dark = ThemeManager.ResolveIsDark(draft);
             var (ar, ag, ab) = ThemeManager.ResolveAccentRgb(draft);
@@ -289,15 +311,47 @@ public static class PersonalizationDialogs
             segTheme.RefreshTheme();
             segBackdrop.RefreshTheme();
 
-            byte cardAlpha = draft.BackdropMode == AppBackdropMode.Solid
-                ? (byte)255
-                : (byte)Math.Clamp((int)Math.Round(draft.PanelOpacityPercent * 2.55), 150, 255);
-            previewCard.Background = new SolidColorBrush(dark
-                ? Color.FromArgb(cardAlpha, 27, 32, 29)
-                : Color.FromArgb(cardAlpha, 249, 250, 252));
-            previewCard.BorderBrush = new SolidColorBrush(dark
-                ? Color.FromArgb(255, 61, 71, 66)
-                : Color.FromArgb(255, 201, 211, 223));
+            // 更新壁纸色斑层，确保亚克力透底与云母漫反射在预览台肉眼清晰可辨
+            orbPrimary.Fill = new SolidColorBrush(Color.FromArgb(dark ? (byte)130 : (byte)115, ar, ag, ab));
+            orbSecondary.Fill = new SolidColorBrush(dark
+                ? Color.FromArgb(110, 56, 189, 248)
+                : Color.FromArgb(100, 99, 102, 241));
+
+            double matT = Math.Clamp((draft.PanelOpacityPercent - 60) / 40.0, 0.0, 1.0);
+            if (draft.BackdropMode == AppBackdropMode.Solid)
+            {
+                previewCard.Background = new SolidColorBrush(dark
+                    ? Color.FromArgb(255, 27, 32, 29)
+                    : Color.FromArgb(255, 249, 250, 252));
+                previewCard.BorderBrush = new SolidColorBrush(dark
+                    ? Color.FromArgb(255, 61, 71, 66)
+                    : Color.FromArgb(255, 201, 211, 223));
+            }
+            else if (draft.BackdropMode == AppBackdropMode.Mica && ThemeManager.IsMicaSupported)
+            {
+                byte micaAlpha = (byte)Math.Round(186 + matT * 44);
+                byte rBase = dark ? (byte)26 : (byte)238;
+                byte gBase = dark ? (byte)32 : (byte)242;
+                byte bBase = dark ? (byte)36 : (byte)248;
+                byte rMix = (byte)Math.Clamp((int)Math.Round(rBase * 0.86 + ar * 0.14), 0, 255);
+                byte gMix = (byte)Math.Clamp((int)Math.Round(gBase * 0.86 + ag * 0.14), 0, 255);
+                byte bMix = (byte)Math.Clamp((int)Math.Round(bBase * 0.86 + ab * 0.14), 0, 255);
+                previewCard.Background = new SolidColorBrush(Color.FromArgb(micaAlpha, rMix, gMix, bMix));
+                previewCard.BorderBrush = new SolidColorBrush(dark
+                    ? Color.FromArgb(200, 74, 85, 80)
+                    : Color.FromArgb(200, 196, 206, 220));
+            }
+            else
+            {
+                byte acrylicAlpha = (byte)Math.Round(100 + matT * 95);
+                previewCard.Background = new SolidColorBrush(dark
+                    ? Color.FromArgb(acrylicAlpha, 27, 32, 29)
+                    : Color.FromArgb(acrylicAlpha, 249, 250, 252));
+                previewCard.BorderBrush = new SolidColorBrush(dark
+                    ? Color.FromArgb(165, 255, 255, 255)
+                    : Color.FromArgb(215, 255, 255, 255));
+            }
+
             txtPreviewTitle.Foreground = new SolidColorBrush(dark
                 ? Color.FromArgb(255, 244, 244, 245)
                 : Color.FromArgb(255, 9, 9, 11));
@@ -305,8 +359,8 @@ public static class PersonalizationDialogs
                 ? Color.FromArgb(255, 161, 161, 170)
                 : Color.FromArgb(255, 90, 99, 112));
             previewMockBar.Background = new SolidColorBrush(dark
-                ? Color.FromArgb(255, 35, 41, 37)
-                : Color.FromArgb(255, 235, 240, 245));
+                ? Color.FromArgb(215, 35, 41, 37)
+                : Color.FromArgb(215, 235, 240, 245));
             txtMockItem.Foreground = new SolidColorBrush(dark
                 ? Color.FromArgb(255, 212, 212, 216)
                 : Color.FromArgb(255, 39, 39, 42));
@@ -314,7 +368,9 @@ public static class PersonalizationDialogs
             txtPillTheme.Text = dark ? "深色主题" : "浅色主题";
             txtPillMaterial.Text = draft.BackdropMode switch
             {
-                AppBackdropMode.Mica => ThemeManager.IsMicaSupported ? "Mica 云母" : "Acrylic 降级",
+                AppBackdropMode.Mica => ThemeManager.IsMicaSupported
+                    ? $"Mica {draft.PanelOpacityPercent}%"
+                    : $"Acrylic 降级 {draft.PanelOpacityPercent}%",
                 AppBackdropMode.Solid => "极简纯色",
                 _ => $"Acrylic {draft.PanelOpacityPercent}%"
             };

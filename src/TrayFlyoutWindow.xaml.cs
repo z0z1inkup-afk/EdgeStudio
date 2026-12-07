@@ -92,9 +92,14 @@ public sealed partial class TrayFlyoutWindow : Window
         RefreshView();
     }
 
-    public void ApplyCurrentTheme()
+    public void ApplyCurrentTheme(PersonalizationSettings? overrideSettings = null)
     {
-        ThemeManager.ApplyToWindow(this, _hwnd, _appWindow, App.Current.Config.Personalization, customizeTitleBar: false);
+        ThemeManager.ApplyToWindow(
+            this,
+            _hwnd,
+            _appWindow,
+            overrideSettings ?? App.Current.Config.Personalization,
+            customizeTitleBar: false);
     }
 
     public void ToggleOrShowAt(int screenX, int screenY)

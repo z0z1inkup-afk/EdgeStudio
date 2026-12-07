@@ -51,11 +51,15 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
     {
         var results = new List<TrayIconInfo>();
         var matchedKeys = new HashSet<(long Hwnd, uint UId)>();
+        var matchedGuids = new HashSet<Guid>();
 
         // 1. 先纳入本程序已深度隐藏且窗口仍存活的图标（避免对其执行 dwState=0 试探而意外解除隐藏）
         foreach (var item in SystemTrayManager.GetHiddenEntriesSnapshot())
         {
-            matchedKeys.Add((item.Hwnd.ToInt64(), item.UId));
+            if (item.Entry.GuidItem != Guid.Empty && !matchedGuids.Add(item.Entry.GuidItem))
+                continue;
+            if (!matchedKeys.Add((item.Hwnd.ToInt64(), item.UId)))
+                continue;
             if (processFilter != null && !processFilter.Contains(item.Entry.Proc))
                 continue;
 
@@ -116,14 +120,39 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
             if (!byProcName.TryGetValue(procName, out var runningGroups) || runningGroups.Count == 0)
                 continue;
 
+            var nonGuidRegUIds = new List<uint>();
             var candidateUIds = new List<uint>();
             var candidateGuids = new List<Guid>();
+            var guidToRegUIds = new Dictionary<Guid, List<uint>>();
+            bool allRegHaveGuid = true;
             foreach (var reg in group)
             {
-                if (reg.UId.HasValue && !candidateUIds.Contains(reg.UId.Value))
-                    candidateUIds.Add(reg.UId.Value);
-                if (reg.GuidItem != Guid.Empty && !candidateGuids.Contains(reg.GuidItem))
-                    candidateGuids.Add(reg.GuidItem);
+                if (reg.GuidItem != Guid.Empty)
+                {
+                    if (!candidateGuids.Contains(reg.GuidItem))
+                        candidateGuids.Add(reg.GuidItem);
+                    if (reg.UId.HasValue)
+                    {
+                        if (!guidToRegUIds.TryGetValue(reg.GuidItem, out var uidList))
+                        {
+                            uidList = [];
+                            guidToRegUIds[reg.GuidItem] = uidList;
+                        }
+                        if (!uidList.Contains(reg.UId.Value))
+                            uidList.Add(reg.UId.Value);
+                    }
+                }
+                else
+                {
+                    allRegHaveGuid = false;
+                    if (reg.UId.HasValue && !nonGuidRegUIds.Contains(reg.UId.Value))
+                        nonGuidRegUIds.Add(reg.UId.Value);
+                }
+            }
+            foreach (uint u in nonGuidRegUIds)
+            {
+                if (!candidateUIds.Contains(u))
+                    candidateUIds.Add(u);
             }
             foreach (uint u in CommonProbeUIds)
             {
@@ -133,7 +162,15 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
 
             foreach (var pGroup in runningGroups)
             {
-                var foundHits = ProbeProcessIcons(pGroup, candidateUIds, candidateGuids, matchedKeys);
+                var foundHits = ProbeProcessIcons(
+                    pGroup,
+                    candidateUIds,
+                    candidateGuids,
+                    matchedKeys,
+                    matchedGuids,
+                    guidToRegUIds,
+                    skipCommonProbeIfGuidHit: allRegHaveGuid,
+                    nonGuidRegUIds: nonGuidRegUIds);
                 foreach (var (hwnd, uid, guid) in foundHits)
                 {
                     matchedKeys.Add((hwnd.ToInt64(), uid));
@@ -199,7 +236,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
             var rankedProcs = RankProcessesForUiaName(btn.Name, procGroups.Values);
             foreach (var pGroup in rankedProcs.Take(3))
             {
-                var foundHits = ProbeProcessIcons(pGroup, CommonProbeUIds, [], matchedKeys, stopAtFirstHit: true);
+                var foundHits = ProbeProcessIcons(pGroup, CommonProbeUIds, [], matchedKeys, matchedGuids, stopAtFirstHit: true);
                 if (foundHits.Count == 0) continue;
 
                 var (hwnd, uid, guid) = foundHits[0];
@@ -245,15 +282,59 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
         IReadOnlyList<uint> candidateUIds,
         IReadOnlyList<Guid> candidateGuids,
         HashSet<(long Hwnd, uint UId)> alreadyMatched,
+        HashSet<Guid> matchedGuids,
+        Dictionary<Guid, List<uint>>? guidToRegUIds = null,
+        bool skipCommonProbeIfGuidHit = false,
+        IReadOnlyList<uint>? nonGuidRegUIds = null,
         bool stopAtFirstHit = false)
     {
         var hits = new List<(IntPtr Hwnd, uint UId, Guid GuidItem)>();
+
+        // 1. 优先按 GuidItem 为外层探测：Shell_NotifyIconW(NIF_GUID) 按 guidItem 全局匹配并忽略具体 hwnd，
+        // 同一 guidItem 全局最多只能命中 1 个有效窗口，命中后立即 break 跳出窗口循环，防止多窗口重复计数。
+        foreach (Guid guid in candidateGuids)
+        {
+            if (guid == Guid.Empty || matchedGuids.Contains(guid))
+                continue;
+
+            uint syntheticUid = (uint)guid.GetHashCode();
+            foreach (IntPtr hwnd in pGroup.Hwnds)
+            {
+                if (!NativeMethods.IsWindow(hwnd)) continue;
+                if (alreadyMatched.Contains((hwnd.ToInt64(), syntheticUid)))
+                    continue;
+
+                if (SystemTrayManager.ProbeIconExists(hwnd, 0, guid))
+                {
+                    matchedGuids.Add(guid);
+                    alreadyMatched.Add((hwnd.ToInt64(), syntheticUid));
+                    if (guidToRegUIds != null && guidToRegUIds.TryGetValue(guid, out var assocUids))
+                    {
+                        foreach (uint u in assocUids)
+                        {
+                            alreadyMatched.Add((hwnd.ToInt64(), u));
+                        }
+                    }
+                    hits.Add((hwnd, syntheticUid, guid));
+                    if (stopAtFirstHit) return hits;
+                    break;
+                }
+            }
+        }
+
+        // 2. 若该进程在注册表中的条目全部为 GUID 图标且已命中，则仅补充探测非 GUID 注册表 UID（跳过盲扫 CommonProbeUIds）
+        IReadOnlyList<uint> uidsToProbe = (skipCommonProbeIfGuidHit && hits.Count > 0)
+            ? (nonGuidRegUIds ?? [])
+            : candidateUIds;
+
+        if (uidsToProbe.Count == 0)
+            return hits;
 
         foreach (IntPtr hwnd in pGroup.Hwnds)
         {
             if (!NativeMethods.IsWindow(hwnd)) continue;
 
-            foreach (uint uid in candidateUIds)
+            foreach (uint uid in uidsToProbe)
             {
                 if (alreadyMatched.Contains((hwnd.ToInt64(), uid)))
                 {
@@ -262,21 +343,8 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
 
                 if (SystemTrayManager.ProbeIconExists(hwnd, uid))
                 {
+                    alreadyMatched.Add((hwnd.ToInt64(), uid));
                     hits.Add((hwnd, uid, Guid.Empty));
-                    if (stopAtFirstHit) return hits;
-                }
-            }
-
-            foreach (Guid guid in candidateGuids)
-            {
-                if (guid == Guid.Empty) continue;
-                uint syntheticUid = (uint)guid.GetHashCode();
-                if (alreadyMatched.Contains((hwnd.ToInt64(), syntheticUid)))
-                    continue;
-
-                if (SystemTrayManager.ProbeIconExists(hwnd, 0, guid))
-                {
-                    hits.Add((hwnd, syntheticUid, guid));
                     if (stopAtFirstHit) return hits;
                 }
             }
