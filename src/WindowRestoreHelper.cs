@@ -34,6 +34,7 @@ namespace SteamEdgeHide
         private const uint SWP_NOZORDER = 0x0004;
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint SWP_ASYNCWINDOWPOS = 0x4000;
+        private const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
 
         private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
 
@@ -175,6 +176,9 @@ namespace SteamEdgeHide
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
 
         [DllImport("advapi32.dll", SetLastError = true)]
         private static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
@@ -466,6 +470,22 @@ namespace SteamEdgeHide
             outH = h;
         }
 
+        public static void RestoreDwmTransitions(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
+            {
+                return;
+            }
+            try
+            {
+                int disabled = 0;
+                DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, ref disabled, sizeof(int));
+            }
+            catch
+            {
+            }
+        }
+
         public static bool RestoreSingleWindow(HiddenWindowRecord rec, bool forceAsync, out string note)
         {
             note = string.Empty;
@@ -483,6 +503,7 @@ namespace SteamEdgeHide
                     return true;
                 }
 
+                RestoreDwmTransitions(hwnd);
                 bool hung = forceAsync || IsWindowHung(hwnd, 300);
                 uint asyncBit = hung ? SWP_ASYNCWINDOWPOS : 0u;
 

@@ -164,6 +164,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
     private readonly Dictionary<IntPtr, BookmarkEntry> _entries = [];
     private readonly Dictionary<(IntPtr MonitorHandle, DockEdge Edge), MiniDockEntry> _miniDocks = [];
+    private readonly Dictionary<IntPtr, long> _hoverSuspendedUntil = [];
     private readonly Queue<BookmarkInteractionEvent> _interactions = [];
     private readonly object _interactLock = new();
     private bool _contextMenuOpen;
@@ -1222,6 +1223,42 @@ internal sealed class EdgeBookmarkManager : IDisposable
         }
     }
 
+    public void SuspendHoverTrigger(IntPtr targetHwnd, long untilTick)
+    {
+        if (targetHwnd == IntPtr.Zero) return;
+        _hoverSuspendedUntil[targetHwnd] = untilTick;
+        MarkSuppressHoverUntilLeave(targetHwnd);
+    }
+
+    public void ClearHoverSuspension(IntPtr targetHwnd)
+    {
+        if (targetHwnd == IntPtr.Zero) return;
+        _hoverSuspendedUntil.Remove(targetHwnd);
+        if (_entries.TryGetValue(targetHwnd, out var entry))
+        {
+            entry.SuppressHoverUntilLeave = false;
+        }
+        foreach (var dock in _miniDocks.Values)
+        {
+            if (dock.SuppressHoverTargetHwnd == targetHwnd)
+            {
+                dock.SuppressHoverTargetHwnd = IntPtr.Zero;
+            }
+        }
+    }
+
+    private bool IsHoverSuspended(IntPtr targetHwnd, long nowTick)
+    {
+        if (targetHwnd == IntPtr.Zero || !_hoverSuspendedUntil.TryGetValue(targetHwnd, out long until))
+            return false;
+        if (nowTick >= until)
+        {
+            _hoverSuspendedUntil.Remove(targetHwnd);
+            return false;
+        }
+        return true;
+    }
+
     /// <summary>
     /// 评估需要触发唤出的书签目标（仅传统 HoverClassic 模式使用；ClickAutoHide 由单击驱动）。
     /// </summary>
@@ -1307,8 +1344,11 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 entry.LastRenderKey = "";
             }
 
-            if (isMouseDown || entry.SuppressHoverUntilLeave)
+            if (isMouseDown || entry.SuppressHoverUntilLeave || IsHoverSuspended(targetHwnd, nowTick))
+            {
+                entry.HoverSinceTick = 0;
                 continue;
+            }
 
             if (entry.HoverSinceTick == 0)
             {
@@ -1370,8 +1410,12 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 continue;
             }
 
-            if (isMouseDown || dock.SuppressHoverTargetHwnd == slotHwnd || !activeSet.Contains(slotHwnd))
+            if (isMouseDown || dock.SuppressHoverTargetHwnd == slotHwnd || !activeSet.Contains(slotHwnd) ||
+                IsHoverSuspended(slotHwnd, nowTick))
+            {
+                dock.HoverSinceTick = 0;
                 continue;
+            }
 
             if (dock.HoverSinceTick == 0)
             {
@@ -2402,6 +2446,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
             }
         }
         _miniDocks.Clear();
+        _hoverSuspendedUntil.Clear();
     }
 
     private static IntPtr ResolveSingleEntryKey(BookmarkRenderRequest req)

@@ -4,6 +4,21 @@
 
 ---
 
+## [v3.4.5] - 2026-12-08
+
+### ✨ 体验优化与核心修复
+- **消除贴边失焦自动隐藏时窗口闪烁 2 下的问题**（`src/NativeMethods.cs`、`src/WindowRestoreHelper.cs`、`src/EdgeBookmarkManager.cs`、`src/EdgeHideController.cs`）
+  - 合并位移与 Z-Order 为单次原子 `SetWindowPos`，统一附带 `SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_DEFERERASE`，阻止微信等 Qt/Chromium 框架窗口在移出瞬间触发 `WM_WINDOWPOSCHANGING` 坐标纠偏回弹；
+  - 严格执行「先 `SW_HIDE` 隐藏，再同步任务栏图标与副窗状态」，移除藏回后多余的 `SetWindowPos` 调用与冗余 `WS_EX_TOOLWINDOW` 切换；
+  - 纳入贴边托管及隐藏时禁用 `DWMWA_TRANSITIONS_FORCEDISABLED`，解绑、退出及异常看门狗（`WindowRestoreHelper.RestoreDwmTransitions`）还原时自动恢复为 `0`；
+  - 新增 `SlidingToHidden`/`Hidden` 防重入锁、`200ms` 隐藏冷却期（屏蔽同 PID 幽灵焦点与伴生子窗抢焦，仅用户显式点击/热键可打破）以及隐藏动画/冷却期悬停热区冻结。
+- **开机自启与冷启动软件加载全程锁定在贴边书签位**（`src/EdgeHideController.cs`）
+  - 新增 `EVENT_OBJECT_SHOW`（`0x8002`）首帧零延迟拦截：点击书签冷启动（`5000ms` 窗口）首帧立即锚定在贴边展开位加载，开机自启/后台静默启动则首帧直接无感送入隐藏态；
+  - 新增 `3000ms` 启动期贴边锚定守护（`LaunchAnchoringUntil` + `EVENT_OBJECT_LOCATIONCHANGE` `0x800B`），阻止软件加载期间自行跳回屏幕中央，且在检测到鼠标左键拖拽时立即放行不抢控制权；
+  - 新增 Splash 启动页 / 无 `WS_THICKFRAME` 小窗 `SWP_NOSIZE` 防拉伸保护，待可调尺寸主窗出现或 `Rebind` 后再应用记忆尺寸，完整保留多进程防分身与同 PID 副窗随动守护。
+
+---
+
 ## [v3.4.4] - 2026-12-07
 
 ### 🐛 问题修复

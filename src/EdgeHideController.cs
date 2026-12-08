@@ -88,7 +88,23 @@ public sealed class EdgeHideController : IDisposable
         public long UnreadPulseStartTick;
         public bool DeferAutoDockWhileSiblingVisible;
         public NativeMethods.RECT InitialSpawnRect;
+
+        public long LastHideTick;
+        public bool IsDwmTransitionsDisabled;
+        public long LaunchAnchoringUntil;
+        public bool LaunchAnchorKeepVisible;
+        public bool LaunchAnchorWasSplash;
+        public long LastAnchorCorrectionTick;
     }
+
+    private const int HideCooldownMs = 200;
+    private const int BookmarkLaunchWindowMs = 5000;
+    private const int LaunchAnchorDurationMs = 3000;
+    private const uint SwpAtomicMoveFlags =
+        NativeMethods.SWP_NOACTIVATE |
+        NativeMethods.SWP_NOOWNERZORDER |
+        NativeMethods.SWP_NOSENDCHANGING |
+        NativeMethods.SWP_DEFERERASE;
 
     private AppConfig _config;
     private readonly DispatcherQueue _dispatcher;
@@ -103,7 +119,16 @@ public sealed class EdgeHideController : IDisposable
 
     private readonly NativeMethods.WinEventDelegate _fgEventDelegate;
     private IntPtr _fgWinEventHook;
+    private readonly NativeMethods.WinEventDelegate _showEventDelegate;
+    private IntPtr _showWinEventHook;
+    private readonly NativeMethods.WinEventDelegate _locEventDelegate;
+    private IntPtr _locWinEventHook;
     private readonly Queue<(NativeMethods.POINT Pt, long Tick)> _edgeBumpSamples = [];
+    private volatile HashSet<string> _managedProcessNames = new(StringComparer.OrdinalIgnoreCase);
+    private volatile bool _hasActiveLaunchAnchors;
+    private readonly Dictionary<string, long> _pendingBookmarkLaunchByRule = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _pendingBookmarkLaunchByProc = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<IntPtr> _handlingShowHwnds = [];
 
     private IntPtr _lastActiveStandardAppHwnd;
     private bool _wasMouseDown;
@@ -143,12 +168,31 @@ public sealed class EdgeHideController : IDisposable
         _config = config;
         _dispatcher = dispatcherQueue;
         _persistConfigCallback = persistConfigCallback;
+        RefreshManagedProcessNameCache();
         _fgEventDelegate = OnWinEventForegroundChanged;
         _fgWinEventHook = NativeMethods.SetWinEventHook(
             NativeMethods.EVENT_SYSTEM_FOREGROUND,
             NativeMethods.EVENT_SYSTEM_FOREGROUND,
             IntPtr.Zero,
             _fgEventDelegate,
+            0,
+            0,
+            NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
+        _showEventDelegate = OnWinEventObjectShow;
+        _showWinEventHook = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_OBJECT_SHOW,
+            NativeMethods.EVENT_OBJECT_SHOW,
+            IntPtr.Zero,
+            _showEventDelegate,
+            0,
+            0,
+            NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
+        _locEventDelegate = OnWinEventObjectLocationChange;
+        _locWinEventHook = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+            NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+            IntPtr.Zero,
+            _locEventDelegate,
             0,
             0,
             NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
@@ -322,6 +366,11 @@ public sealed class EdgeHideController : IDisposable
     {
         if (oldKey != newHwnd)
         {
+            if (oldKey.ToInt64() > 0 && s.IsDwmTransitionsDisabled && NativeMethods.IsWindow(oldKey))
+            {
+                NativeMethods.SetDwmTransitionsDisabled(oldKey, false);
+            }
+            s.IsDwmTransitionsDisabled = false;
             _sessions.Remove(oldKey);
             _sessions[newHwnd] = s;
         }
@@ -463,6 +512,7 @@ public sealed class EdgeHideController : IDisposable
     public void UpdateConfig(AppConfig config)
     {
         _config = config;
+        RefreshManagedProcessNameCache();
         if (!_config.BlockOnFullscreen)
         {
             NativeMethods.RestoreHiddenSystemTaskbars();
@@ -676,6 +726,7 @@ public sealed class EdgeHideController : IDisposable
                 r.Enabled = false;
             }
             _persistConfigCallback();
+            RefreshManagedProcessNameCache();
             ReconcileSessionsWithRules();
             StateChanged?.Invoke();
             return false;
@@ -738,6 +789,7 @@ public sealed class EdgeHideController : IDisposable
         }
 
         _persistConfigCallback();
+        RefreshManagedProcessNameCache();
         ScanMatchingWindows();
 
         string? cachedExe = win.ExecutablePath ?? NativeMethods.GetProcessFullPath(win.Pid);
@@ -805,16 +857,11 @@ public sealed class EdgeHideController : IDisposable
 
         s.Edge = edge;
         CaptureSessionRestoreRect(s, rule, rect);
-        EnsureSessionTopMost(s, true);
-        SyncTaskbarVisibility(s, rule, forceReapply: true);
+        EnsureDwmTransitionsDisabled(s);
 
         var (desiredW, desiredH) = ResolveDesiredSize(rule, work, rect.Width, rect.Height);
         s.DockWidth = desiredW;
         s.DockHeight = desiredH;
-        if (rect.Width != desiredW || rect.Height != desiredH)
-        {
-            ResizeAndMoveWindowNoActivate(s.Hwnd, rect.Left, rect.Top, desiredW, desiredH, NativeMethods.HWND_TOPMOST);
-        }
 
         RecordWindowSizeIfChanged(rule, desiredW, desiredH);
         RecordDockPlacementIfChanged(rule, s.Edge, rect);
@@ -928,6 +975,7 @@ public sealed class EdgeHideController : IDisposable
         {
             matchedRule.Enabled = false;
             _persistConfigCallback();
+            RefreshManagedProcessNameCache();
             ReconcileSessionsWithRules();
             StateChanged?.Invoke();
             return (true, $"已停用贴边绑定：{matchedRule.DisplayName}");
@@ -974,6 +1022,7 @@ public sealed class EdgeHideController : IDisposable
 
         _config.Targets.Add(newRule);
         _persistConfigCallback();
+        RefreshManagedProcessNameCache();
         ScanMatchingWindows();
         StateChanged?.Invoke();
         return (true, $"已绑定并贴边记忆：{newRule.DisplayName}");
@@ -1339,6 +1388,10 @@ public sealed class EdgeHideController : IDisposable
 
             if (removeTopMost)
             {
+                if (validHwnd)
+                {
+                    RestoreDwmTransitionsIfNeeded(s);
+                }
                 if (s.IsTaskbarTabHidden && validHwnd)
                 {
                     NativeMethods.SetTaskbarIconVisible(s.Hwnd, true);
@@ -1679,6 +1732,18 @@ public sealed class EdgeHideController : IDisposable
         bool justReleasedMouse = _wasMouseDown && !isMouseDown;
         _wasMouseDown = isMouseDown;
 
+        if (_hasActiveLaunchAnchors)
+        {
+            foreach (var anchored in _sessions.Values)
+            {
+                if (anchored.LaunchAnchoringUntil > 0 && (isMouseDown || now >= anchored.LaunchAnchoringUntil))
+                {
+                    anchored.LaunchAnchoringUntil = 0;
+                }
+            }
+            RefreshActiveLaunchAnchorsFlag(now);
+        }
+
         NativeMethods.GetCursorPos(out var cursor);
         IntPtr hoverRootHwnd = IntPtr.Zero;
         uint hoverPid = 0;
@@ -1909,6 +1974,10 @@ public sealed class EdgeHideController : IDisposable
 
             if (s.IsHiddenByEdgeStudio)
             {
+                if (IsInHideCooldown(s, now))
+                {
+                    continue;
+                }
                 // 目标软件在外部被自行 SW_SHOW 亮出：立即自校内部态并防盖住书签底座
                 s.IsHiddenByEdgeStudio = false;
                 s.State = s.Edge != DockEdge.None ? DockState.Visible : DockState.Unmanaged;
@@ -2046,8 +2115,7 @@ public sealed class EdgeHideController : IDisposable
                 if (detected != DockEdge.None)
                 {
                     s.Edge = detected;
-                    EnsureSessionTopMost(s, true);
-                    SyncTaskbarVisibility(s, rule, forceReapply: true);
+                    EnsureDwmTransitionsDisabled(s);
 
                     var (desiredW, desiredH) = ResolveDesiredSize(rule, work, rect.Width, rect.Height);
                     s.DockWidth = desiredW;
@@ -2110,6 +2178,8 @@ public sealed class EdgeHideController : IDisposable
                         }
                         else
                         {
+                            EnsureSessionTopMost(s, true);
+                            SyncTaskbarVisibility(s, rule, forceReapply: true);
                             if (rect.Width != s.DockWidth || rect.Height != s.DockHeight || autoRedockingFromMemory)
                             {
                                 ResizeAndMoveWindowNoActivate(hwnd, visX, visY, s.DockWidth, s.DockHeight, NativeMethods.HWND_TOPMOST);
@@ -2179,6 +2249,7 @@ public sealed class EdgeHideController : IDisposable
                     }
                     else if (justReleasedMouse && IsFarFromAllEdges(rect, work, effectiveUnsnap))
                     {
+                        RestoreDwmTransitionsIfNeeded(s);
                         if (!_pinnedWindows.Contains(hwnd))
                         {
                             SetTopMostFlag(hwnd, false);
@@ -2226,6 +2297,10 @@ public sealed class EdgeHideController : IDisposable
             }
             else if (s.State == DockState.Hidden)
             {
+                if (IsInHideCooldown(s, now))
+                {
+                    continue;
+                }
                 // 物理窗口仍可见却处于 Hidden 态（说明未走 SW_HIDE 或被外部打断），立即自校回 Visible 态
                 s.State = DockState.Visible;
                 s.SlotState = BookmarkSlotState.Visible;
@@ -2656,33 +2731,30 @@ public sealed class EdgeHideController : IDisposable
     {
         if (!IsHwndOwnedBySession(s.Hwnd, s))
             return;
+        if (s.State == DockState.Hidden && s.IsHiddenByEdgeStudio && !NativeMethods.IsWindowVisible(s.Hwnd))
+            return;
 
+        long now = Environment.TickCount64;
+        EnsureDwmTransitionsDisabled(s);
         s.LastHiddenTitle = NativeMethods.GetWindowTitle(s.Hwnd);
+
+        // 先执行隐藏，再同步任务栏与副窗属性，避免仍可见期间切换扩展属性引发二次闪烁
         NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_HIDE);
 
-        if (s.HasRestoreRect && !s.WasMaximizedBeforeHide)
-        {
-            NativeMethods.SetWindowPos(
-                s.Hwnd,
-                IntPtr.Zero,
-                s.RestoreLeft,
-                s.RestoreTop,
-                0,
-                0,
-                NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
-        }
-
+        s.LastHideTick = now;
         s.IsHiddenByEdgeStudio = true;
         s.State = DockState.Hidden;
         s.SlotState = BookmarkSlotState.Hidden;
         s.InteractionMode = BookmarkSessionMode.None;
         s.ManualPinHold = false;
         s.MouseOutsideSinceTick = 0;
+        s.LaunchAnchoringUntil = 0;
+        RefreshActiveLaunchAnchorsFlag(now);
 
         SyncTaskbarVisibility(s, rule, forceReapply: true);
         SessionReturnedToDockRequested?.Invoke(s.ProcessName);
-        _bookmarkManager.MarkSuppressHoverUntilLeave(s.Hwnd);
-        MaintainAuxiliaryPopups(Environment.TickCount64, IntPtr.Zero, forceImmediate: true);
+        _bookmarkManager.SuspendHoverTrigger(s.Hwnd, now + HideCooldownMs);
+        MaintainAuxiliaryPopups(now, IntPtr.Zero, forceImmediate: true);
         SyncRuntimeSnapshot();
         if (notifyStateChanged)
         {
@@ -2697,6 +2769,7 @@ public sealed class EdgeHideController : IDisposable
 
         if (toVisible)
         {
+            BreakHideCooldown(s);
             bool wasSwHidden = s.IsHiddenByEdgeStudio || !NativeMethods.IsWindowVisible(s.Hwnd);
             s.IsHiddenByEdgeStudio = false;
 
@@ -2799,6 +2872,10 @@ public sealed class EdgeHideController : IDisposable
             return;
         }
 
+        if (s.State is DockState.SlidingToHidden or DockState.Hidden)
+        {
+            return;
+        }
         if (s.IsHiddenByEdgeStudio && !NativeMethods.IsWindowVisible(s.Hwnd))
         {
             s.State = DockState.Hidden;
@@ -2826,6 +2903,12 @@ public sealed class EdgeHideController : IDisposable
             CaptureSessionRestoreRect(s, rule, curRect);
         }
 
+        EnsureDwmTransitionsDisabled(s);
+        long hideNow = Environment.TickCount64;
+        s.LastHideTick = hideNow;
+        s.LaunchAnchoringUntil = 0;
+        RefreshActiveLaunchAnchorsFlag(hideNow);
+
         if (_config.AnimationDurationMs <= 0 || s.Edge == DockEdge.Top || isZoomed)
         {
             CompleteHideWithSwHide(s, rule, notifyStateChanged: true);
@@ -2834,15 +2917,16 @@ public sealed class EdgeHideController : IDisposable
 
         int hw = s.DockWidth > 0 ? s.DockWidth : curRect.Width;
         int hh = s.DockHeight > 0 ? s.DockHeight : curRect.Height;
-        EnsureSessionTopMost(s, true);
         var (hideEndX, hideEndY) = ComputeTargetPosition(s.Edge, rule, hideWork, hideMonArea, curRect, hw, hh, visible: false);
 
-        s.AnimStartTick = Environment.TickCount64;
+        s.AnimStartTick = hideNow;
         s.AnimStartX = curRect.Left;
         s.AnimStartY = curRect.Top;
         s.AnimEndX = hideEndX;
         s.AnimEndY = hideEndY;
         s.State = DockState.SlidingToHidden;
+        s.IsTopMostApplied = true;
+        _bookmarkManager.SuspendHoverTrigger(s.Hwnd, hideNow + _config.AnimationDurationMs + HideCooldownMs);
         _timer.Interval = TimeSpan.FromMilliseconds(14);
         SyncRuntimeSnapshot();
         StateChanged?.Invoke();
@@ -3122,7 +3206,9 @@ public sealed class EdgeHideController : IDisposable
                     continue;
 
                 result.Add(BuildBookmarkRequest(s, item.Rule, item.Rect, item.MonHandle));
-                if (s.SlotState == BookmarkSlotState.Hidden)
+                if (s.SlotState == BookmarkSlotState.Hidden &&
+                    s.State != DockState.SlidingToHidden &&
+                    !IsInHideCooldown(s, Environment.TickCount64))
                 {
                     triggerCandidates.Add(s.Hwnd);
                 }
@@ -3198,6 +3284,8 @@ public sealed class EdgeHideController : IDisposable
     {
         if (IsPaused || fgHwnd == IntPtr.Zero || _bookmarkManager.IsBookmarkWindow(fgHwnd))
             return;
+        if (!NativeMethods.IsWindow(fgHwnd) || !NativeMethods.IsWindowVisible(fgHwnd))
+            return;
 
         bool effectiveBookmarkTopmost = _bookmarkTopmostPreviewOverride ?? _config.Bookmark.IsBookmarkTopmost;
         if (effectiveBookmarkTopmost)
@@ -3212,12 +3300,22 @@ public sealed class EdgeHideController : IDisposable
         long now = Environment.TickCount64;
         IntPtr fgRoot = NativeMethods.GetAncestor(fgHwnd, NativeMethods.GA_ROOT);
         if (fgRoot == IntPtr.Zero) fgRoot = fgHwnd;
+        if (!NativeMethods.IsWindow(fgRoot) || !NativeMethods.IsWindowVisible(fgRoot))
+            return;
+        string fgCls = NativeMethods.GetWindowClass(fgRoot);
+        if (IsAuxiliaryOrMessageWindowClass(fgCls))
+            return;
+        if (!NativeMethods.GetWindowRect(fgRoot, out var fgRect) || fgRect.Width <= 1 || fgRect.Height <= 1)
+            return;
+
         NativeMethods.GetWindowThreadProcessId(fgRoot, out uint fgPid);
         string? fgProc = fgPid != 0 ? GetProcessExeNameCached(fgPid) : null;
 
         bool changed = false;
         foreach (var s in _sessions.Values)
         {
+            if (IsInHideCooldown(s, now))
+                continue;
             if (s.SlotState != BookmarkSlotState.Visible ||
                 s.InteractionMode != BookmarkSessionMode.ActiveLocked ||
                 !IsHwndOwnedBySession(s.Hwnd, s) ||
@@ -3544,6 +3642,7 @@ public sealed class EdgeHideController : IDisposable
 
     private bool HandleSlotPrimaryActivate(DockedSession s, BindTargetRule? rule, long now, ref bool anyAnimating, bool forceShowIfVisible = false)
     {
+        BreakHideCooldown(s);
         // 物理真实状态自校兜底：只要目标窗口当前物理可见且在屏幕工作区内，绝不因内部状态脱节导致“收不回去”
         if (IsHwndOwnedBySession(s.Hwnd, s) &&
             NativeMethods.IsWindowVisible(s.Hwnd) &&
@@ -3675,31 +3774,30 @@ public sealed class EdgeHideController : IDisposable
 
     private bool ActivateTrayResidentSession(DockedSession s, BindTargetRule? rule, long now)
     {
+        MarkPendingBookmarkLaunch(rule, s.ProcessName, now);
+
         // 第一级：原窗口句柄仍有效（仅被 SW_HIDE）
         if (IsHwndOwnedBySession(s.Hwnd, s))
         {
             s.IsHiddenByEdgeStudio = false;
+            EnsureDwmTransitionsDisabled(s);
             NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_SHOW);
             if (NativeMethods.IsIconic(s.Hwnd))
             {
                 NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_RESTORE);
             }
+            bool isSplash = IsSplashOrNonResizableWindow(s.Hwnd, rule);
             if (s.Edge != DockEdge.None && !NativeMethods.IsZoomed(s.Hwnd) &&
                 NativeMethods.GetWindowRect(s.Hwnd, out var curRect) &&
                 TryGetDockAreas(s.Hwnd, out var work, out _))
             {
-                IntPtr monH = NativeMethods.MonitorFromWindow(s.Hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
-                int w = s.DockWidth > 0 ? s.DockWidth : Math.Max(100, curRect.Width);
-                int h = s.DockHeight > 0 ? s.DockHeight : Math.Max(80, curRect.Height);
-                var anchor = s.HasLastKnownRect ? s.LastKnownRect : curRect;
-                var (sx, sy, sw, sh) = ComputeSafeVisibleRect(monH, s.Edge, rule, work, anchor, w, h);
-                s.DockWidth = sw;
-                s.DockHeight = sh;
-                ResizeAndMoveWindowNoActivate(s.Hwnd, sx, sy, sw, sh, NativeMethods.HWND_TOPMOST);
-                var visRect = new NativeMethods.RECT { Left = sx, Top = sy, Right = sx + sw, Bottom = sy + sh };
-                s.LastKnownRect = visRect;
-                s.HasLastKnownRect = true;
-                CaptureSessionRestoreRect(s, rule, visRect);
+                ApplyLaunchAnchorPosition(s, rule, isSplash, now);
+                if (NativeMethods.GetWindowRect(s.Hwnd, out var anchoredRect))
+                {
+                    s.LastKnownRect = anchoredRect;
+                    s.HasLastKnownRect = true;
+                    CaptureSessionRestoreRect(s, rule, anchoredRect);
+                }
             }
             s.State = DockState.Visible;
             s.SlotState = BookmarkSlotState.Visible;
@@ -3709,6 +3807,7 @@ public sealed class EdgeHideController : IDisposable
             s.HasUnreadPulse = false;
             s.TrayResidentFallbackCheckTick = 0;
             s.TrayFallbackTriggered = false;
+            StartLaunchAnchoring(s, keepVisible: true, isSplash: isSplash, now: now);
             BringWindowToFrontReliably(s.Hwnd, activateInput: true, keepTopMost: _pinnedWindows.Contains(s.Hwnd) || !NativeMethods.IsZoomed(s.Hwnd));
             SyncRuntimeSnapshot();
             return true;
@@ -3722,27 +3821,24 @@ public sealed class EdgeHideController : IDisposable
             string? exe = newPid != 0 ? NativeMethods.GetProcessFullPath(newPid) : null;
             RebindSessionHwnd(s.Hwnd, s, hiddenWin, newPid != 0 ? newPid : s.Pid, exe);
             s.IsHiddenByEdgeStudio = false;
+            EnsureDwmTransitionsDisabled(s);
             NativeMethods.ShowWindow(hiddenWin, NativeMethods.SW_SHOW);
             if (NativeMethods.IsIconic(hiddenWin))
             {
                 NativeMethods.ShowWindow(hiddenWin, NativeMethods.SW_RESTORE);
             }
+            bool isSplash = IsSplashOrNonResizableWindow(hiddenWin, rule);
             if (s.Edge != DockEdge.None && !NativeMethods.IsZoomed(hiddenWin) &&
                 NativeMethods.GetWindowRect(hiddenWin, out var curRect) &&
                 TryGetDockAreas(hiddenWin, out var work, out _))
             {
-                IntPtr monH = NativeMethods.MonitorFromWindow(hiddenWin, NativeMethods.MONITOR_DEFAULTTONEAREST);
-                int w = s.DockWidth > 0 ? s.DockWidth : Math.Max(100, curRect.Width);
-                int h = s.DockHeight > 0 ? s.DockHeight : Math.Max(80, curRect.Height);
-                var anchor = s.HasLastKnownRect ? s.LastKnownRect : curRect;
-                var (sx, sy, sw, sh) = ComputeSafeVisibleRect(monH, s.Edge, rule, work, anchor, w, h);
-                s.DockWidth = sw;
-                s.DockHeight = sh;
-                ResizeAndMoveWindowNoActivate(hiddenWin, sx, sy, sw, sh, NativeMethods.HWND_TOPMOST);
-                var visRect = new NativeMethods.RECT { Left = sx, Top = sy, Right = sx + sw, Bottom = sy + sh };
-                s.LastKnownRect = visRect;
-                s.HasLastKnownRect = true;
-                CaptureSessionRestoreRect(s, rule, visRect);
+                ApplyLaunchAnchorPosition(s, rule, isSplash, now);
+                if (NativeMethods.GetWindowRect(hiddenWin, out var anchoredRect))
+                {
+                    s.LastKnownRect = anchoredRect;
+                    s.HasLastKnownRect = true;
+                    CaptureSessionRestoreRect(s, rule, anchoredRect);
+                }
             }
             s.State = DockState.Visible;
             s.SlotState = BookmarkSlotState.Visible;
@@ -3752,6 +3848,7 @@ public sealed class EdgeHideController : IDisposable
             s.HasUnreadPulse = false;
             s.TrayResidentFallbackCheckTick = 0;
             s.TrayFallbackTriggered = false;
+            StartLaunchAnchoring(s, keepVisible: true, isSplash: isSplash, now: now);
             BringWindowToFrontReliably(hiddenWin, activateInput: true, keepTopMost: _pinnedWindows.Contains(hiddenWin) || !NativeMethods.IsZoomed(hiddenWin));
             SyncRuntimeSnapshot();
             return true;
@@ -3877,6 +3974,7 @@ public sealed class EdgeHideController : IDisposable
 
     private void ActivateSessionToLocked(DockedSession s, BindTargetRule? rule, long now)
     {
+        BreakHideCooldown(s);
         s.InteractionMode = BookmarkSessionMode.ActiveLocked;
         s.ActiveLockedSinceTick = now;
         s.ManualPinHold = true;
@@ -4108,6 +4206,9 @@ public sealed class EdgeHideController : IDisposable
                 if (rebind is { } cand)
                 {
                     var oldSession = cand.Session;
+                    long scanNow = Environment.TickCount64;
+                    bool keepAnchor = oldSession.LaunchAnchoringUntil > scanNow ||
+                                      HasPendingBookmarkLaunch(matched, procName, scanNow);
                     RebindSessionHwnd(cand.Key, oldSession, hWnd, pid, exePath, procName);
                     oldSession.RuleId = matched.Id;
                     oldSession.DisplayName = matched.DisplayName;
@@ -4118,20 +4219,30 @@ public sealed class EdgeHideController : IDisposable
                     oldSession.TrayFallbackTriggered = false;
                     oldSession.LastKnownRect = r;
                     oldSession.HasLastKnownRect = true;
+                    EnsureDwmTransitionsDisabled(oldSession);
 
                     if (oldSession.Edge != DockEdge.None && !NativeMethods.IsZoomed(hWnd) &&
                         TryGetDockAreas(hWnd, out var rebindWork, out NativeMethods.RECT _rebindMon))
                     {
-                        IntPtr monH = NativeMethods.MonitorFromWindow(hWnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
-                        int reserve = GetEffectiveDockReserveThicknessPx(monH, oldSession.Edge, matched);
-                        if (oldSession.Edge == DockEdge.Top && reserve > 0 && r.Top < rebindWork.Top + reserve + 6)
+                        bool isSplash = IsSplashOrNonResizableWindow(hWnd, matched);
+                        if (keepAnchor)
                         {
-                            int w0 = oldSession.DockWidth > 0 ? oldSession.DockWidth : r.Width;
-                            int h0 = oldSession.DockHeight > 0 ? oldSession.DockHeight : r.Height;
-                            var (sx, sy, sw, sh) = ComputeSafeVisibleRect(monH, oldSession.Edge, matched, rebindWork, r, w0, h0);
-                            oldSession.DockWidth = sw;
-                            oldSession.DockHeight = sh;
-                            ResizeAndMoveWindowNoActivate(hWnd, sx, sy, sw, sh, NativeMethods.HWND_TOPMOST);
+                            ApplyLaunchAnchorPosition(oldSession, matched, isSplash, scanNow);
+                            StartLaunchAnchoring(oldSession, keepVisible: true, isSplash: isSplash, now: scanNow);
+                        }
+                        else
+                        {
+                            IntPtr monH = NativeMethods.MonitorFromWindow(hWnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+                            int reserve = GetEffectiveDockReserveThicknessPx(monH, oldSession.Edge, matched);
+                            if (oldSession.Edge == DockEdge.Top && reserve > 0 && r.Top < rebindWork.Top + reserve + 6)
+                            {
+                                int w0 = oldSession.DockWidth > 0 ? oldSession.DockWidth : r.Width;
+                                int h0 = oldSession.DockHeight > 0 ? oldSession.DockHeight : r.Height;
+                                var (sx, sy, sw, sh) = ComputeSafeVisibleRect(monH, oldSession.Edge, matched, rebindWork, r, w0, h0);
+                                oldSession.DockWidth = sw;
+                                oldSession.DockHeight = sh;
+                                ResizeAndMoveWindowNoActivate(hWnd, sx, sy, sw, sh, NativeMethods.HWND_TOPMOST);
+                            }
                         }
                     }
 
@@ -4477,7 +4588,7 @@ public sealed class EdgeHideController : IDisposable
             hWnd,
             topMost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST,
             0, 0, 0, 0,
-            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | SwpAtomicMoveFlags);
     }
 
     /// <summary>
@@ -4499,7 +4610,7 @@ public sealed class EdgeHideController : IDisposable
             hWnd,
             insertAfter,
             x, y, 0, 0,
-            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING |
+            NativeMethods.SWP_NOSIZE | SwpAtomicMoveFlags |
             KeepZIfAlreadyTopMost(hWnd, insertAfter));
     }
 
@@ -4509,7 +4620,7 @@ public sealed class EdgeHideController : IDisposable
             hWnd,
             insertAfter,
             x, y, width, height,
-            NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING |
+            SwpAtomicMoveFlags |
             KeepZIfAlreadyTopMost(hWnd, insertAfter));
     }
 
@@ -4820,13 +4931,427 @@ public sealed class EdgeHideController : IDisposable
         return true;
     }
 
+    private void RefreshManagedProcessNameCache()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in _config.Targets)
+        {
+            if (!r.Enabled || string.IsNullOrWhiteSpace(r.ProcessName))
+                continue;
+            string clean = BindTargetRule.CleanProcessName(r.ProcessName);
+            if (!string.IsNullOrWhiteSpace(clean))
+                set.Add(clean);
+        }
+        _managedProcessNames = set;
+    }
+
+    private static void EnsureDwmTransitionsDisabled(DockedSession s)
+    {
+        if (s.IsDwmTransitionsDisabled || !s.HasValidHwnd || s.Hwnd.ToInt64() <= 0)
+            return;
+        NativeMethods.SetDwmTransitionsDisabled(s.Hwnd, true);
+        s.IsDwmTransitionsDisabled = true;
+    }
+
+    private static void RestoreDwmTransitionsIfNeeded(DockedSession s)
+    {
+        if (!s.IsDwmTransitionsDisabled)
+            return;
+        if (s.HasValidHwnd && s.Hwnd.ToInt64() > 0 && NativeMethods.IsWindow(s.Hwnd))
+        {
+            NativeMethods.SetDwmTransitionsDisabled(s.Hwnd, false);
+        }
+        s.IsDwmTransitionsDisabled = false;
+    }
+
+    private static bool IsInHideCooldown(DockedSession s, long now) =>
+        s.State == DockState.SlidingToHidden ||
+        (s.LastHideTick > 0 && now - s.LastHideTick < HideCooldownMs);
+
+    private void BreakHideCooldown(DockedSession s)
+    {
+        s.LastHideTick = 0;
+        if (s.Hwnd != IntPtr.Zero)
+        {
+            _bookmarkManager.ClearHoverSuspension(s.Hwnd);
+        }
+    }
+
+    private void MarkPendingBookmarkLaunch(BindTargetRule? rule, string? processName, long now)
+    {
+        long until = now + BookmarkLaunchWindowMs;
+        if (rule != null && !string.IsNullOrWhiteSpace(rule.Id))
+        {
+            _pendingBookmarkLaunchByRule[rule.Id] = until;
+        }
+        string clean = BindTargetRule.CleanProcessName(processName ?? rule?.ProcessName ?? "");
+        if (!string.IsNullOrWhiteSpace(clean))
+        {
+            _pendingBookmarkLaunchByProc[clean] = until;
+        }
+    }
+
+    private bool HasPendingBookmarkLaunch(BindTargetRule? rule, string? processName, long now)
+    {
+        if (rule != null && !string.IsNullOrWhiteSpace(rule.Id) &&
+            _pendingBookmarkLaunchByRule.TryGetValue(rule.Id, out long ruleUntil))
+        {
+            if (now <= ruleUntil) return true;
+            _pendingBookmarkLaunchByRule.Remove(rule.Id);
+        }
+
+        string clean = BindTargetRule.CleanProcessName(processName ?? rule?.ProcessName ?? "");
+        if (!string.IsNullOrWhiteSpace(clean) &&
+            _pendingBookmarkLaunchByProc.TryGetValue(clean, out long procUntil))
+        {
+            if (now <= procUntil) return true;
+            _pendingBookmarkLaunchByProc.Remove(clean);
+        }
+        return false;
+    }
+
+    private void StartLaunchAnchoring(DockedSession s, bool keepVisible, bool isSplash, long now)
+    {
+        if (!s.HasValidHwnd || s.Hwnd.ToInt64() <= 0 || s.Edge == DockEdge.None)
+            return;
+        s.LaunchAnchoringUntil = now + LaunchAnchorDurationMs;
+        s.LaunchAnchorKeepVisible = keepVisible;
+        s.LaunchAnchorWasSplash = isSplash;
+        s.LastAnchorCorrectionTick = now;
+        _hasActiveLaunchAnchors = true;
+    }
+
+    private void RefreshActiveLaunchAnchorsFlag(long now)
+    {
+        bool any = false;
+        foreach (var s in _sessions.Values)
+        {
+            if (s.LaunchAnchoringUntil > now && s.HasValidHwnd && s.Hwnd.ToInt64() > 0)
+            {
+                any = true;
+                break;
+            }
+        }
+        _hasActiveLaunchAnchors = any;
+    }
+
+    private static bool IsSplashOrNonResizableWindow(IntPtr hwnd, BindTargetRule? rule)
+    {
+        if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
+            return false;
+        int style = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_STYLE);
+        if ((style & NativeMethods.WS_THICKFRAME) == 0)
+            return true;
+
+        if (rule is { RememberSize: true } && rule.SavedWidth >= 300 && rule.SavedHeight >= 240 &&
+            NativeMethods.GetWindowRect(hwnd, out var rect))
+        {
+            if (rect.Width < rule.SavedWidth * 0.65 && rect.Height < rule.SavedHeight * 0.65)
+                return true;
+        }
+        return false;
+    }
+
+    private void ApplyLaunchAnchorPosition(DockedSession s, BindTargetRule? rule, bool isSplash, long now)
+    {
+        if (!IsHwndOwnedBySession(s.Hwnd, s) || s.Edge == DockEdge.None || NativeMethods.IsZoomed(s.Hwnd))
+            return;
+        if (!NativeMethods.GetWindowRect(s.Hwnd, out var curRect))
+            return;
+        if (!TryGetDockAreas(s.Hwnd, out var work, out _))
+            return;
+
+        IntPtr monH = NativeMethods.MonitorFromWindow(s.Hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+        var anchor = curRect;
+        if (s.HasLastKnownRect)
+        {
+            anchor = s.LastKnownRect;
+        }
+        else if (rule?.LastOffset is int off)
+        {
+            anchor = new NativeMethods.RECT
+            {
+                Left = s.Edge is DockEdge.Top or DockEdge.Bottom ? off : curRect.Left,
+                Top = s.Edge is DockEdge.Left or DockEdge.Right ? off : curRect.Top,
+                Right = (s.Edge is DockEdge.Top or DockEdge.Bottom ? off : curRect.Left) + curRect.Width,
+                Bottom = (s.Edge is DockEdge.Left or DockEdge.Right ? off : curRect.Top) + curRect.Height
+            };
+        }
+
+        if (isSplash)
+        {
+            // Splash 启动页 / 不可调尺寸小窗：仅锚定贴边位置并带 SWP_NOSIZE，禁止强行拉伸
+            var (sx, sy, _, _) = ComputeSafeVisibleRect(monH, s.Edge, rule, work, anchor, curRect.Width, curRect.Height);
+            if (Math.Abs(curRect.Left - sx) > 2 || Math.Abs(curRect.Top - sy) > 2)
+            {
+                MoveWindowNoActivate(s.Hwnd, sx, sy, NativeMethods.HWND_TOPMOST);
+                s.IsTopMostApplied = true;
+                s.LastAnchorCorrectionTick = now;
+            }
+            return;
+        }
+
+        int desiredW = s.DockWidth > 0 ? s.DockWidth : curRect.Width;
+        int desiredH = s.DockHeight > 0 ? s.DockHeight : curRect.Height;
+        if (rule is { RememberSize: true } && rule.SavedWidth > 0 && rule.SavedHeight > 0)
+        {
+            (desiredW, desiredH) = ResolveDesiredSize(rule, work, desiredW, desiredH);
+        }
+        var (tx, ty, tw, th) = ComputeSafeVisibleRect(monH, s.Edge, rule, work, anchor, desiredW, desiredH);
+        s.DockWidth = tw;
+        s.DockHeight = th;
+
+        bool needPos = Math.Abs(curRect.Left - tx) > 2 || Math.Abs(curRect.Top - ty) > 2;
+        bool needSize = Math.Abs(curRect.Width - tw) > 2 || Math.Abs(curRect.Height - th) > 2;
+        if (needSize)
+        {
+            ResizeAndMoveWindowNoActivate(s.Hwnd, tx, ty, tw, th, NativeMethods.HWND_TOPMOST);
+            s.IsTopMostApplied = true;
+            s.LastAnchorCorrectionTick = now;
+        }
+        else if (needPos)
+        {
+            MoveWindowNoActivate(s.Hwnd, tx, ty, NativeMethods.HWND_TOPMOST);
+            s.IsTopMostApplied = true;
+            s.LastAnchorCorrectionTick = now;
+        }
+    }
+
+    private void OnWinEventObjectShow(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+    {
+        if (IsPaused || idObject != NativeMethods.OBJID_WINDOW || idChild != NativeMethods.CHILDID_SELF || hwnd == IntPtr.Zero)
+            return;
+        if (_managedProcessNames.Count == 0 || _bookmarkManager.IsBookmarkWindow(hwnd))
+            return;
+
+        try
+        {
+            if (!NativeMethods.IsWindow(hwnd))
+                return;
+            NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == 0 || pid == (uint)Environment.ProcessId)
+                return;
+            string? procName = GetProcessExeNameCached(pid);
+            if (string.IsNullOrWhiteSpace(procName) || !_managedProcessNames.Contains(procName))
+                return;
+
+            HandleManagedWindowShownFirstFrame(hwnd, pid, procName);
+        }
+        catch
+        {
+        }
+    }
+
+    private void HandleManagedWindowShownFirstFrame(IntPtr hwnd, uint pid, string procName)
+    {
+        if (!_handlingShowHwnds.Add(hwnd))
+            return;
+        try
+        {
+            long now = Environment.TickCount64;
+            if (_sessions.TryGetValue(hwnd, out var existing))
+            {
+                if (existing.LaunchAnchoringUntil > now && existing.LaunchAnchorKeepVisible)
+                {
+                    var existingRule = GetRuleForSession(existing);
+                    ApplyLaunchAnchorPosition(existing, existingRule, existing.LaunchAnchorWasSplash, now);
+                }
+                return;
+            }
+
+            if (!NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd))
+                return;
+            if (NativeMethods.GetWindow(hwnd, NativeMethods.GW_OWNER) != IntPtr.Zero)
+                return;
+
+            int exStyle = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
+            if ((exStyle & (NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE)) != 0)
+                return;
+
+            string cls = NativeMethods.GetWindowClass(hwnd);
+            if (NativeMethods.IsSystemIgnoredClass(cls) || IsAuxiliaryOrMessageWindowClass(cls))
+                return;
+            if (NativeMethods.IsTargetWindowElevatedBlocked(hwnd))
+                return;
+            if (!NativeMethods.GetWindowRect(hwnd, out var rect) || rect.Width < 100 || rect.Height < 80)
+                return;
+
+            string title = NativeMethods.GetWindowTitle(hwnd);
+            var matched = FindMatchingRule(procName, cls, title, rect.Width);
+            bool hasPending = HasPendingBookmarkLaunch(matched, procName, now);
+            if (matched == null && hasPending)
+            {
+                matched = _config.Targets.FirstOrDefault(r =>
+                    r.Enabled &&
+                    r.LastEdge != DockEdge.None &&
+                    string.Equals(BindTargetRule.CleanProcessName(r.ProcessName), procName, StringComparison.OrdinalIgnoreCase));
+            }
+            if (matched == null || matched.LastEdge == DockEdge.None)
+                return;
+
+            // 多窗守护红线：已有同进程/同规则可见主窗时不抢管独立副窗或看图窗
+            if (HasActiveVisibleSiblingSession(pid, matched.Id, hwnd))
+                return;
+
+            NativeMethods.SetDwmTransitionsDisabled(hwnd, true);
+            string? exePath = NativeMethods.GetProcessFullPath(pid);
+            if (!string.IsNullOrWhiteSpace(exePath) && !string.Equals(matched.ExePath, exePath, StringComparison.OrdinalIgnoreCase))
+            {
+                matched.ExePath = exePath;
+                _persistConfigCallback();
+            }
+
+            DockedSession session;
+            var rebind = TryFindRebindCandidate(matched, procName, exePath);
+            if (rebind is { } cand)
+            {
+                session = cand.Session;
+                RebindSessionHwnd(cand.Key, session, hwnd, pid, exePath, procName);
+            }
+            else
+            {
+                session = new DockedSession
+                {
+                    Hwnd = hwnd,
+                    Pid = pid,
+                    ProcessName = procName,
+                    RuleId = matched.Id,
+                    DisplayName = matched.DisplayName,
+                    CachedExePath = exePath ?? "",
+                    InitialSpawnRect = rect
+                };
+                _sessions[hwnd] = session;
+            }
+
+            session.RuleId = matched.Id;
+            session.DisplayName = matched.DisplayName;
+            session.IsDwmTransitionsDisabled = true;
+            session.Edge = matched.LastEdge;
+            session.TrayResidentFallbackCheckTick = 0;
+            session.TrayFallbackTriggered = false;
+
+            bool isSplash = IsSplashOrNonResizableWindow(hwnd, matched);
+            if (hasPending)
+            {
+                session.IsHiddenByEdgeStudio = false;
+                session.State = DockState.Visible;
+                session.SlotState = BookmarkSlotState.Visible;
+                session.InteractionMode = BookmarkSessionMode.ActiveLocked;
+                session.ActiveLockedSinceTick = now;
+                session.ManualPinHold = true;
+                session.HasUnreadPulse = false;
+
+                ApplyLaunchAnchorPosition(session, matched, isSplash, now);
+                if (NativeMethods.GetWindowRect(hwnd, out var visRect))
+                {
+                    session.LastKnownRect = visRect;
+                    session.HasLastKnownRect = true;
+                    if (!isSplash)
+                    {
+                        CaptureSessionRestoreRect(session, matched, visRect);
+                    }
+                }
+                SyncTaskbarVisibility(session, matched, forceReapply: true);
+                StartLaunchAnchoring(session, keepVisible: true, isSplash: isSplash, now: now);
+                SyncRuntimeSnapshot();
+                StateChanged?.Invoke();
+            }
+            else if (matched.AutoRedock && !_pinnedWindows.Contains(hwnd))
+            {
+                if (TryGetDockAreas(hwnd, out var work, out _))
+                {
+                    IntPtr monH = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+                    var (dw, dh) = isSplash ? (rect.Width, rect.Height) : ResolveDesiredSize(matched, work, rect.Width, rect.Height);
+                    var anchor = rect;
+                    if (matched.LastOffset is int off)
+                    {
+                        anchor = new NativeMethods.RECT
+                        {
+                            Left = matched.LastEdge is DockEdge.Top or DockEdge.Bottom ? off : rect.Left,
+                            Top = matched.LastEdge is DockEdge.Left or DockEdge.Right ? off : rect.Top,
+                            Right = (matched.LastEdge is DockEdge.Top or DockEdge.Bottom ? off : rect.Left) + dw,
+                            Bottom = (matched.LastEdge is DockEdge.Left or DockEdge.Right ? off : rect.Top) + dh
+                        };
+                    }
+                    var (vx, vy, safeW, safeH) = ComputeSafeVisibleRect(monH, matched.LastEdge, matched, work, anchor, dw, dh);
+                    session.DockWidth = safeW;
+                    session.DockHeight = safeH;
+                    var targetVisRect = new NativeMethods.RECT { Left = vx, Top = vy, Right = vx + safeW, Bottom = vy + safeH };
+                    session.LastKnownRect = targetVisRect;
+                    session.HasLastKnownRect = true;
+                    CaptureSessionRestoreRect(session, matched, targetVisRect);
+                }
+                CompleteHideWithSwHide(session, matched, notifyStateChanged: true);
+            }
+        }
+        finally
+        {
+            _handlingShowHwnds.Remove(hwnd);
+        }
+    }
+
+    private void OnWinEventObjectLocationChange(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+    {
+        if (!_hasActiveLaunchAnchors || IsPaused || idObject != NativeMethods.OBJID_WINDOW || idChild != NativeMethods.CHILDID_SELF || hwnd == IntPtr.Zero)
+            return;
+
+        try
+        {
+            if (!_sessions.TryGetValue(hwnd, out var s))
+                return;
+
+            long now = Environment.TickCount64;
+            if (s.LaunchAnchoringUntil <= now)
+            {
+                s.LaunchAnchoringUntil = 0;
+                RefreshActiveLaunchAnchorsFlag(now);
+                return;
+            }
+            HandleLaunchAnchorLocationChange(s, now);
+        }
+        catch
+        {
+        }
+    }
+
+    private void HandleLaunchAnchorLocationChange(DockedSession s, long now)
+    {
+        if (NativeMethods.IsLeftMouseButtonDown())
+        {
+            s.LaunchAnchoringUntil = 0;
+            RefreshActiveLaunchAnchorsFlag(now);
+            return;
+        }
+        if (now - s.LastAnchorCorrectionTick < 16)
+            return;
+        if (!s.LaunchAnchorKeepVisible || s.State != DockState.Visible ||
+            !IsHwndOwnedBySession(s.Hwnd, s) || !NativeMethods.IsWindowVisible(s.Hwnd) ||
+            NativeMethods.IsIconic(s.Hwnd) || NativeMethods.IsZoomed(s.Hwnd))
+            return;
+
+        var rule = GetRuleForSession(s);
+        bool isSplash = s.LaunchAnchorWasSplash || IsSplashOrNonResizableWindow(s.Hwnd, rule);
+        ApplyLaunchAnchorPosition(s, rule, isSplash, now);
+    }
+
     public void Dispose()
     {
         _timer.Stop();
+        _hasActiveLaunchAnchors = false;
         if (_fgWinEventHook != IntPtr.Zero)
         {
             NativeMethods.UnhookWinEvent(_fgWinEventHook);
             _fgWinEventHook = IntPtr.Zero;
+        }
+        if (_showWinEventHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_showWinEventHook);
+            _showWinEventHook = IntPtr.Zero;
+        }
+        if (_locWinEventHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_locWinEventHook);
+            _locWinEventHook = IntPtr.Zero;
         }
         NativeMethods.RestoreHiddenSystemTaskbars();
         _pinOverlayManager.Dispose();

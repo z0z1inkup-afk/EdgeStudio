@@ -30,10 +30,12 @@ internal static class NativeMethods
     public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
-    public const uint SWP_ASYNCWINDOWPOS = 0x4000;
     public const uint SWP_FRAMECHANGED = 0x0020;
     public const uint SWP_SHOWWINDOW = 0x0040;
+    public const uint SWP_NOOWNERZORDER = 0x0200;
     public const uint SWP_NOSENDCHANGING = 0x0400;
+    public const uint SWP_DEFERERASE = 0x2000;
+    public const uint SWP_ASYNCWINDOWPOS = 0x4000;
 
     public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
@@ -55,6 +57,7 @@ internal static class NativeMethods
     public const int SM_CYDOUBLECLK = 37;
     public const uint LVM_GETSELECTEDCOUNT = 0x1032;
     public const uint SMTO_ABORTIFHUNG = 0x0002;
+    public const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     public const int DWMWA_CLOAKED = 14;
     public const uint ULW_ALPHA = 0x00000002;
@@ -109,6 +112,10 @@ internal static class NativeMethods
     public const uint EVENT_SYSTEM_MENUEND = 0x0005;
     public const uint EVENT_SYSTEM_MENUPOPUPSTART = 0x0006;
     public const uint EVENT_SYSTEM_MENUPOPUPEND = 0x0007;
+    public const uint EVENT_OBJECT_SHOW = 0x8002;
+    public const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
+    public const int OBJID_WINDOW = 0;
+    public const int CHILDID_SELF = 0;
     public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
     public const uint NIN_SELECT = 0x0400;
@@ -804,6 +811,21 @@ internal static class NativeMethods
         catch
         {
             // Ignore on unsupported configurations
+        }
+    }
+
+    public static void SetDwmTransitionsDisabled(IntPtr hwnd, bool disabled)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
+            return;
+        try
+        {
+            int val = disabled ? 1 : 0;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, ref val, sizeof(int));
+        }
+        catch
+        {
+            // Ignore on unsupported/elevated windows
         }
     }
 
