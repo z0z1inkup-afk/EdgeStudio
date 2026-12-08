@@ -8,7 +8,7 @@ namespace SteamEdgeHide;
 /// Windows 11 (22H2+ Build &gt;= 22621) 系统托盘图标枚举器：
 /// 1. 严格遵循 WinUI 3 / .NET 10 COM 红线，通过原生 VTable 调用 IUIAutomation 遍历 XAML 任务栏外显区与折叠区；
 /// 2. 结合 HKCU\Control Panel\NotifyIconSettings、运行中进程顶层及 HWND_MESSAGE 窗口枚举定位候选句柄与 uID；
-/// 3. 优先使用纯只读的 Shell_NotifyIconGetRect（零副作用）探测，未命中时再以 Shell_NotifyIconW(NIM_MODIFY, NIF_STATE, dwState=0, dwStateMask=NIS_HIDDEN) 兜底锁定有效 (hWnd, uID)。
+/// 3. 100% 使用纯只读的 Shell_NotifyIconGetRect（零副作用、严禁发送 NIM_MODIFY）锁定有效 (hWnd, uID)，兼容 MyDockFinder 等托盘 Hook 软件。
 /// </summary>
 public sealed class Win11TrayEnumerator : ITrayIconEnumerator
 {
@@ -60,7 +60,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
         var matchedKeys = new HashSet<(long Hwnd, uint UId)>();
         var matchedGuids = new HashSet<Guid>();
 
-        // 1. 先纳入本程序已深度隐藏且窗口仍存活的图标（避免对其执行 dwState=0 试探而意外解除隐藏）
+        // 1. 先纳入本程序已深度隐藏且窗口仍存活的图标（已隐藏图标的 Shell_NotifyIconGetRect 会返回 E_FAIL，优先合并快照防止从列表消失）
         foreach (var item in SystemTrayManager.GetHiddenEntriesSnapshot())
         {
             if (item.Entry.GuidItem != Guid.Empty && !matchedGuids.Add(item.Entry.GuidItem))
@@ -205,7 +205,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                 if (foundHits.Count == 0 &&
                     !(allRegHaveGuid && candidateGuids.Count > 0 && candidateGuids.All(matchedGuids.Contains)))
                 {
-                    List<IntPtr> childHwnds = CollectChildWindowsForGroup(pGroup, maxNewHwnds: 256);
+                    List<IntPtr> childHwnds = CollectChildWindowsForGroup(pGroup, maxNewHwnds: 64);
                     if (childHwnds.Count > 0)
                     {
                         pGroup.Hwnds.AddRange(childHwnds);
@@ -365,7 +365,6 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                 matchedKeys,
                 matchedGuids,
                 stopAtFirstHit: false,
-                readOnlyProbeOnly: true,
                 probeHwndAsUId: true);
             if (foundHits.Count == 0) continue;
 
@@ -439,13 +438,12 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
         IReadOnlyList<uint>? nonGuidRegUIds = null,
         bool stopAtFirstHit = false,
         IReadOnlyList<IntPtr>? targetHwnds = null,
-        bool readOnlyProbeOnly = false,
         bool probeHwndAsUId = true)
     {
         var hits = new List<(IntPtr Hwnd, uint UId, Guid GuidItem)>();
         IReadOnlyList<IntPtr> hwnds = targetHwnds ?? pGroup.Hwnds;
 
-        // 1. 优先按 GuidItem 为外层探测：Shell_NotifyIconW(NIF_GUID) 按 guidItem 全局匹配并忽略具体 hwnd，
+        // 1. 优先按 GuidItem 为外层探测：Shell_NotifyIconGetRect(guidItem) 按 guidItem 全局匹配并忽略具体 hwnd，
         // 同一 guidItem 全局最多只能命中 1 个有效窗口，命中后立即 break 跳出窗口循环，防止多窗口重复计数。
         foreach (Guid guid in candidateGuids)
         {
@@ -459,9 +457,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                 if (alreadyMatched.Contains((hwnd.ToInt64(), syntheticUid)))
                     continue;
 
-                bool exists = readOnlyProbeOnly
-                    ? SystemTrayManager.ProbeIconExistsReadOnly(hwnd, 0, guid)
-                    : SystemTrayManager.ProbeIconExists(hwnd, 0, guid);
+                bool exists = SystemTrayManager.ProbeIconExists(hwnd, 0, guid);
                 if (exists)
                 {
                     matchedGuids.Add(guid);
@@ -505,9 +501,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                 uint hwndAsUid = unchecked((uint)hwnd.ToInt64());
                 if (hwndAsUid != 0 && !alreadyMatched.Contains((hwnd.ToInt64(), hwndAsUid)))
                 {
-                    bool exists = readOnlyProbeOnly
-                        ? SystemTrayManager.ProbeIconExistsReadOnly(hwnd, hwndAsUid)
-                        : SystemTrayManager.ProbeIconExists(hwnd, hwndAsUid);
+                    bool exists = SystemTrayManager.ProbeIconExists(hwnd, hwndAsUid);
                     if (exists)
                     {
                         alreadyMatched.Add((hwnd.ToInt64(), hwndAsUid));
@@ -524,9 +518,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                     continue;
                 }
 
-                bool exists = readOnlyProbeOnly
-                    ? SystemTrayManager.ProbeIconExistsReadOnly(hwnd, uid)
-                    : SystemTrayManager.ProbeIconExists(hwnd, uid);
+                bool exists = SystemTrayManager.ProbeIconExists(hwnd, uid);
                 if (exists)
                 {
                     alreadyMatched.Add((hwnd.ToInt64(), uid));
@@ -539,7 +531,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
         return hits;
     }
 
-    private static List<IntPtr> CollectChildWindowsForGroup(ProcessWindowGroup pGroup, int maxNewHwnds = 256)
+    private static List<IntPtr> CollectChildWindowsForGroup(ProcessWindowGroup pGroup, int maxNewHwnds = 64)
     {
         var childHwnds = new List<IntPtr>();
         if (pGroup.Hwnds.Count == 0 || maxNewHwnds <= 0)

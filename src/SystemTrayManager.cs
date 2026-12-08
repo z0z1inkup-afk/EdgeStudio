@@ -244,7 +244,7 @@ public sealed class Win10TrayEnumerator : ITrayIconEnumerator
 /// <summary>
 /// 系统托盘图标深度隐藏引擎。
 /// 防误报设计：不注入 explorer、不写入远程内存、不创建远程线程、不安装全局钩子；
-/// 运行时按系统 Build 自动路由 Win10（ToolbarWindow32）与 Win11（UIA + Shell_NotifyIconW 试探）枚举器；
+/// 运行时按系统 Build 自动路由 Win10（ToolbarWindow32）与 Win11（UIA + Shell_NotifyIconGetRect 只读探测）枚举器；
 /// 隐藏/恢复统一走微软公开接口 Shell_NotifyIcon(NIM_MODIFY, NIS_HIDDEN)，TB_HIDEBUTTON 仅作 Win10 兜底。
 /// 未启用深度隐藏时不轮询、不持有任何句柄。
 /// </summary>
@@ -563,9 +563,12 @@ public sealed class SystemTrayManager : IDisposable
     }
 
     /// <summary>
-    /// 纯只读探测目标 (hWnd, uID)（或 GuidItem）是否确实注册了有效托盘图标（仅调用 Shell_NotifyIconGetRect，零副作用）。
+    /// 纯只读探测目标 (hWnd, uID)（或 GuidItem）是否确实注册了有效托盘图标。
+    /// 100% 仅调用 Shell_NotifyIconGetRect（零副作用、严禁回退调用 Shell_NotifyIconW(NIM_MODIFY)，
+    /// 防止被 MyDockFinder 等托盘 Hook 软件拦截并刷出重复幽灵图标）。
+    /// 仅判断 HRESULT == 0 (S_OK)，不校验矩形宽高，避免折叠溢出区或隐藏原生任务栏时误判。
     /// </summary>
-    internal static bool ProbeIconExistsReadOnly(IntPtr hwnd, uint uid, Guid guidItem = default)
+    internal static bool ProbeIconExists(IntPtr hwnd, uint uid, Guid guidItem = default)
     {
         if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
             return false;
@@ -578,22 +581,6 @@ public sealed class SystemTrayManager : IDisposable
             guidItem = guidItem
         };
         return NativeMethods.Shell_NotifyIconGetRect(ref identifier, out _) == 0;
-    }
-
-    /// <summary>
-    /// 无损试探目标 (hWnd, uID)（或 GuidItem）是否确实注册了有效托盘图标。
-    /// 优先使用纯只读的 Shell_NotifyIconGetRect（零副作用、不会误清除 NIS_HIDDEN），
-    /// 仅在返回非 0 时再退回 Shell_NotifyIconW(NIM_MODIFY, NIF_STATE, dwState=0, dwStateMask=NIS_HIDDEN) 试探。
-    /// </summary>
-    internal static bool ProbeIconExists(IntPtr hwnd, uint uid, Guid guidItem = default)
-    {
-        if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
-            return false;
-
-        if (ProbeIconExistsReadOnly(hwnd, uid, guidItem))
-            return true;
-
-        return SetIconHidden(hwnd, uid, hidden: false, guidItem);
     }
 
     internal static bool SetIconHidden(IntPtr hwnd, uint uid, bool hidden, Guid guidItem = default) =>

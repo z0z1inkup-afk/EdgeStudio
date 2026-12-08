@@ -4,6 +4,16 @@
 
 ---
 
+## [v3.4.6] - 2026-12-08
+
+### 🐛 问题修复
+- **修复 Windows 11 下同时运行 MyDockFinder 时刷新托盘列表产生大量重复 `MSIAfterburner` 幽灵图标的问题**（`src/SystemTrayManager.cs`、`src/Win11TrayEnumerator.cs`）
+  - 彻底清除托盘探测阶段对 `Shell_NotifyIconW(NIM_MODIFY, ...)` 的回退调用：`SystemTrayManager.ProbeIconExists` 改为 100% 纯只读 `Shell_NotifyIconGetRect` 判定（仅校验 `HRESULT == 0 (S_OK)`，不校验矩形宽高，避免折叠溢出区或隐藏原生任务栏时误判），确保 `NIM_MODIFY` 仅用于已确认存在图标的实际隐藏与恢复；
+  - 统一 `Win11TrayEnumerator.ProbeProcessIcons` 全链路走纯只读探测，并将子窗口定向回退上限（`CollectChildWindowsForGroup`）从 `256` 收紧至 `64`，降低跨进程同步查询耗时；
+  - 完整保留 `MSIAfterburner` 动态句柄 `uID` / MFC 探测与隐藏恢复能力、`v3.4.2` `NIF_GUID` 防重复枚举与已隐藏快照合并机制，以及 Windows 10 `ToolbarWindow32` 链路。
+
+---
+
 ## [v3.4.5] - 2026-12-08
 
 ### ✨ 体验优化与核心修复
