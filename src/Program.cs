@@ -44,6 +44,23 @@ internal static class Program
         }
         catch { }
         s_singleInstanceMutex = null;
+        try { ShowSignal?.Dispose(); } catch { }
+        ShowSignal = null;
+        try { QuitSignal?.Dispose(); } catch { }
+        QuitSignal = null;
+    }
+
+    private static string NormalizeScopePath(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        try
+        {
+            return Path.GetFullPath(raw.Trim()).TrimEnd('\\', '/').ToUpperInvariant();
+        }
+        catch
+        {
+            return raw.Trim().ToUpperInvariant();
+        }
     }
 
     private static string? TryGetArgValue(string[] args, string flag)
@@ -101,7 +118,7 @@ internal static class Program
         string scopeSuffix = string.Empty;
         if (!string.IsNullOrWhiteSpace(customConfig) || !string.IsNullOrWhiteSpace(customState))
         {
-            string seed = (customConfig ?? "") + "|" + (customState ?? "");
+            string seed = NormalizeScopePath(customConfig) + "|" + NormalizeScopePath(customState);
             uint hash = 2166136261u;
             foreach (char ch in seed)
             {
@@ -127,6 +144,10 @@ internal static class Program
             }
             s_singleInstanceMutex.Dispose();
             s_singleInstanceMutex = null;
+            try { ShowSignal.Dispose(); } catch { }
+            ShowSignal = null;
+            try { QuitSignal.Dispose(); } catch { }
+            QuitSignal = null;
             return;
         }
 

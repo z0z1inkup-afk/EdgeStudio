@@ -87,6 +87,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                 CommandId = item.Entry.Cmd,
                 Toolbar = IntPtr.Zero,
                 GuidItem = item.Entry.GuidItem,
+                RealUId = item.Entry.RealUId,
                 InOverflow = item.Entry.InOverflow,
                 IsHidden = true,
                 IconWidth = iw,
@@ -227,7 +228,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                     : (group.Select(r => r.ExePath).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p))
                         ?? (regExePathByProc.TryGetValue(pGroup.ProcessName, out var fallbackRegExe) ? fallbackRegExe : ""));
 
-                foreach (var (hwnd, uid, guid) in foundHits)
+                foreach (var (hwnd, uid, guid, realUid) in foundHits)
                 {
                     matchedKeys.Add((hwnd.ToInt64(), uid));
 
@@ -273,6 +274,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                         CommandId = 0,
                         Toolbar = IntPtr.Zero,
                         GuidItem = guid,
+                        RealUId = realUid,
                         InOverflow = inOverflow,
                         IsHidden = false,
                         IconWidth = iw,
@@ -311,7 +313,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                 var foundHits = ProbeProcessIcons(pGroup, secondRoundUIds, [], matchedKeys, matchedGuids, stopAtFirstHit: true);
                 if (foundHits.Count == 0) continue;
 
-                var (hwnd, uid, guid) = foundHits[0];
+                var (hwnd, uid, guid, realUid) = foundHits[0];
                 matchedKeys.Add((hwnd.ToInt64(), uid));
                 usedUiaIndices.Add(i);
 
@@ -340,6 +342,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                     CommandId = 0,
                     Toolbar = IntPtr.Zero,
                     GuidItem = guid,
+                    RealUId = realUid,
                     InOverflow = btn.InOverflow,
                     IsHidden = false,
                     IconWidth = iw,
@@ -373,7 +376,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                 ? pGroup.ExePath
                 : (regExePathByProc.TryGetValue(pGroup.ProcessName, out var regExe) ? regExe : "");
 
-            foreach (var (hwnd, uid, guid) in foundHits)
+            foreach (var (hwnd, uid, guid, realUid) in foundHits)
             {
                 matchedKeys.Add((hwnd.ToInt64(), uid));
 
@@ -414,6 +417,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                     CommandId = 0,
                     Toolbar = IntPtr.Zero,
                     GuidItem = guid,
+                    RealUId = realUid,
                     InOverflow = inOverflow,
                     IsHidden = false,
                     IconWidth = iw,
@@ -427,7 +431,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
         return results;
     }
 
-    private static List<(IntPtr Hwnd, uint UId, Guid GuidItem)> ProbeProcessIcons(
+    private static List<(IntPtr Hwnd, uint UId, Guid GuidItem, uint? RealUId)> ProbeProcessIcons(
         ProcessWindowGroup pGroup,
         IReadOnlyList<uint> candidateUIds,
         IReadOnlyList<Guid> candidateGuids,
@@ -440,7 +444,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
         IReadOnlyList<IntPtr>? targetHwnds = null,
         bool probeHwndAsUId = true)
     {
-        var hits = new List<(IntPtr Hwnd, uint UId, Guid GuidItem)>();
+        var hits = new List<(IntPtr Hwnd, uint UId, Guid GuidItem, uint? RealUId)>();
         IReadOnlyList<IntPtr> hwnds = targetHwnds ?? pGroup.Hwnds;
 
         // 1. 优先按 GuidItem 为外层探测：Shell_NotifyIconGetRect(guidItem) 按 guidItem 全局匹配并忽略具体 hwnd，
@@ -462,14 +466,17 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                 {
                     matchedGuids.Add(guid);
                     alreadyMatched.Add((hwnd.ToInt64(), syntheticUid));
+                    uint? realUid = null;
                     if (guidToRegUIds != null && guidToRegUIds.TryGetValue(guid, out var assocUids))
                     {
+                        if (assocUids.Count > 0)
+                            realUid = assocUids[0];
                         foreach (uint u in assocUids)
                         {
                             alreadyMatched.Add((hwnd.ToInt64(), u));
                         }
                     }
-                    hits.Add((hwnd, syntheticUid, guid));
+                    hits.Add((hwnd, syntheticUid, guid, realUid));
                     if (stopAtFirstHit) return hits;
                     break;
                 }
@@ -505,7 +512,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                     if (exists)
                     {
                         alreadyMatched.Add((hwnd.ToInt64(), hwndAsUid));
-                        hits.Add((hwnd, hwndAsUid, Guid.Empty));
+                        hits.Add((hwnd, hwndAsUid, Guid.Empty, null));
                         if (stopAtFirstHit) return hits;
                     }
                 }
@@ -522,7 +529,7 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
                 if (exists)
                 {
                     alreadyMatched.Add((hwnd.ToInt64(), uid));
-                    hits.Add((hwnd, uid, Guid.Empty));
+                    hits.Add((hwnd, uid, Guid.Empty, null));
                     if (stopAtFirstHit) return hits;
                 }
             }

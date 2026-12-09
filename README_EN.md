@@ -11,7 +11,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v3.4.6-2563EB?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-v3.4.7-2563EB?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-09090B?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/UI-WinUI%203%20(Windows%20App%20SDK%201.8)-27272A?style=flat-square" alt="WinUI 3" />
   <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square" alt=".NET 10" />
@@ -20,7 +20,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 Download Latest v3.4.6</strong></a>
+  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 Download Latest v3.4.7</strong></a>
   &nbsp;·&nbsp;
   <a href="./CHANGELOG.md"><strong>📋 Changelog</strong></a>
   &nbsp;·&nbsp;
@@ -59,22 +59,23 @@
 
 No compilation or external `.NET` / Windows App SDK runtime installation is required:
 
-1. Download **`EdgeStudio_v3.4.6_win-x64_portable.zip`** from the **[Releases page](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)**;
+1. Download **`EdgeStudio_v3.4.7_win-x64_portable.zip`** from the **[Releases page](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)**;
 2. **Extract the entire archive** to a non-temporary folder;
 3. Double-click **`EdgeStudio.exe`** to launch (supports 64-bit Windows 10 `1809+` and Windows 11).
 
 ---
 
-## ✨ Key Features (v3.4.0)
+## ✨ Key Features
 
 ### 1. 4-Edge Auto-Hide Docking & Dual-Form Edge Bookmarks
+- **Flicker-Free Atomic Hide & Cold-Start Edge Anchoring**: Combines single atomic `SetWindowPos`, hide-before-attribute-sync `SW_HIDE`, DWM transition suppression, and a `200ms` cooldown lock to eliminate focus-loss flicker; intercepts `EVENT_OBJECT_SHOW` on the very first frame with on-demand `3s` launch anchoring (preserving Splash dimensions and releasing immediately on drag).
 - **Dual-Form GDI+ Layered Renderer**: Choose between **MiniDock** (compact stacked icon/label capsule cluster, default) and **Luminous Thread** (`3px` sleek edge indicator with `14px` invisible hit target). Supports automatic app accent color extraction with WCAG 2.1 contrast adjustment, `25%–100%` opacity, and a live `260px` interactive preview stage.
 - **Persistent Slots & Frictionless Interaction**: Minimizing, maximizing, or closing an app to the tray keeps its slot intact in MiniDock. Supports click-to-lock + auto-hide on focus loss, middle/right-click pin-to-compare, custom 32bpp rounded context menus, **`Ctrl + Drag`** cross-edge magnetic snapping, **`Shift + Drag`** slot reordering, mouse-wheel switching, side-button peek, and customizable **`Alt + 1~0`** slot hotkeys.
 - **Multi-Process Deduplication & Auxiliary Popup Guard**: Prevents duplicate slots for multi-process apps, elevates same-process secondary windows/popups (image viewers, emoji pickers, nested menus) above pinned main windows, and enforces `HWND_TOPMOST` Z-Order across focus changes and browser maximizations.
 - **Smart Fullscreen Detection**: Automatically hides docked windows, bookmarks, and system taskbars during borderless fullscreen games/videos while accurately excluding normal maximized browsers (e.g., Chrome, even with auto-hide taskbar enabled).
 
 ### 2. Secondary Tray Vault & Zero-Injection Tray Deep Hide (Win10 & Win11)
-- **Zero-Injection Architecture**: No DLL injection into `explorer.exe` and no remote memory writes. Automatically routes between Windows 10 (`ToolbarWindow32`) and **Windows 11 22H2+ native VTable `IUIAutomation`**, toggling visibility strictly via `Shell_NotifyIconW(NIM_MODIFY, NIS_HIDDEN)`.
+- **Zero-Injection Architecture**: No DLL injection into `explorer.exe` and no remote memory writes. Automatically routes between Windows 10 (`ToolbarWindow32`) and **Windows 11 22H2+ native VTable `IUIAutomation`**, using **100% read-only `Shell_NotifyIconGetRect`** probing (compatible with **MyDockFinder** and third-party docks with zero ghost icons) and toggling visibility strictly via `Shell_NotifyIconW(NIM_MODIFY, NIS_HIDDEN)` (supporting dynamic-HWND `uID` / MFC / elevated apps such as `MSIAfterburner` / `RTSS`, real `UID` passthrough for `NIF_GUID`, and `TaskbarCreated` auto-rehide on shell restart).
 - **Zero-Latency Tray Trigger State Machine**:
   - **Left-Click** EdgeStudio tray icon: instantly toggles the **Secondary Tray Vault** (automatically falls back to opening the main workspace when 0 icons are hidden);
   - **Double-Click**: immediately closes the vault and brings the main workspace to front;
@@ -120,7 +121,7 @@ All hotkeys can be customized or cleared in **Hotkey Settings**:
 # 1. Local build to .\app and root watchdog EdgeStudio.exe
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
 
-# 2. Build zero-dependency portable release ZIP (.\release\EdgeStudio_v3.4.6_win-x64_portable.zip)
+# 2. Build zero-dependency portable release ZIP (.\release\EdgeStudio_v3.4.7_win-x64_portable.zip)
 powershell -ExecutionPolicy Bypass -File .\src\package.ps1
 
 # 3. Verify Single Source of Truth (SSOT) version & docs consistency

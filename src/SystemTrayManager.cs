@@ -14,6 +14,7 @@ public sealed class TrayIconInfo
     public required int CommandId { get; init; }
     public required IntPtr Toolbar { get; init; }
     public Guid GuidItem { get; init; }
+    public uint? RealUId { get; init; }
     public bool InOverflow { get; init; }
     public bool IsHidden { get; init; }
     public int IconWidth { get; init; }
@@ -49,7 +50,8 @@ public sealed record SecondaryTrayItem(
     int IconHeight,
     byte[]? IconBgra,
     bool IsRunning,
-    bool IsTemporarilyReleased);
+    bool IsTemporarilyReleased,
+    uint? RealUId = null);
 
 public interface ITrayIconEnumerator
 {
@@ -271,15 +273,19 @@ public sealed class SystemTrayManager : IDisposable
         int IconWidth = 0,
         int IconHeight = 0,
         byte[]? IconBgra = null,
-        string FriendlyName = "");
+        string FriendlyName = "",
+        uint? RealUId = null);
 
     private static readonly object s_gate = new();
     private static readonly Dictionary<(long Hwnd, uint UId), HiddenEntry> s_hidden = [];
     private static readonly Dictionary<(long Hwnd, uint UId), HiddenEntry> s_tempReleasedAll = [];
     private static readonly Dictionary<(long Hwnd, uint UId), HiddenEntry> s_singleTempReleased = [];
     private static readonly HashSet<string> s_temporaryBypassProcesses = new(StringComparer.OrdinalIgnoreCase);
+    private const long TrayDiagLogMaxBytes = 512 * 1024;
+    private const long TrayDiagThrottleWindowMs = 60_000;
+    private static readonly object s_diagLogFileGate = new();
     private static readonly Dictionary<string, string> s_lastModifyFailures = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> s_loggedFailureKeys = [];
+    private static readonly Dictionary<(string ProcessName, int ErrorCode), long> s_failureThrottleTicks = [];
     private static bool s_tempReleaseAllActive;
     private static uint s_lastExplorerPid;
 
@@ -306,9 +312,15 @@ public sealed class SystemTrayManager : IDisposable
             ? new Win11TrayEnumerator()
             : new Win10TrayEnumerator();
 
+    private static volatile SystemTrayManager? s_activeInstance;
+    private static readonly object s_taskbarRehideExecGate = new();
+
+    private readonly DispatcherQueue _dispatcher;
     private readonly Func<TrayDeepHideSettings> _getSettings;
     private readonly ITrayIconEnumerator _enumerator;
     private readonly DispatcherQueueTimer _pollTimer;
+    private readonly object _taskbarRehideCtsGate = new();
+    private CancellationTokenSource? _taskbarRehideCts;
     private bool _disposed;
 
     public static int HiddenProcessCount
@@ -324,11 +336,13 @@ public sealed class SystemTrayManager : IDisposable
 
     public SystemTrayManager(DispatcherQueue dispatcherQueue, Func<TrayDeepHideSettings> getSettings)
     {
+        _dispatcher = dispatcherQueue;
         _getSettings = getSettings;
         _enumerator = s_enumerator;
         _pollTimer = dispatcherQueue.CreateTimer();
         _pollTimer.Interval = TimeSpan.FromMilliseconds(2000);
         _pollTimer.Tick += (_, _) => OnPoll();
+        s_activeInstance = this;
     }
 
     /// <summary>按当前配置对齐托盘图标状态：启用则隐藏名单内软件并开始低频巡检；否则还原并停止巡检。</summary>
@@ -386,8 +400,132 @@ public sealed class SystemTrayManager : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        if (ReferenceEquals(s_activeInstance, this))
+        {
+            s_activeInstance = null;
+        }
+        lock (_taskbarRehideCtsGate)
+        {
+            _taskbarRehideCts?.Cancel();
+            _taskbarRehideCts?.Dispose();
+            _taskbarRehideCts = null;
+        }
         _pollTimer.Stop();
         RestoreAllStatic();
+    }
+
+    internal static void NotifyTaskbarCreated() => s_activeInstance?.ScheduleTaskbarCreatedRehide();
+
+    private static bool IsAnyTemporaryReleaseActive()
+    {
+        lock (s_gate)
+        {
+            return s_tempReleaseAllActive ||
+                   s_tempReleasedAll.Count > 0 ||
+                   s_singleTempReleased.Count > 0;
+        }
+    }
+
+    private static void NotifyHiddenStateChanged()
+    {
+        var handler = HiddenStateChanged;
+        if (handler == null) return;
+
+        var dispatcher = s_activeInstance?._dispatcher;
+        if (dispatcher != null && !dispatcher.HasThreadAccess)
+        {
+            dispatcher.TryEnqueue(() => HiddenStateChanged?.Invoke());
+            return;
+        }
+        handler.Invoke();
+    }
+
+    internal void ScheduleTaskbarCreatedRehide()
+    {
+        if (_disposed) return;
+
+        CancellationToken token;
+        lock (_taskbarRehideCtsGate)
+        {
+            if (_disposed) return;
+            _taskbarRehideCts?.Cancel();
+            _taskbarRehideCts?.Dispose();
+            _taskbarRehideCts = new CancellationTokenSource();
+            token = _taskbarRehideCts.Token;
+        }
+
+        _ = Task.Run(() => RunTaskbarCreatedRehideAsync(token));
+    }
+
+    private async Task RunTaskbarCreatedRehideAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(1200, token).ConfigureAwait(false);
+            ExecuteTaskbarCreatedRehidePass(token);
+
+            await Task.Delay(1800, token).ConfigureAwait(false);
+            ExecuteTaskbarCreatedRehidePass(token);
+        }
+        catch (OperationCanceledException)
+        {
+            // 防抖取消属正常流程
+        }
+        catch
+        {
+            // 防止后台未观察异常影响主进程
+        }
+    }
+
+    private void ExecuteTaskbarCreatedRehidePass(CancellationToken token)
+    {
+        if (_disposed || token.IsCancellationRequested)
+            return;
+
+        TrayDeepHideSettings s = _getSettings();
+        if (!s.Enabled || s.ProcessNames.Count == 0 || IsAnyTemporaryReleaseActive())
+            return;
+
+        lock (s_taskbarRehideExecGate)
+        {
+            if (_disposed || token.IsCancellationRequested)
+                return;
+
+            s = _getSettings();
+            if (!s.Enabled || s.ProcessNames.Count == 0 || IsAnyTemporaryReleaseActive())
+                return;
+
+            var names = new HashSet<string>(s.ProcessNames, StringComparer.OrdinalIgnoreCase);
+
+            CheckExplorerRestarted();
+
+            List<((long Hwnd, uint UId) Key, HiddenEntry Entry)> knownEntries;
+            lock (s_gate)
+            {
+                PruneAndDeduplicateLocked(s_hidden);
+                knownEntries = s_hidden
+                    .Where(kv =>
+                        names.Contains(kv.Value.Proc) &&
+                        !s_temporaryBypassProcesses.Contains(kv.Value.Proc) &&
+                        NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
+                    .Select(kv => (kv.Key, kv.Value))
+                    .ToList();
+            }
+
+            foreach (var (key, entry) in knownEntries)
+            {
+                if (_disposed || token.IsCancellationRequested || IsAnyTemporaryReleaseActive())
+                    return;
+
+                try { RehideEntry(key, entry); }
+                catch { }
+            }
+
+            if (_disposed || token.IsCancellationRequested || IsAnyTemporaryReleaseActive())
+                return;
+
+            ApplyHiding(_enumerator, names);
+        }
     }
 
     // ───────────────────────── 枚举路由 ─────────────────────────
@@ -501,7 +639,7 @@ public sealed class SystemTrayManager : IDisposable
             }
 
             bool viaToolbar = false;
-            if (!SetIconHidden(icon.OwnerHwnd, icon.UId, hidden: true, icon.GuidItem, out int hideErr, out bool targetElevated, out string? hideReason))
+            if (!SetIconHidden(icon.OwnerHwnd, icon.UId, hidden: true, icon.GuidItem, out int hideErr, out bool targetElevated, out string? hideReason, icon.RealUId))
             {
                 if (icon.Toolbar != IntPtr.Zero && icon.CommandId != 0)
                 {
@@ -551,14 +689,15 @@ public sealed class SystemTrayManager : IDisposable
                     iw,
                     ih,
                     bgra,
-                    friendly);
+                    friendly,
+                    icon.RealUId);
                 addedAny = true;
             }
         }
         if (addedAny)
         {
             SyncRuntimeSnapshot();
-            HiddenStateChanged?.Invoke();
+            NotifyHiddenStateChanged();
         }
     }
 
@@ -583,8 +722,8 @@ public sealed class SystemTrayManager : IDisposable
         return NativeMethods.Shell_NotifyIconGetRect(ref identifier, out _) == 0;
     }
 
-    internal static bool SetIconHidden(IntPtr hwnd, uint uid, bool hidden, Guid guidItem = default) =>
-        SetIconHidden(hwnd, uid, hidden, guidItem, out _, out _, out _);
+    internal static bool SetIconHidden(IntPtr hwnd, uint uid, bool hidden, Guid guidItem = default, uint? realUid = null) =>
+        SetIconHidden(hwnd, uid, hidden, guidItem, out _, out _, out _, realUid);
 
     internal static bool SetIconHidden(
         IntPtr hwnd,
@@ -593,13 +732,15 @@ public sealed class SystemTrayManager : IDisposable
         Guid guidItem,
         out int lastError,
         out bool targetElevated,
-        out string? failureReason)
+        out string? failureReason,
+        uint? realUid = null)
     {
+        uint effectiveUid = (guidItem != Guid.Empty && realUid.HasValue) ? realUid.Value : uid;
         var nid = new NOTIFYICONDATAW
         {
             cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATAW>(),
             hWnd = hwnd,
-            uID = uid,
+            uID = effectiveUid,
             uFlags = guidItem != Guid.Empty ? (NIF_STATE | NIF_GUID) : NIF_STATE,
             dwState = hidden ? NIS_HIDDEN : 0u,
             dwStateMask = NIS_HIDDEN,
@@ -639,13 +780,34 @@ public sealed class SystemTrayManager : IDisposable
 
         string proc = string.IsNullOrWhiteSpace(processName) ? "unknown" : processName;
         string summary = $"[{operation}] {proc} (hwnd=0x{hwnd.ToInt64():X}, uid={uid}, guid={guidItem:D}): {failureReason}";
-        string dedupKey = $"{operation}|{proc}|{hwnd.ToInt64()}|{uid}|{guidItem:D}|{targetElevated}|{lastError}";
+        var throttleKey = (proc.ToUpperInvariant(), lastError);
+        long now = Environment.TickCount64;
         bool shouldLog;
         lock (s_gate)
         {
             LastModifyFailureReason = summary;
             s_lastModifyFailures[proc] = summary;
-            shouldLog = s_loggedFailureKeys.Add(dedupKey);
+            if (s_failureThrottleTicks.TryGetValue(throttleKey, out long lastTick) &&
+                (now - lastTick) < TrayDiagThrottleWindowMs)
+            {
+                shouldLog = false;
+            }
+            else
+            {
+                s_failureThrottleTicks[throttleKey] = now;
+                shouldLog = true;
+                if (s_failureThrottleTicks.Count > 256)
+                {
+                    var staleKeys = s_failureThrottleTicks
+                        .Where(kv => (now - kv.Value) > 600_000)
+                        .Select(kv => kv.Key)
+                        .ToList();
+                    foreach (var sk in staleKeys)
+                    {
+                        s_failureThrottleTicks.Remove(sk);
+                    }
+                }
+            }
         }
 
         if (!shouldLog)
@@ -653,22 +815,33 @@ public sealed class SystemTrayManager : IDisposable
 
         Program.AppendDiagLog(summary);
         System.Diagnostics.Trace.WriteLine($"[EdgeStudio.Tray] {summary}");
-        try
+        lock (s_diagLogFileGate)
         {
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "EdgeStudio");
-            Directory.CreateDirectory(dir);
-            string logPath = Path.Combine(dir, "tray_diag.log");
-            if (File.Exists(logPath) && new FileInfo(logPath).Length > 128 * 1024)
+            try
             {
-                File.WriteAllText(logPath, string.Empty, new UTF8Encoding(false));
+                string dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "EdgeStudio");
+                Directory.CreateDirectory(dir);
+                string logPath = Path.Combine(dir, "tray_diag.log");
+                if (File.Exists(logPath) && new FileInfo(logPath).Length >= TrayDiagLogMaxBytes)
+                {
+                    string bakPath = logPath + ".bak";
+                    try
+                    {
+                        File.Move(logPath, bakPath, overwrite: true);
+                    }
+                    catch
+                    {
+                        File.WriteAllText(logPath, string.Empty, new UTF8Encoding(false));
+                    }
+                }
+                File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {summary}{Environment.NewLine}", new UTF8Encoding(false));
             }
-            File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {summary}{Environment.NewLine}", new UTF8Encoding(false));
-        }
-        catch
-        {
-            // 诊断日志写入失败不影响主流程
+            catch
+            {
+                // 诊断日志写入失败不影响主流程
+            }
         }
     }
 
@@ -686,12 +859,13 @@ public sealed class SystemTrayManager : IDisposable
         IntPtr hwnd = (IntPtr)key.Hwnd;
         if (NativeMethods.IsWindow(hwnd))
         {
-            if (!SetIconHidden(hwnd, key.UId, hidden: false, entry.GuidItem, out int err, out bool elevated, out string? reason))
+            if (!SetIconHidden(hwnd, key.UId, hidden: false, entry.GuidItem, out int err, out bool elevated, out string? reason, entry.RealUId))
             {
+                uint fallbackUid = entry.RealUId ?? key.UId;
                 if (entry.GuidItem == Guid.Empty ||
-                    !SetIconHidden(hwnd, key.UId, hidden: false, Guid.Empty, out err, out elevated, out reason))
+                    !SetIconHidden(hwnd, fallbackUid, hidden: false, Guid.Empty, out err, out elevated, out reason))
                 {
-                    RecordModifyFailure("Restore", entry.Proc, hwnd, key.UId, entry.GuidItem, err, elevated, reason);
+                    RecordModifyFailure("Restore", entry.Proc, hwnd, fallbackUid, entry.GuidItem, err, elevated, reason);
                 }
             }
         }
@@ -886,7 +1060,8 @@ public sealed class SystemTrayManager : IDisposable
                     e.IconHeight,
                     e.IconBgra,
                     IsRunning: true,
-                    IsTemporarilyReleased: tempRel));
+                    IsTemporarilyReleased: tempRel,
+                    RealUId: e.RealUId));
             }
         }
 
@@ -1055,7 +1230,7 @@ public sealed class SystemTrayManager : IDisposable
             entry = new HiddenEntry(
                 item.ProcessName, item.Tooltip, item.Pid, item.Toolbar, item.CommandId,
                 item.ViaToolbar, item.InOverflow, item.GuidItem, item.ExePath,
-                item.CallbackMessage, item.IconVersion, item.IconWidth, item.IconHeight, item.IconBgra, item.DisplayName);
+                item.CallbackMessage, item.IconVersion, item.IconWidth, item.IconHeight, item.IconBgra, item.DisplayName, item.RealUId);
             lock (s_gate)
             {
                 s_singleTempReleased[key] = entry;
@@ -1121,12 +1296,13 @@ public sealed class SystemTrayManager : IDisposable
         IntPtr hwnd = (IntPtr)key.Hwnd;
         if (NativeMethods.IsWindow(hwnd))
         {
-            if (!SetIconHidden(hwnd, key.UId, hidden: true, entry.GuidItem, out int err, out bool elevated, out string? reason))
+            if (!SetIconHidden(hwnd, key.UId, hidden: true, entry.GuidItem, out int err, out bool elevated, out string? reason, entry.RealUId))
             {
+                uint fallbackUid = entry.RealUId ?? key.UId;
                 if (entry.GuidItem == Guid.Empty ||
-                    !SetIconHidden(hwnd, key.UId, hidden: true, Guid.Empty, out err, out elevated, out reason))
+                    !SetIconHidden(hwnd, fallbackUid, hidden: true, Guid.Empty, out err, out elevated, out reason))
                 {
-                    RecordModifyFailure("Rehide", entry.Proc, hwnd, key.UId, entry.GuidItem, err, elevated, reason);
+                    RecordModifyFailure("Rehide", entry.Proc, hwnd, fallbackUid, entry.GuidItem, err, elevated, reason);
                 }
             }
         }
@@ -1206,7 +1382,7 @@ public sealed class SystemTrayManager : IDisposable
                 records.Add(new HiddenTrayIconRecord
                 {
                     Hwnd = kv.Key.Hwnd,
-                    UId = kv.Key.UId,
+                    UId = (kv.Value.GuidItem != Guid.Empty && kv.Value.RealUId.HasValue) ? kv.Value.RealUId.Value : kv.Key.UId,
                     Guid = kv.Value.GuidItem != Guid.Empty ? kv.Value.GuidItem.ToString("D") : string.Empty,
                     Pid = kv.Value.Pid,
                     ProcessName = kv.Value.Proc ?? string.Empty,

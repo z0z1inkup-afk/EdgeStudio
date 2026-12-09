@@ -77,6 +77,7 @@ internal static class NativeMethods
     public const uint GA_ROOT = 2;
 
     public const uint WM_DESTROY = 0x0002;
+    public const uint WM_CLOSE = 0x0010;
     public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_MOUSEACTIVATE = 0x0021;
     public const uint WM_SETICON = 0x0080;
@@ -629,6 +630,9 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern void PostQuitMessage(int nExitCode);
 
     [DllImport("user32.dll")]
     public static extern IntPtr SetWinEventHook(

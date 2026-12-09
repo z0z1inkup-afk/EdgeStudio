@@ -100,11 +100,15 @@ public sealed class EdgeHideController : IDisposable
     private const int HideCooldownMs = 200;
     private const int BookmarkLaunchWindowMs = 5000;
     private const int LaunchAnchorDurationMs = 3000;
-    private const uint SwpAtomicMoveFlags =
+    // 展开/可见定位与 Z-Order 调整：严禁附带 SWP_NOSENDCHANGING，确保 150%/100% 异构 DPI 双屏正常触发 WM_WINDOWPOSCHANGING 重排
+    private const uint SwpShowMoveFlags =
         NativeMethods.SWP_NOACTIVATE |
         NativeMethods.SWP_NOOWNERZORDER |
-        NativeMethods.SWP_NOSENDCHANGING |
         NativeMethods.SWP_DEFERERASE;
+    // 仅用于藏回（Hide）阶段：附带 SWP_NOSENDCHANGING 阻止微信等 Qt/Chromium 窗口在移出瞬间纠偏回弹
+    private const uint SwpHideMoveFlags =
+        SwpShowMoveFlags |
+        NativeMethods.SWP_NOSENDCHANGING;
 
     private AppConfig _config;
     private readonly DispatcherQueue _dispatcher;
@@ -188,14 +192,6 @@ public sealed class EdgeHideController : IDisposable
             0,
             NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
         _locEventDelegate = OnWinEventObjectLocationChange;
-        _locWinEventHook = NativeMethods.SetWinEventHook(
-            NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
-            NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
-            IntPtr.Zero,
-            _locEventDelegate,
-            0,
-            0,
-            NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
         _timer = dispatcherQueue.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(30);
         _timer.Tick += OnTick;
@@ -537,6 +533,12 @@ public sealed class EdgeHideController : IDisposable
         IsPaused = paused;
         if (paused)
         {
+            foreach (var s in _sessions.Values)
+            {
+                s.LaunchAnchoringUntil = 0;
+            }
+            _hasActiveLaunchAnchors = false;
+            UninstallLocationChangeHook();
             NativeMethods.RestoreHiddenSystemTaskbars();
             _pinOverlayManager.DestroyAll();
             _bookmarkManager.DestroyAll();
@@ -1219,6 +1221,8 @@ public sealed class EdgeHideController : IDisposable
     public bool RestoreAllManagedWindowsSync(int maxTotalMs = 1800)
     {
         _timer.Stop();
+        _hasActiveLaunchAnchors = false;
+        UninstallLocationChangeHook();
         bool allOk = true;
         var sw = System.Diagnostics.Stopwatch.StartNew();
 
@@ -1314,6 +1318,12 @@ public sealed class EdgeHideController : IDisposable
         try
         {
             bool validHwnd = IsHwndOwnedBySession(s.Hwnd, s);
+            bool wasSwHidden = s.IsHiddenByEdgeStudio;
+            if (removeTopMost && validHwnd)
+            {
+                RestoreDwmTransitionsIfNeeded(s);
+            }
+
             if (s.IsHiddenForFullscreen || s.IsHiddenByEdgeStudio)
             {
                 if (validHwnd)
@@ -1392,7 +1402,7 @@ public sealed class EdgeHideController : IDisposable
                 {
                     RestoreDwmTransitionsIfNeeded(s);
                 }
-                if (s.IsTaskbarTabHidden && validHwnd)
+                if ((s.IsTaskbarTabHidden || wasSwHidden) && validHwnd)
                 {
                     NativeMethods.SetTaskbarIconVisible(s.Hwnd, true);
                     s.IsTaskbarTabHidden = false;
@@ -1720,6 +1730,11 @@ public sealed class EdgeHideController : IDisposable
 
         if (_sessions.Count == 0)
         {
+            if (_hasActiveLaunchAnchors || _locWinEventHook != IntPtr.Zero)
+            {
+                _hasActiveLaunchAnchors = false;
+                UninstallLocationChangeHook();
+            }
             _bookmarkManager.DestroyAll();
             int idleMs = _pinnedWindows.Count > 0 && _config.PinBorder.Enabled
                 ? 24
@@ -2941,7 +2956,7 @@ public sealed class EdgeHideController : IDisposable
         int curX = s.AnimStartX + (int)Math.Round((s.AnimEndX - s.AnimStartX) * eased);
         int curY = s.AnimStartY + (int)Math.Round((s.AnimEndY - s.AnimStartY) * eased);
 
-        MoveWindowNoActivate(s.Hwnd, curX, curY, NativeMethods.HWND_TOPMOST);
+        MoveWindowNoActivate(s.Hwnd, curX, curY, NativeMethods.HWND_TOPMOST, suppressChanging: s.State == DockState.SlidingToHidden);
 
         if (t >= 1.0)
         {
@@ -4588,7 +4603,7 @@ public sealed class EdgeHideController : IDisposable
             hWnd,
             topMost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST,
             0, 0, 0, 0,
-            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | SwpAtomicMoveFlags);
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | SwpShowMoveFlags);
     }
 
     /// <summary>
@@ -4604,13 +4619,13 @@ public sealed class EdgeHideController : IDisposable
         return 0;
     }
 
-    private static void MoveWindowNoActivate(IntPtr hWnd, int x, int y, IntPtr insertAfter)
+    private static void MoveWindowNoActivate(IntPtr hWnd, int x, int y, IntPtr insertAfter, bool suppressChanging = false)
     {
         NativeMethods.SetWindowPos(
             hWnd,
             insertAfter,
             x, y, 0, 0,
-            NativeMethods.SWP_NOSIZE | SwpAtomicMoveFlags |
+            NativeMethods.SWP_NOSIZE | (suppressChanging ? SwpHideMoveFlags : SwpShowMoveFlags) |
             KeepZIfAlreadyTopMost(hWnd, insertAfter));
     }
 
@@ -4620,7 +4635,7 @@ public sealed class EdgeHideController : IDisposable
             hWnd,
             insertAfter,
             x, y, width, height,
-            SwpAtomicMoveFlags |
+            SwpShowMoveFlags |
             KeepZIfAlreadyTopMost(hWnd, insertAfter));
     }
 
@@ -5010,6 +5025,29 @@ public sealed class EdgeHideController : IDisposable
         return false;
     }
 
+    private void EnsureLocationChangeHookInstalled()
+    {
+        if (_locWinEventHook != IntPtr.Zero)
+            return;
+        _locWinEventHook = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+            NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+            IntPtr.Zero,
+            _locEventDelegate,
+            0,
+            0,
+            NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
+    }
+
+    private void UninstallLocationChangeHook()
+    {
+        if (_locWinEventHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_locWinEventHook);
+            _locWinEventHook = IntPtr.Zero;
+        }
+    }
+
     private void StartLaunchAnchoring(DockedSession s, bool keepVisible, bool isSplash, long now)
     {
         if (!s.HasValidHwnd || s.Hwnd.ToInt64() <= 0 || s.Edge == DockEdge.None)
@@ -5019,6 +5057,7 @@ public sealed class EdgeHideController : IDisposable
         s.LaunchAnchorWasSplash = isSplash;
         s.LastAnchorCorrectionTick = now;
         _hasActiveLaunchAnchors = true;
+        EnsureLocationChangeHookInstalled();
     }
 
     private void RefreshActiveLaunchAnchorsFlag(long now)
@@ -5033,6 +5072,10 @@ public sealed class EdgeHideController : IDisposable
             }
         }
         _hasActiveLaunchAnchors = any;
+        if (!any)
+        {
+            UninstallLocationChangeHook();
+        }
     }
 
     private static bool IsSplashOrNonResizableWindow(IntPtr hwnd, BindTargetRule? rule)
@@ -5348,11 +5391,7 @@ public sealed class EdgeHideController : IDisposable
             NativeMethods.UnhookWinEvent(_showWinEventHook);
             _showWinEventHook = IntPtr.Zero;
         }
-        if (_locWinEventHook != IntPtr.Zero)
-        {
-            NativeMethods.UnhookWinEvent(_locWinEventHook);
-            _locWinEventHook = IntPtr.Zero;
-        }
+        UninstallLocationChangeHook();
         NativeMethods.RestoreHiddenSystemTaskbars();
         _pinOverlayManager.Dispose();
         _bookmarkManager.Dispose();

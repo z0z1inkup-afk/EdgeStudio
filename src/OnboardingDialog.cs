@@ -52,7 +52,10 @@ public static class OnboardingDialog
             DefaultButton = ContentDialogButton.Primary,
             Language = "zh-CN"
         };
-        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 660, maxWidth: 760, maxHeight: 680);
+        double hostHeight = xamlRoot.Size.Height > 0 ? xamlRoot.Size.Height : 760;
+        double dialogMaxHeight = Math.Clamp(hostHeight - 56, 460, 680);
+        double scrollMaxHeight = Math.Clamp(dialogMaxHeight - 168, 280, 504);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 660, maxWidth: 760, maxHeight: dialogMaxHeight);
         ThemeManager.ApplyToDialog(dlg, personalization);
 
         if (res["PrimaryInkButtonStyle"] is Style priStyle)
@@ -60,15 +63,24 @@ public static class OnboardingDialog
         if (res["SecondarySoftButtonStyle"] is Style secStyle)
             dlg.CloseButtonStyle = secStyle;
 
-        var root = new StackPanel
+        var outerGrid = new Grid
         {
-            Width = 660,
-            Spacing = 12,
-            Padding = new Thickness(0, 2, 4, 4),
+            Width = 668,
+            RowSpacing = 10,
+            Language = "zh-CN"
+        };
+        outerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        outerGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var bodyStack = new StackPanel
+        {
+            Spacing = 10,
+            Padding = new Thickness(0, 2, 2, 6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             Language = "zh-CN"
         };
 
-        // ── 1. 顶部欢迎标题 ──
+        // ── 1. 顶部欢迎标题（固定不随内容滚动） ──
         var headerStack = new StackPanel { Spacing = 3 };
         headerStack.Children.Add(new TextBlock
         {
@@ -88,7 +100,8 @@ public static class OnboardingDialog
             LineHeight = 18,
             Foreground = s_inkMuted
         });
-        root.Children.Add(headerStack);
+        Grid.SetRow(headerStack, 0);
+        outerGrid.Children.Add(headerStack);
 
         // ── 2. 实时界面外观切换条（跟随设备 / 浅色 / 深色）──
         var themeGrid = new Grid { ColumnSpacing = 12 };
@@ -143,7 +156,7 @@ public static class OnboardingDialog
             Padding = new Thickness(14, 10, 14, 10),
             Child = themeGrid
         };
-        root.Children.Add(themeCard);
+        bodyStack.Children.Add(themeCard);
 
         // ── 3. 防盗卖与免费维权声明框（保留醒目红框，便于买家同屏截图退款） ──
         var alertCard = new Border
@@ -196,7 +209,7 @@ public static class OnboardingDialog
             Foreground = s_alertTitle
         });
         alertCard.Child = alertStack;
-        root.Children.Add(alertCard);
+        bodyStack.Children.Add(alertCard);
 
         // ── 4. 三步快速上手 ──
         var stepsSection = new StackPanel { Spacing = 8 };
@@ -225,7 +238,7 @@ public static class OnboardingDialog
         stepsGrid.Children.Add(step2);
         stepsGrid.Children.Add(step3);
         stepsSection.Children.Add(stepsGrid);
-        root.Children.Add(stepsSection);
+        bodyStack.Children.Add(stepsSection);
 
         // ── 5. 核心功能速览（2×2 结构化卡片） ──
         var featureSection = new StackPanel { Spacing = 8 };
@@ -279,7 +292,7 @@ public static class OnboardingDialog
         featureGrid.Children.Add(f3);
         featureGrid.Children.Add(f4);
         featureSection.Children.Add(featureGrid);
-        root.Children.Add(featureSection);
+        bodyStack.Children.Add(featureSection);
 
         // ── 6. 作者信息与官方主页卡 ──
         var authorCard = new Border
@@ -403,7 +416,7 @@ public static class OnboardingDialog
         authorGrid.Children.Add(btnOpenBili);
 
         authorCard.Child = authorGrid;
-        root.Children.Add(authorCard);
+        bodyStack.Children.Add(authorCard);
 
         // 实时外观切换逻辑：立即同步本弹窗、主工作台与托盘浮窗，并自动保存
         segTheme.SelectionChanged += idx =>
@@ -425,7 +438,20 @@ public static class OnboardingDialog
             App.Current.SaveConfigInternal();
         };
 
-        dlg.Content = root;
+        var bodyScroll = new ScrollViewer
+        {
+            MaxHeight = scrollMaxHeight,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollMode = ScrollMode.Enabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            Padding = new Thickness(0, 0, 12, 0),
+            Content = bodyStack
+        };
+        Grid.SetRow(bodyScroll, 1);
+        outerGrid.Children.Add(bodyScroll);
+
+        dlg.Content = outerGrid;
 
         // ── 7. 5 秒强制阅读倒计时与「之后不再显示」控制 ──
         DispatcherQueueTimer? countdownTimer = null;

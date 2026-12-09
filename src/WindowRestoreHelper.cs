@@ -507,18 +507,6 @@ namespace SteamEdgeHide
                 bool hung = forceAsync || IsWindowHung(hwnd, 300);
                 uint asyncBit = hung ? SWP_ASYNCWINDOWPOS : 0u;
 
-                if (rec.IsHiddenByEdgeStudio || rec.WasHiddenForFullscreen || (rec.WasEdgeHidden && !IsWindowVisible(hwnd)) || !IsWindowVisible(hwnd))
-                {
-                    if (rec.IsHiddenByEdgeStudio || rec.WasEdgeHidden)
-                    {
-                        ShowWindow(hwnd, SW_SHOW);
-                    }
-                    else
-                    {
-                        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                    }
-                }
-
                 if (rec.WasEdgeHidden || rec.IsHiddenByEdgeStudio)
                 {
                     int safeX, safeY, safeW, safeH;
@@ -526,14 +514,30 @@ namespace SteamEdgeHide
                         rec.RestoreLeft, rec.RestoreTop, rec.RestoreRight, rec.RestoreBottom,
                         out safeX, out safeY, out safeW, out safeH);
 
-                    SetWindowPos(
-                        hwnd,
-                        HWND_NOTOPMOST,
-                        safeX,
-                        safeY,
-                        0,
-                        0,
-                        SWP_NOSIZE | SWP_NOACTIVATE | asyncBit);
+                    int origW = Math.Max(200, rec.RestoreRight - rec.RestoreLeft);
+                    int origH = Math.Max(150, rec.RestoreBottom - rec.RestoreTop);
+                    if (safeW < origW || safeH < origH)
+                    {
+                        SetWindowPos(
+                            hwnd,
+                            HWND_NOTOPMOST,
+                            safeX,
+                            safeY,
+                            safeW,
+                            safeH,
+                            SWP_NOACTIVATE | asyncBit);
+                    }
+                    else
+                    {
+                        SetWindowPos(
+                            hwnd,
+                            HWND_NOTOPMOST,
+                            safeX,
+                            safeY,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOACTIVATE | asyncBit);
+                    }
                 }
                 else if (rec.WasTopMostApplied)
                 {
@@ -547,7 +551,19 @@ namespace SteamEdgeHide
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | asyncBit);
                 }
 
-                if (rec.WasTaskbarHidden)
+                if (rec.IsHiddenByEdgeStudio || rec.WasHiddenForFullscreen || rec.WasEdgeHidden || !IsWindowVisible(hwnd))
+                {
+                    if (rec.IsHiddenByEdgeStudio || rec.WasEdgeHidden)
+                    {
+                        ShowWindow(hwnd, SW_SHOW);
+                    }
+                    else
+                    {
+                        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    }
+                }
+
+                if (rec.WasTaskbarHidden || rec.IsHiddenByEdgeStudio || rec.WasEdgeHidden)
                 {
                     TryAddTaskbarTab(hwnd);
                 }

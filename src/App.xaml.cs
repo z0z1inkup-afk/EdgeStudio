@@ -21,6 +21,8 @@ public partial class App : Application
     private DispatcherQueue _dispatcher = null!;
     private FileSystemWatcher? _configWatcher;
     private DispatcherQueueTimer? _reloadDebounceTimer;
+    private RegisteredWaitHandle? _showWaitHandle;
+    private RegisteredWaitHandle? _quitWaitHandle;
     private string _lastSelfSavedJson = string.Empty;
     private int _isExiting;
     private string _notifiedUpdateVersion = string.Empty;
@@ -292,7 +294,7 @@ public partial class App : Application
     {
         if (Program.ShowSignal != null)
         {
-            ThreadPool.RegisterWaitForSingleObject(
+            _showWaitHandle = ThreadPool.RegisterWaitForSingleObject(
                 Program.ShowSignal,
                 (_, _) => _dispatcher.TryEnqueue(() =>
                 {
@@ -309,19 +311,28 @@ public partial class App : Application
 
         if (Program.QuitSignal != null)
         {
-            ThreadPool.RegisterWaitForSingleObject(
+            _quitWaitHandle = ThreadPool.RegisterWaitForSingleObject(
                 Program.QuitSignal,
                 (_, _) =>
                 {
-                    _dispatcher.TryEnqueue(() => ExitApplicationCleanly("CliQuitSignal"));
-                    // 兜底：若 UI 线程阻塞导致 1.5 秒内未进入退出收口，直接同步执行纯 Win32 还原并退出
-                    Thread.Sleep(1500);
+                    bool enqueued = _dispatcher.TryEnqueue(() => ExitApplicationCleanly("CliQuitSignal"));
+                    // 兜底：若 UI 线程未接收入队或 1.5 秒内未进入退出收口，直接同步执行纯 Win32 还原并退出
+                    if (enqueued)
+                    {
+                        Thread.Sleep(1500);
+                    }
                     if (!IsExiting)
                     {
                         EmergencyRestoreSync("CliQuitSignalTimeout");
                         Program.ReleaseSingleInstanceMutex();
                         Environment.Exit(0);
+                        return;
                     }
+                    // 若已进入退出收口但 WinUI 关闭流程在 1.5 秒内仍未结束进程，强制收口防止 --quit 超时
+                    Thread.Sleep(1500);
+                    RuntimeStateStore.AppendRecoveryLog("CliQuitSignal forced Environment.Exit after ExitApplicationCleanly timeout");
+                    Program.ReleaseSingleInstanceMutex();
+                    Environment.Exit(0);
                 },
                 null,
                 -1,
@@ -794,6 +805,10 @@ public partial class App : Application
         if (Interlocked.Exchange(ref _isExiting, 1) != 0)
             return;
 
+        try { _showWaitHandle?.Unregister(null); } catch { }
+        _showWaitHandle = null;
+        try { _quitWaitHandle?.Unregister(null); } catch { }
+        _quitWaitHandle = null;
         try { _reloadDebounceTimer?.Stop(); } catch { }
         try { _configWatcher?.Dispose(); } catch { }
         try { _desktopDblClickWatcher?.Dispose(); } catch { }
@@ -809,6 +824,7 @@ public partial class App : Application
         {
             windowsOk = false;
         }
+        try { _controller?.Dispose(); } catch { }
 
         try
         {
@@ -818,6 +834,7 @@ public partial class App : Application
         {
             trayOk = false;
         }
+        try { _trayManager?.Dispose(); } catch { }
 
         if (windowsOk && trayOk)
         {
@@ -854,6 +871,7 @@ public partial class App : Application
 
         if (terminateProcess)
         {
+            try { NativeMethods.PostQuitMessage(0); } catch { }
             try { Exit(); } catch { }
             Environment.Exit(0);
         }

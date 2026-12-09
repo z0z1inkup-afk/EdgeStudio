@@ -30,6 +30,7 @@ public sealed class NativeTrayIcon : IDisposable
     private static NativeMethods.WndProcDelegate? s_staticDefProc;
 
     private readonly NativeMethods.WndProcDelegate _wndProc;
+    private readonly uint _wmTaskbarCreated;
     private IntPtr _hwnd;
     private IntPtr _hIcon;
     private TrayBadgeState _badgeState = TrayBadgeState.None;
@@ -39,6 +40,7 @@ public sealed class NativeTrayIcon : IDisposable
     public event Action<int, int>? LeftClickRequested;
     public event Action? LeftDoubleClickRequested;
     public event Action<int, int>? ContextMenuRequested;
+    public event Action? TaskbarCreated;
 
     public bool IsVisible => _isAdded;
 
@@ -109,9 +111,13 @@ public sealed class NativeTrayIcon : IDisposable
     [DllImport("gdi32.dll")]
     private static extern bool DeleteObject(IntPtr ho);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessageW(string lpString);
+
     public NativeTrayIcon()
     {
         _wndProc = WndProc;
+        _wmTaskbarCreated = RegisterWindowMessageW("TaskbarCreated");
         IntPtr hInst = NativeMethods.GetModuleHandleW(null);
 
         if (!s_classRegistered)
@@ -259,6 +265,18 @@ public sealed class NativeTrayIcon : IDisposable
                 return IntPtr.Zero;
             }
         }
+        if (_wmTaskbarCreated != 0 && msg == _wmTaskbarCreated)
+        {
+            // 资源管理器或 MyDockFinder 重启后重建本软件自身托盘图标（仅在应显示时补注册）
+            if (_isAdded && _hwnd != IntPtr.Zero)
+            {
+                var data = CreateBaseData(NIF_MESSAGE | NIF_ICON | NIF_TIP);
+                Shell_NotifyIconW(NIM_ADD, ref data);
+            }
+            TaskbarCreated?.Invoke();
+            SystemTrayManager.NotifyTaskbarCreated();
+            return IntPtr.Zero;
+        }
         return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
@@ -381,8 +399,12 @@ public sealed class NativeTrayIcon : IDisposable
         }
         if (_hwnd != IntPtr.Zero)
         {
-            NativeMethods.DestroyWindow(_hwnd);
+            IntPtr hwnd = _hwnd;
             _hwnd = IntPtr.Zero;
+            if (!NativeMethods.DestroyWindow(hwnd))
+            {
+                NativeMethods.PostMessageW(hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            }
         }
     }
 }

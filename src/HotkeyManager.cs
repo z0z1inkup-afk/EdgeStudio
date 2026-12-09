@@ -555,8 +555,12 @@ public sealed class HotkeyManager : IDisposable
         UnregisterSlotHotkeys();
         if (_hwnd != IntPtr.Zero)
         {
-            NativeMethods.DestroyWindow(_hwnd);
+            IntPtr hwnd = _hwnd;
             _hwnd = IntPtr.Zero;
+            if (!NativeMethods.DestroyWindow(hwnd))
+            {
+                NativeMethods.PostMessageW(hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            }
         }
     }
 }

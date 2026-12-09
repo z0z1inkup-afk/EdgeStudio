@@ -4,6 +4,23 @@
 
 ---
 
+## [v3.4.7] - 2026-12-09
+
+### ✨ 体验优化与稳定性加固
+- **修复「教程与关于」弹窗内容显示不全且无法滚动的问题**（`src/OnboardingDialog.cs`）
+  - 重构为「固定顶部标题 + 自适应高度垂直 `ScrollViewer`」布局，按当前主窗口可视高度动态计算滚动视口上限并预留滚动条边距，确保在 `1256×760` 及更小窗口下均可顺畅滚动查看全部功能卡片与作者/开源主页入口。
+- **托盘隐藏保活（`TaskbarCreated`）与 `NIF_GUID` 真实 `UID` 透传**（`src/NativeTrayIcon.cs`、`src/SystemTrayManager.cs`、`src/Win11TrayEnumerator.cs`）
+  - `NativeTrayIcon` 监听 `RegisterWindowMessageW("TaskbarCreated")` 广播：重建本软件自身图标并触发 `SystemTrayManager` 后台两段防抖延迟补隐（`1200ms` / `3000ms`），具备严格三重状态守卫（不误伤「临时全放 / 单图标临时放出」状态），解决重启 **MyDockFinder** 或 **`explorer.exe`** 后已隐藏托盘图标弹回显示的问题；
+  - 在保留 `GuidItem` / `syntheticUid` 内部去重键不变的前提下，新增 `uint? RealUId` 辅助字段透传注册表 `NotifyIconSettings` 真实 `UID` 至 `Shell_NotifyIconW(NIM_MODIFY, NIF_STATE | NIF_GUID)` 及看门狗快照，提升第三方托盘 Hook 兼容性。
+- **底层性能收口、异构 DPI 兼容与退出链路加固**（`src/EdgeHideController.cs`、`src/WindowRestoreHelper.cs`、`src/SystemTrayManager.cs`、`src/Program.cs`、`src/App.xaml.cs`、`src/HotkeyManager.cs`、`src/NativeMethods.cs`）
+  - `EVENT_OBJECT_LOCATIONCHANGE`（`0x800B`）改为仅在 `3s` 启动锚定窗口期按需挂载、到期/拖窗/暂停/退出时立即卸载，消除桌面日常滚动与动画引发的无效跨进程回调；
+  - 拆分 `SwpShowMoveFlags` / `SwpHideMoveFlags`，确保 `SWP_NOSENDCHANGING` 仅用于藏回阶段，展开回工作区正常触发 `WM_WINDOWPOSCHANGING` / Per-Monitor DPI 缩放重排；加固 `WindowRestoreHelper` 异常还原顺序（恢复 DWM 过渡 → 断屏工作区与尺寸钳位 → `SW_SHOW` → 幂等 `ITaskbarList::AddTab`）；
+  - `tray_diag.log` 增加 `512 KB` 单份备份轮转（`.bak`）与同 `(ProcessName, ErrorCode)` `60s` 内存限频；
+  - 修复 `--quit` 跨进程信号因 `--config`/`--state` 路径大小写/格式差异哈希不匹配及退出收口未卸载 Hook/等待句柄的问题（`--silent` + `--quit` 约 1 秒内干净退出）；
+  - 同步更新中英文 `README`，去除功能章节标题旧版本号并补充近期特性亮点。
+
+---
+
 ## [v3.4.6] - 2026-12-08
 
 ### 🐛 问题修复
