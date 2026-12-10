@@ -95,6 +95,10 @@ public sealed class EdgeHideController : IDisposable
         public bool LaunchAnchorKeepVisible;
         public bool LaunchAnchorWasSplash;
         public long LastAnchorCorrectionTick;
+        public string ActiveFormProfileId = "";
+        public bool? ActiveFormIsResizable;
+        public int ActiveFormStyle;
+        public bool LastLoggedFormValid;
     }
 
     private const int HideCooldownMs = 200;
@@ -369,6 +373,16 @@ public sealed class EdgeHideController : IDisposable
             s.IsDwmTransitionsDisabled = false;
             _sessions.Remove(oldKey);
             _sessions[newHwnd] = s;
+
+            // 窗口句柄切换（如登录框销毁转为主窗）：清理旧形态缓存，防止旧尺寸残留压扁新窗
+            s.DockWidth = 0;
+            s.DockHeight = 0;
+            s.HasRestoreRect = false;
+            s.HasLastKnownRect = false;
+            s.ActiveFormProfileId = "";
+            s.ActiveFormIsResizable = null;
+            s.ActiveFormStyle = 0;
+            s.LastLoggedFormValid = false;
         }
         s.Hwnd = newHwnd;
         s.Pid = newPid;
@@ -780,13 +794,15 @@ public sealed class EdgeHideController : IDisposable
                 DisplayName = appDisplayName,
                 ProcessName = win.ProcessName,
                 RememberSize = true,
-                SavedWidth = winRect.Width,
-                SavedHeight = winRect.Height,
+                EnableMultiFormMemory = true,
+                SavedWidth = 0,
+                SavedHeight = 0,
                 AutoRedock = true,
                 LastEdge = fallbackEdge,
                 LastOffset = fallbackOffset,
                 Enabled = true
             };
+            rule.SeedInitialWindowForm(win.Hwnd, winRect.Width, winRect.Height);
             _config.Targets.Add(rule);
         }
 
@@ -861,11 +877,11 @@ public sealed class EdgeHideController : IDisposable
         CaptureSessionRestoreRect(s, rule, rect);
         EnsureDwmTransitionsDisabled(s);
 
-        var (desiredW, desiredH) = ResolveDesiredSize(rule, work, rect.Width, rect.Height);
+        var (desiredW, desiredH, _) = ResolveDesiredSize(s.Hwnd, rule, work, rect.Width, rect.Height);
         s.DockWidth = desiredW;
         s.DockHeight = desiredH;
 
-        RecordWindowSizeIfChanged(rule, desiredW, desiredH);
+        RecordWindowSizeIfChanged(s.Hwnd, rule, desiredW, desiredH);
         RecordDockPlacementIfChanged(rule, s.Edge, rect);
 
         s.ManualPinHold = false;
@@ -1014,13 +1030,15 @@ public sealed class EdgeHideController : IDisposable
             ProcessName = procName,
             ExePath = fullExePath ?? "",
             RememberSize = true,
-            SavedWidth = rect.Width,
-            SavedHeight = rect.Height,
+            EnableMultiFormMemory = true,
+            SavedWidth = 0,
+            SavedHeight = 0,
             AutoRedock = true,
             LastEdge = initialEdge,
             LastOffset = initialOffset,
             Enabled = true
         };
+        newRule.SeedInitialWindowForm(root, rect.Width, rect.Height);
 
         _config.Targets.Add(newRule);
         _persistConfigCallback();
@@ -1503,13 +1521,13 @@ public sealed class EdgeHideController : IDisposable
                     if (s.Edge != DockEdge.None && !isZoomed)
                     {
                         SyncTaskbarVisibility(s, matched, forceReapply: true);
-                        var (targetW, targetH) = ResolveDesiredSize(matched, work, rect.Width, rect.Height);
+                        var (targetW, targetH, allowResize) = ResolveDesiredSize(hwnd, matched, work, rect.Width, rect.Height);
                         s.DockWidth = targetW;
                         s.DockHeight = targetH;
 
                         bool isHidden = s.State is DockState.Hidden or DockState.SlidingToHidden;
                         var (tx, ty) = ComputeTargetPosition(s.Edge, matched, work, mon, rect, targetW, targetH, visible: !isHidden);
-                        if (rect.Width != targetW || rect.Height != targetH)
+                        if (allowResize && (rect.Width != targetW || rect.Height != targetH))
                         {
                             ResizeAndMoveWindowNoActivate(hwnd, tx, ty, targetW, targetH, NativeMethods.HWND_TOPMOST);
                         }
@@ -1526,29 +1544,239 @@ public sealed class EdgeHideController : IDisposable
             _sessions.Remove(h);
     }
 
-    private static (int Width, int Height) ResolveDesiredSize(
+    internal WindowFormProfile? IdentifyCurrentWindowForm(
+        IntPtr hwnd,
+        BindTargetRule? rule,
+        bool allowCreate,
+        out bool isResizable,
+        out int currentWidth,
+        out int currentHeight) =>
+        IdentifyCurrentWindowForm(hwnd, rule, allowCreate, out _, out isResizable, out currentWidth, out currentHeight);
+
+    private WindowFormProfile? IdentifyCurrentWindowForm(
+        IntPtr hwnd,
+        BindTargetRule? rule,
+        bool allowCreate,
+        out NativeMethods.WindowResizabilityProbe probe,
+        out bool isResizable,
+        out int currentWidth,
+        out int currentHeight)
+    {
+        probe = default;
+        isResizable = true;
+        currentWidth = 0;
+        currentHeight = 0;
+
+        if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
+            return null;
+
+        _sessions.TryGetValue(hwnd, out var cachedSess);
+        probe = NativeMethods.ProbeWindowResizability(
+            hwnd,
+            cachedSess?.ActiveFormIsResizable,
+            cachedSess?.ActiveFormStyle ?? 0);
+        isResizable = probe.IsResizable;
+
+        bool isIconic = NativeMethods.IsIconic(hwnd);
+        bool isZoomed = NativeMethods.IsZoomed(hwnd);
+        if (!isIconic && NativeMethods.GetWindowRect(hwnd, out var rect))
+        {
+            currentWidth = rect.Width;
+            currentHeight = rect.Height;
+        }
+
+        if (cachedSess != null && NativeMethods.IsWindowVisible(hwnd) && !isIconic && !isZoomed)
+        {
+            cachedSess.ActiveFormIsResizable = isResizable;
+            cachedSess.ActiveFormStyle = probe.Style;
+        }
+
+        if (rule == null || !rule.RememberSize || !rule.EnableMultiFormMemory)
+            return null;
+
+        rule.FormProfiles ??= [];
+        string cls = NativeMethods.GetWindowClass(hwnd).Trim();
+
+        WindowFormProfile? matched = null;
+        WindowFormProfile? sameStyleAnyClass = null;
+        for (int i = 0; i < rule.FormProfiles.Count; i++)
+        {
+            var p = rule.FormProfiles[i];
+            if (p == null || p.IsResizable != isResizable)
+                continue;
+
+            if (!string.IsNullOrEmpty(cls) &&
+                string.Equals(p.ClassName, cls, StringComparison.OrdinalIgnoreCase))
+            {
+                matched = p;
+                break;
+            }
+
+            if (string.IsNullOrEmpty(p.ClassName) && sameStyleAnyClass == null)
+            {
+                sameStyleAnyClass = p;
+            }
+        }
+
+        if (matched == null && sameStyleAnyClass != null)
+        {
+            if (!string.IsNullOrEmpty(cls))
+            {
+                sameStyleAnyClass.ClassName = cls;
+                sameStyleAnyClass.ProfileId = WindowFormProfile.BuildDefaultProfileId(isResizable, cls);
+                _persistConfigCallback();
+            }
+            matched = sameStyleAnyClass;
+        }
+
+        if (matched == null && allowCreate && !isIconic && !isZoomed && WindowFormProfile.IsValidSize(currentWidth, currentHeight))
+        {
+            if (rule.FormProfiles.Count >= BindTargetRule.MaxFormProfilesPerRule)
+            {
+                bool targetResizable = isResizable;
+                int removeIdx = rule.FormProfiles.FindIndex(p => p == null || p.IsResizable != targetResizable);
+                rule.FormProfiles.RemoveAt(removeIdx >= 0 ? removeIdx : 0);
+            }
+
+            matched = new WindowFormProfile
+            {
+                ProfileId = WindowFormProfile.BuildDefaultProfileId(isResizable, cls),
+                Width = currentWidth,
+                Height = currentHeight,
+                IsResizable = isResizable,
+                ClassName = cls
+            };
+            rule.FormProfiles.Add(matched);
+            if (isResizable)
+            {
+                rule.SyncLegacySavedSizeFromProfile(matched);
+            }
+            _persistConfigCallback();
+        }
+
+        if (cachedSess != null)
+        {
+            string matchedId = matched?.ProfileId ?? string.Empty;
+            bool formChanged = !cachedSess.LastLoggedFormValid ||
+                               !string.Equals(cachedSess.ActiveFormProfileId, matchedId, StringComparison.Ordinal) ||
+                               cachedSess.ActiveFormIsResizable != isResizable;
+            cachedSess.ActiveFormProfileId = matchedId;
+            cachedSess.ActiveFormIsResizable = isResizable;
+            cachedSess.ActiveFormStyle = probe.Style;
+
+            if (formChanged)
+            {
+                cachedSess.LastLoggedFormValid = true;
+                Program.AppendDiagLog(
+                    $"MultiForm proc={rule.ProcessName} hwnd=0x{hwnd.ToInt64():X} cls={cls} size={currentWidth}x{currentHeight} " +
+                    $"style=0x{probe.Style:X8} thick={probe.HasThickFrame} maxBox={probe.HasMaximizeBox} " +
+                    $"mmi=({probe.MinTrackWidth}x{probe.MinTrackHeight}..{probe.MaxTrackWidth}x{probe.MaxTrackHeight}) " +
+                    $"ncHit={probe.NcHitTestResizable?.ToString() ?? "null"} resizable={isResizable} reason={probe.Reason} profile={matchedId}");
+            }
+        }
+
+        return matched;
+    }
+
+    private (int Width, int Height, bool AllowResize) ResolveDesiredSize(
+        IntPtr hwnd,
         BindTargetRule? rule,
         NativeMethods.RECT mon,
         int currentW,
         int currentH)
     {
-        if (rule == null || !rule.RememberSize || rule.SavedWidth <= 0 || rule.SavedHeight <= 0)
-            return (currentW, currentH);
+        if (rule == null || !rule.RememberSize)
+            return (currentW, currentH, false);
 
         int maxW = mon.Width - 20;
         if (rule.MaxWidth > 0) maxW = Math.Min(maxW, rule.MaxWidth);
+
+        if (rule.EnableMultiFormMemory && hwnd != IntPtr.Zero && NativeMethods.IsWindow(hwnd))
+        {
+            var profile = IdentifyCurrentWindowForm(
+                hwnd,
+                rule,
+                allowCreate: false,
+                out var probe,
+                out bool isResizable,
+                out int liveW,
+                out int liveH);
+
+            if (!isResizable)
+            {
+                if (WindowFormProfile.IsValidSize(liveW, liveH))
+                    return (liveW, liveH, false);
+                if (profile != null && profile.HasValidSize())
+                    return (profile.Width, profile.Height, false);
+                return (currentW, currentH, false);
+            }
+
+            if (profile != null && profile.HasValidSize())
+            {
+                if ((probe.MaxTrackWidth > 0 && profile.Width > probe.MaxTrackWidth + 16) ||
+                    (probe.MaxTrackHeight > 0 && profile.Height > probe.MaxTrackHeight + 16))
+                {
+                    return (currentW, currentH, false);
+                }
+
+                if (!probe.HasMaximizeBox && profile.Width >= 500 &&
+                    WindowFormProfile.IsValidSize(liveW, liveH) && liveW < profile.Width * 0.72)
+                {
+                    return (liveW, liveH, false);
+                }
+
+                int pw = Math.Clamp(profile.Width, 120, Math.Max(120, maxW));
+                int ph = Math.Clamp(profile.Height, 100, Math.Max(100, mon.Height - 20));
+                return (pw, ph, true);
+            }
+
+            return (currentW, currentH, false);
+        }
+
+        if (rule.SavedWidth <= 0 || rule.SavedHeight <= 0)
+            return (currentW, currentH, false);
+
         int w = Math.Clamp(rule.SavedWidth, 120, Math.Max(120, maxW));
         int h = Math.Clamp(rule.SavedHeight, 100, Math.Max(100, mon.Height - 20));
-        return (w, h);
+        return (w, h, true);
     }
 
-    private void RecordWindowSizeIfChanged(BindTargetRule? rule, int width, int height)
+    private void RecordWindowSizeIfChanged(IntPtr hwnd, BindTargetRule? rule, int width, int height)
     {
-        if (rule == null || !rule.RememberSize || width < 120 || height < 100)
+        if (rule == null || !rule.RememberSize || !WindowFormProfile.IsValidSize(width, height))
+            return;
+
+        if (hwnd != IntPtr.Zero && NativeMethods.IsWindow(hwnd) &&
+            (NativeMethods.IsIconic(hwnd) || NativeMethods.IsZoomed(hwnd)))
             return;
 
         if (rule.MaxWidth > 0 && width > rule.MaxWidth)
             return;
+
+        if (rule.EnableMultiFormMemory && hwnd != IntPtr.Zero && NativeMethods.IsWindow(hwnd))
+        {
+            var profile = IdentifyCurrentWindowForm(hwnd, rule, allowCreate: true, out _, out _, out _);
+            if (profile != null)
+            {
+                bool changed = false;
+                if (profile.Width != width || profile.Height != height)
+                {
+                    profile.Width = width;
+                    profile.Height = height;
+                    changed = true;
+                }
+                if (profile.IsResizable && (rule.SavedWidth != width || rule.SavedHeight != height))
+                {
+                    rule.SyncLegacySavedSizeFromProfile(profile);
+                    changed = true;
+                }
+                if (changed)
+                {
+                    _persistConfigCallback();
+                }
+            }
+            return;
+        }
 
         if (rule.SavedWidth != width || rule.SavedHeight != height)
         {
@@ -2132,10 +2360,10 @@ public sealed class EdgeHideController : IDisposable
                     s.Edge = detected;
                     EnsureDwmTransitionsDisabled(s);
 
-                    var (desiredW, desiredH) = ResolveDesiredSize(rule, work, rect.Width, rect.Height);
+                    var (desiredW, desiredH, allowResize) = ResolveDesiredSize(hwnd, rule, work, rect.Width, rect.Height);
                     s.DockWidth = desiredW;
                     s.DockHeight = desiredH;
-                    RecordWindowSizeIfChanged(rule, desiredW, desiredH);
+                    RecordWindowSizeIfChanged(hwnd, rule, desiredW, desiredH);
 
                     var anchorRect = rect;
                     if (autoRedockingFromMemory && rule?.LastOffset != null)
@@ -2195,7 +2423,7 @@ public sealed class EdgeHideController : IDisposable
                         {
                             EnsureSessionTopMost(s, true);
                             SyncTaskbarVisibility(s, rule, forceReapply: true);
-                            if (rect.Width != s.DockWidth || rect.Height != s.DockHeight || autoRedockingFromMemory)
+                            if (allowResize && (rect.Width != s.DockWidth || rect.Height != s.DockHeight || autoRedockingFromMemory))
                             {
                                 ResizeAndMoveWindowNoActivate(hwnd, visX, visY, s.DockWidth, s.DockHeight, NativeMethods.HWND_TOPMOST);
                             }
@@ -2237,6 +2465,38 @@ public sealed class EdgeHideController : IDisposable
                     s.WasMaximizedBeforeHide = false;
                 }
 
+                if (rule is { RememberSize: true, EnableMultiFormMemory: true } &&
+                    NativeMethods.IsWindowVisible(hwnd))
+                {
+                    int curStyle = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_STYLE);
+                    bool needTransitionProbe =
+                        s.ActiveFormIsResizable == null ||
+                        s.ActiveFormStyle != curStyle ||
+                        (s.ActiveFormIsResizable == false && (curStyle & NativeMethods.WS_MAXIMIZEBOX) != 0);
+                    if (needTransitionProbe)
+                    {
+                        var probeBefore = NativeMethods.ProbeWindowResizability(hwnd, s.ActiveFormIsResizable, s.ActiveFormStyle);
+                        bool wasFixed = s.ActiveFormIsResizable == false;
+                        s.ActiveFormIsResizable = probeBefore.IsResizable;
+                        s.ActiveFormStyle = probeBefore.Style;
+                        if (wasFixed && probeBefore.IsResizable)
+                        {
+                            var (rw, rh, canResize) = ResolveDesiredSize(hwnd, rule, work, rect.Width, rect.Height);
+                            if (canResize && (Math.Abs(rw - rect.Width) > 2 || Math.Abs(rh - rect.Height) > 2))
+                            {
+                                var (vx, vy, sw, sh) = ComputeSafeVisibleRect(monHandle, s.Edge, rule, work, rect, rw, rh);
+                                s.DockWidth = sw;
+                                s.DockHeight = sh;
+                                ResizeAndMoveWindowNoActivate(hwnd, vx, vy, sw, sh, NativeMethods.HWND_TOPMOST);
+                                rect = new NativeMethods.RECT { Left = vx, Top = vy, Right = vx + sw, Bottom = vy + sh };
+                                s.LastKnownRect = rect;
+                                s.HasLastKnownRect = true;
+                                CaptureSessionRestoreRect(s, rule, rect);
+                            }
+                        }
+                    }
+                }
+
                 bool sizeChangedWhileVisible = rect.Width != s.DockWidth || rect.Height != s.DockHeight;
                 s.DockWidth = rect.Width;
                 s.DockHeight = rect.Height;
@@ -2257,7 +2517,7 @@ public sealed class EdgeHideController : IDisposable
                         {
                             MoveWindowNoActivate(hwnd, visX, visY, NativeMethods.HWND_TOPMOST);
                         }
-                        RecordWindowSizeIfChanged(rule, s.DockWidth, s.DockHeight);
+                        RecordWindowSizeIfChanged(hwnd, rule, s.DockWidth, s.DockHeight);
                         var alignedRect = new NativeMethods.RECT { Left = visX, Top = visY, Right = visX + s.DockWidth, Bottom = visY + s.DockHeight };
                         RecordDockPlacementIfChanged(rule, s.Edge, alignedRect);
                         stateChangedFlag = true;
@@ -2818,8 +3078,9 @@ public sealed class EdgeHideController : IDisposable
                 }
             }
 
-            int w = s.DockWidth > 0 ? s.DockWidth : Math.Max(100, anchorRect.Width);
-            int h = s.DockHeight > 0 ? s.DockHeight : Math.Max(80, anchorRect.Height);
+            int baseW = s.DockWidth > 0 ? s.DockWidth : Math.Max(100, anchorRect.Width);
+            int baseH = s.DockHeight > 0 ? s.DockHeight : Math.Max(80, anchorRect.Height);
+            var (w, h, allowResize) = ResolveDesiredSize(s.Hwnd, rule, work, baseW, baseH);
 
             if (wasSwHidden || _config.AnimationDurationMs <= 0 || s.Edge == DockEdge.Top)
             {
@@ -2832,6 +3093,16 @@ public sealed class EdgeHideController : IDisposable
                     NativeMethods.ShowWindow(s.Hwnd, activateInput ? NativeMethods.SW_SHOW : NativeMethods.SW_SHOWNOACTIVATE);
                 }
 
+                if (wasSwHidden && rule is { RememberSize: true, EnableMultiFormMemory: true } &&
+                    NativeMethods.IsWindowVisible(s.Hwnd) && NativeMethods.GetWindowRect(s.Hwnd, out var visNowRect))
+                {
+                    int curStyle = NativeMethods.GetWindowLong(s.Hwnd, NativeMethods.GWL_STYLE);
+                    if (s.ActiveFormIsResizable == null || s.ActiveFormStyle != curStyle || s.ActiveFormIsResizable == true)
+                    {
+                        (w, h, allowResize) = ResolveDesiredSize(s.Hwnd, rule, work, visNowRect.Width, visNowRect.Height);
+                    }
+                }
+
                 if (!s.WasMaximizedBeforeHide)
                 {
                     var (endX, endY, safeW, safeH) = ComputeSafeVisibleRect(monHandle, s.Edge, rule, work, anchorRect, w, h);
@@ -2839,7 +3110,14 @@ public sealed class EdgeHideController : IDisposable
                     SetTopMostFlag(s.Hwnd, true);
                     s.DockWidth = safeW;
                     s.DockHeight = safeH;
-                    ResizeAndMoveWindowNoActivate(s.Hwnd, endX, endY, safeW, safeH, NativeMethods.HWND_TOPMOST);
+                    if (allowResize || safeW < w || safeH < h)
+                    {
+                        ResizeAndMoveWindowNoActivate(s.Hwnd, endX, endY, safeW, safeH, NativeMethods.HWND_TOPMOST);
+                    }
+                    else
+                    {
+                        MoveWindowNoActivate(s.Hwnd, endX, endY, NativeMethods.HWND_TOPMOST);
+                    }
                     var visRect = new NativeMethods.RECT { Left = endX, Top = endY, Right = endX + safeW, Bottom = endY + safeH };
                     s.LastKnownRect = visRect;
                     s.HasLastKnownRect = true;
@@ -2868,7 +3146,7 @@ public sealed class EdgeHideController : IDisposable
             EnsureSessionTopMost(s, true);
             SetTopMostFlag(s.Hwnd, true);
             var (animEndX, animEndY, animSafeW, animSafeH) = ComputeSafeVisibleRect(monHandle, s.Edge, rule, work, anchorRect, w, h);
-            if (animSafeW != w || animSafeH != h)
+            if (allowResize && (animSafeW != rect.Width || animSafeH != rect.Height))
             {
                 s.DockWidth = animSafeW;
                 s.DockHeight = animSafeH;
@@ -2911,10 +3189,13 @@ public sealed class EdgeHideController : IDisposable
         {
             s.WasMaximizedBeforeHide = true;
         }
-        else if (curRect.Width >= 100 && curRect.Height >= 80)
+        else if (!NativeMethods.IsIconic(s.Hwnd) && WindowFormProfile.IsValidSize(curRect.Width, curRect.Height))
         {
+            s.DockWidth = curRect.Width;
+            s.DockHeight = curRect.Height;
             s.LastKnownRect = curRect;
             s.HasLastKnownRect = true;
+            RecordWindowSizeIfChanged(s.Hwnd, rule, curRect.Width, curRect.Height);
             CaptureSessionRestoreRect(s, rule, curRect);
         }
 
@@ -3754,10 +4035,11 @@ public sealed class EdgeHideController : IDisposable
                     var areas = NativeMethods.GetMonitorAreas(monH);
                     if (areas != null)
                     {
-                        int w = s.DockWidth > 0 ? s.DockWidth : minRect.Width;
-                        int h = s.DockHeight > 0 ? s.DockHeight : minRect.Height;
+                        int baseW = s.DockWidth > 0 ? s.DockWidth : minRect.Width;
+                        int baseH = s.DockHeight > 0 ? s.DockHeight : minRect.Height;
+                        var (w, h, allowResize) = ResolveDesiredSize(s.Hwnd, rule, areas.Value.WorkArea, baseW, baseH);
                         var (sx, sy, sw, sh) = ComputeSafeVisibleRect(monH, s.Edge, rule, areas.Value.WorkArea, minRect, w, h);
-                        if (sw != minRect.Width || sh != minRect.Height)
+                        if (allowResize && (sw != minRect.Width || sh != minRect.Height))
                             ResizeAndMoveWindowNoActivate(s.Hwnd, sx, sy, sw, sh, NativeMethods.HWND_TOPMOST);
                         else
                             MoveWindowNoActivate(s.Hwnd, sx, sy, NativeMethods.HWND_TOPMOST);
@@ -4508,8 +4790,9 @@ public sealed class EdgeHideController : IDisposable
                 : primaryMon;
             if (monH == IntPtr.Zero) monH = primaryMon;
 
-            int w = rule.RememberSize && rule.SavedWidth >= 160 ? rule.SavedWidth : 900;
-            int h = rule.RememberSize && rule.SavedHeight >= 120 ? rule.SavedHeight : 640;
+            var primaryProfile = rule.EnableMultiFormMemory ? rule.GetPrimaryResizableProfile() : null;
+            int w = rule.RememberSize ? (primaryProfile?.Width ?? (rule.SavedWidth >= 160 ? rule.SavedWidth : 900)) : 900;
+            int h = rule.RememberSize ? (primaryProfile?.Height ?? (rule.SavedHeight >= 120 ? rule.SavedHeight : 640)) : 640;
             NativeMethods.RECT lastRect = default;
             var areas = NativeMethods.GetMonitorAreas(monH);
             if (areas != null)
@@ -4927,8 +5210,9 @@ public sealed class EdgeHideController : IDisposable
                 }
                 else
                 {
-                    width = rule.SavedWidth > 0 ? rule.SavedWidth : 800;
-                    height = rule.SavedHeight > 0 ? rule.SavedHeight : 600;
+                    var primaryProfile = rule.EnableMultiFormMemory ? rule.GetPrimaryResizableProfile() : null;
+                    width = (primaryProfile?.Width ?? rule.SavedWidth) > 0 ? (primaryProfile?.Width ?? rule.SavedWidth) : 800;
+                    height = (primaryProfile?.Height ?? rule.SavedHeight) > 0 ? (primaryProfile?.Height ?? rule.SavedHeight) : 600;
                 }
             }
 
@@ -5082,15 +5366,19 @@ public sealed class EdgeHideController : IDisposable
     {
         if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
             return false;
-        int style = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_STYLE);
-        if ((style & NativeMethods.WS_THICKFRAME) == 0)
+        if (!NativeMethods.ProbeWindowResizability(hwnd).IsResizable)
             return true;
 
-        if (rule is { RememberSize: true } && rule.SavedWidth >= 300 && rule.SavedHeight >= 240 &&
-            NativeMethods.GetWindowRect(hwnd, out var rect))
+        if (rule is { RememberSize: true })
         {
-            if (rect.Width < rule.SavedWidth * 0.65 && rect.Height < rule.SavedHeight * 0.65)
-                return true;
+            var primary = rule.EnableMultiFormMemory ? rule.GetPrimaryResizableProfile() : null;
+            int refW = primary?.Width ?? (rule.EnableMultiFormMemory ? 0 : rule.SavedWidth);
+            int refH = primary?.Height ?? (rule.EnableMultiFormMemory ? 0 : rule.SavedHeight);
+            if (refW >= 300 && refH >= 240 && NativeMethods.GetWindowRect(hwnd, out var rect))
+            {
+                if (rect.Width < refW * 0.65 && rect.Height < refH * 0.65)
+                    return true;
+            }
         }
         return false;
     }
@@ -5134,18 +5422,15 @@ public sealed class EdgeHideController : IDisposable
             return;
         }
 
-        int desiredW = s.DockWidth > 0 ? s.DockWidth : curRect.Width;
-        int desiredH = s.DockHeight > 0 ? s.DockHeight : curRect.Height;
-        if (rule is { RememberSize: true } && rule.SavedWidth > 0 && rule.SavedHeight > 0)
-        {
-            (desiredW, desiredH) = ResolveDesiredSize(rule, work, desiredW, desiredH);
-        }
+        int baseW = s.DockWidth > 0 ? s.DockWidth : curRect.Width;
+        int baseH = s.DockHeight > 0 ? s.DockHeight : curRect.Height;
+        var (desiredW, desiredH, allowResize) = ResolveDesiredSize(s.Hwnd, rule, work, baseW, baseH);
         var (tx, ty, tw, th) = ComputeSafeVisibleRect(monH, s.Edge, rule, work, anchor, desiredW, desiredH);
         s.DockWidth = tw;
         s.DockHeight = th;
 
         bool needPos = Math.Abs(curRect.Left - tx) > 2 || Math.Abs(curRect.Top - ty) > 2;
-        bool needSize = Math.Abs(curRect.Width - tw) > 2 || Math.Abs(curRect.Height - th) > 2;
+        bool needSize = allowResize && (Math.Abs(curRect.Width - tw) > 2 || Math.Abs(curRect.Height - th) > 2);
         if (needSize)
         {
             ResizeAndMoveWindowNoActivate(s.Hwnd, tx, ty, tw, th, NativeMethods.HWND_TOPMOST);
@@ -5304,7 +5589,14 @@ public sealed class EdgeHideController : IDisposable
                 if (TryGetDockAreas(hwnd, out var work, out _))
                 {
                     IntPtr monH = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
-                    var (dw, dh) = isSplash ? (rect.Width, rect.Height) : ResolveDesiredSize(matched, work, rect.Width, rect.Height);
+                    int dw = rect.Width;
+                    int dh = rect.Height;
+                    if (!isSplash)
+                    {
+                        var (rw, rh, _) = ResolveDesiredSize(hwnd, matched, work, rect.Width, rect.Height);
+                        dw = rw;
+                        dh = rh;
+                    }
                     var anchor = rect;
                     if (matched.LastOffset is int off)
                     {

@@ -136,6 +136,15 @@ internal static class NativeMethods
     public const uint WM_SIZE = 0x0005;
     public const uint WM_SHOWWINDOW = 0x0018;
     public const uint WM_GETMINMAXINFO = 0x0024;
+    public const uint WM_NCHITTEST = 0x0084;
+    public const int HTLEFT = 10;
+    public const int HTRIGHT = 11;
+    public const int HTTOP = 12;
+    public const int HTTOPLEFT = 13;
+    public const int HTTOPRIGHT = 14;
+    public const int HTBOTTOM = 15;
+    public const int HTBOTTOMLEFT = 16;
+    public const int HTBOTTOMRIGHT = 17;
     public const uint WM_SETTINGCHANGE = 0x001A;
     public const uint WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
@@ -671,6 +680,16 @@ internal static class NativeMethods
         uint Msg,
         IntPtr wParam,
         IntPtr lParam,
+        uint fuFlags,
+        uint uTimeout,
+        out IntPtr lpdwResult);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr SendMessageTimeoutW(
+        IntPtr hWnd,
+        uint Msg,
+        IntPtr wParam,
+        ref MINMAXINFO lParam,
         uint fuFlags,
         uint uTimeout,
         out IntPtr lpdwResult);
@@ -1388,5 +1407,116 @@ internal static class NativeMethods
         }, IntPtr.Zero);
 
         return names;
+    }
+
+    public readonly record struct WindowResizabilityProbe(
+        bool IsResizable,
+        bool HasThickFrame,
+        bool HasMaximizeBox,
+        int Style,
+        int MinTrackWidth,
+        int MinTrackHeight,
+        int MaxTrackWidth,
+        int MaxTrackHeight,
+        bool? NcHitTestResizable,
+        string Reason);
+
+    public static WindowResizabilityProbe ProbeWindowResizability(
+        IntPtr hwnd,
+        bool? cachedVisibleResizable = null,
+        int cachedStyle = 0)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
+            return new WindowResizabilityProbe(false, false, false, 0, 0, 0, 0, 0, null, "invalid");
+
+        int style = GetWindowLong(hwnd, GWL_STYLE);
+        bool hasThickFrame = (style & WS_THICKFRAME) != 0;
+        bool hasMaxBox = (style & WS_MAXIMIZEBOX) != 0;
+
+        if (!hasThickFrame)
+        {
+            return new WindowResizabilityProbe(false, false, hasMaxBox, style, 0, 0, 0, 0, null, "no-thickframe");
+        }
+
+        int minW = 0, minH = 0, maxW = 0, maxH = 0;
+        try
+        {
+            var mmi = new MINMAXINFO
+            {
+                ptMinTrackSize = new POINT { X = 0, Y = 0 },
+                ptMaxTrackSize = new POINT { X = 100000, Y = 100000 }
+            };
+            if (SendMessageTimeoutW(hwnd, WM_GETMINMAXINFO, IntPtr.Zero, ref mmi, SMTO_ABORTIFHUNG, 80, out _) != IntPtr.Zero)
+            {
+                if (mmi.ptMinTrackSize.X > 0 && mmi.ptMinTrackSize.X < 100000) minW = mmi.ptMinTrackSize.X;
+                if (mmi.ptMinTrackSize.Y > 0 && mmi.ptMinTrackSize.Y < 100000) minH = mmi.ptMinTrackSize.Y;
+                if (mmi.ptMaxTrackSize.X > 0 && mmi.ptMaxTrackSize.X < 100000) maxW = mmi.ptMaxTrackSize.X;
+                if (mmi.ptMaxTrackSize.Y > 0 && mmi.ptMaxTrackSize.Y < 100000) maxH = mmi.ptMaxTrackSize.Y;
+
+                if (maxW > 0 && maxH > 0 && minW > 0 && minH > 0 &&
+                    maxW <= minW + 8 && maxH <= minH + 8)
+                {
+                    return new WindowResizabilityProbe(false, hasThickFrame, hasMaxBox, style, minW, minH, maxW, maxH, null, "mmi-fixed");
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        bool isVisible = IsWindowVisible(hwnd);
+        if (isVisible && !IsIconic(hwnd) && !IsZoomed(hwnd) && GetWindowRect(hwnd, out var raw))
+        {
+            RECT ext = raw;
+            if (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT dwmRect, Marshal.SizeOf<RECT>()) == 0 &&
+                dwmRect.Width > 8 && dwmRect.Height > 8)
+            {
+                ext = dwmRect;
+            }
+
+            if (ext.Width >= 40 && ext.Height >= 40)
+            {
+                Span<(int X, int Y)> pts =
+                [
+                    (ext.Right - 1, ext.Bottom - 1),
+                    (ext.Right - 2, ext.Bottom - 2),
+                    (raw.Right - 2, raw.Bottom - 2),
+                    (ext.Right - 1, ext.Top + ext.Height / 2),
+                    (ext.Left + ext.Width / 2, ext.Bottom - 1)
+                ];
+
+                bool anyResponded = false;
+                foreach (var pt in pts)
+                {
+                    IntPtr lParam = new(unchecked((int)(((uint)(ushort)(short)pt.Y << 16) | (ushort)(short)pt.X)));
+                    if (SendMessageTimeoutW(hwnd, WM_NCHITTEST, IntPtr.Zero, lParam, SMTO_ABORTIFHUNG, 50, out IntPtr hitRes) != IntPtr.Zero)
+                    {
+                        anyResponded = true;
+                        long hit = hitRes.ToInt64();
+                        if (hit >= HTLEFT && hit <= HTBOTTOMRIGHT)
+                        {
+                            return new WindowResizabilityProbe(true, hasThickFrame, hasMaxBox, style, minW, minH, maxW, maxH, true, "nchittest-resizable");
+                        }
+                    }
+                }
+
+                if (anyResponded)
+                {
+                    return new WindowResizabilityProbe(false, hasThickFrame, hasMaxBox, style, minW, minH, maxW, maxH, false, "nchittest-fixed");
+                }
+            }
+        }
+
+        if (!isVisible && cachedVisibleResizable.HasValue && cachedStyle == style)
+        {
+            return new WindowResizabilityProbe(cachedVisibleResizable.Value, hasThickFrame, hasMaxBox, style, minW, minH, maxW, maxH, null, "cached-visible");
+        }
+
+        if (!hasMaxBox)
+        {
+            return new WindowResizabilityProbe(false, hasThickFrame, false, style, minW, minH, maxW, maxH, null, "no-maxbox");
+        }
+
+        return new WindowResizabilityProbe(true, hasThickFrame, hasMaxBox, style, minW, minH, maxW, maxH, null, "thickframe-maxbox");
     }
 }

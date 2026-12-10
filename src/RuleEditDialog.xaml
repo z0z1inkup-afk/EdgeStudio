@@ -197,7 +197,7 @@
                                     FontSize="11"
                                     VerticalAlignment="Center"
                                     Click="OnClearSizeClick" />
-                                <ToggleSwitch x:Name="TglRememberSize" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" />
+                                <ToggleSwitch x:Name="TglRememberSize" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="OnRememberSizeToggled" />
                             </Grid>
                         </Grid>
                     </StackPanel>
@@ -213,6 +213,34 @@
                     IsExpanded="False"
                     Expanding="OnAdvancedExpanderExpanding">
                     <StackPanel Spacing="10" Padding="0,6,0,4">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                                <TextBlock
+                                    Text="启用多形态窗口记忆 (适用于微信等含独立登录框的软件)"
+                                    FontSize="12.5"
+                                    TextWrapping="Wrap"
+                                    Foreground="{StaticResource InkPrimaryBrush}" />
+                                <TextBlock
+                                    x:Name="TxtMultiFormSub"
+                                    Text="自动区分固定尺寸登录框与可拉伸主窗口"
+                                    FontSize="11.5"
+                                    Foreground="{StaticResource InkMutedBrush}" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                x:Name="TglMultiFormMemory"
+                                Grid.Column="1"
+                                OnContent=""
+                                OffContent=""
+                                MinWidth="0"
+                                Toggled="OnMultiFormMemoryToggled" />
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource SoftDividerBrush}" />
+
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />

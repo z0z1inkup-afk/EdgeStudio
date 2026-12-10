@@ -646,8 +646,52 @@ public sealed class UiWindowSettings
     }
 }
 
+public sealed class WindowFormProfile
+{
+    public const int MinValidWidth = 120;
+    public const int MinValidHeight = 100;
+    public const int MaxValidWidth = 7680;
+    public const int MaxValidHeight = 4320;
+
+    public string ProfileId { get; set; } = "";
+    public int Width { get; set; } = 0;
+    public int Height { get; set; } = 0;
+    public bool IsResizable { get; set; } = true;
+    public string ClassName { get; set; } = "";
+
+    public static bool IsValidSize(int width, int height) =>
+        width >= MinValidWidth && width <= MaxValidWidth &&
+        height >= MinValidHeight && height <= MaxValidHeight;
+
+    public bool HasValidSize() => IsValidSize(Width, Height);
+
+    public static string BuildDefaultProfileId(bool isResizable, string? className)
+    {
+        string prefix = isResizable ? "resizable" : "fixed";
+        string cls = (className ?? "").Trim();
+        return string.IsNullOrEmpty(cls) ? prefix : $"{prefix}:{cls}";
+    }
+
+    public void Normalize()
+    {
+        ClassName = (ClassName ?? "").Trim();
+        ProfileId = (ProfileId ?? "").Trim();
+        if (string.IsNullOrEmpty(ProfileId))
+        {
+            ProfileId = BuildDefaultProfileId(IsResizable, ClassName);
+        }
+        if (!IsValidSize(Width, Height))
+        {
+            Width = 0;
+            Height = 0;
+        }
+    }
+}
+
 public sealed class BindTargetRule
 {
+    public const int MaxFormProfilesPerRule = 8;
+
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
     public string DisplayName { get; set; } = "";
     public string ProcessName { get; set; } = "";
@@ -661,6 +705,8 @@ public sealed class BindTargetRule
     public bool RememberSize { get; set; } = true;
     public int SavedWidth { get; set; } = 0;
     public int SavedHeight { get; set; } = 0;
+    public bool EnableMultiFormMemory { get; set; } = true;
+    public List<WindowFormProfile> FormProfiles { get; set; } = [];
     public bool AutoRedock { get; set; } = true;
     public bool HideFromTaskbar { get; set; } = false;
 
@@ -733,6 +779,131 @@ public sealed class BindTargetRule
         return true;
     }
 
+    public WindowFormProfile? GetPrimaryResizableProfile()
+    {
+        if (FormProfiles == null) return null;
+        return FormProfiles.FirstOrDefault(p => p != null && p.IsResizable && p.HasValidSize());
+    }
+
+    public void SyncLegacySavedSizeFromProfile(WindowFormProfile? profile)
+    {
+        if (profile != null && profile.IsResizable && profile.HasValidSize())
+        {
+            SavedWidth = profile.Width;
+            SavedHeight = profile.Height;
+        }
+    }
+
+    public void NormalizeFormProfiles()
+    {
+        FormProfiles ??= [];
+        var dedup = new List<WindowFormProfile>();
+        var indexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var raw in FormProfiles)
+        {
+            if (raw == null) continue;
+            raw.Normalize();
+            if (!raw.HasValidSize()) continue;
+
+            string key = $"{(raw.IsResizable ? "1" : "0")}:{raw.ClassName}";
+            if (indexByKey.TryGetValue(key, out int existingIdx))
+            {
+                dedup[existingIdx] = raw;
+            }
+            else
+            {
+                indexByKey[key] = dedup.Count;
+                dedup.Add(raw);
+            }
+        }
+
+        if (dedup.Count > MaxFormProfilesPerRule)
+        {
+            dedup = dedup.Skip(dedup.Count - MaxFormProfilesPerRule).ToList();
+        }
+
+        FormProfiles = dedup;
+
+        // 兼容旧版 config.json：首次升级时自动将旧单一尺寸迁入首个可拉伸 Profile
+        if (FormProfiles.Count == 0 && WindowFormProfile.IsValidSize(SavedWidth, SavedHeight))
+        {
+            FormProfiles.Add(new WindowFormProfile
+            {
+                ProfileId = WindowFormProfile.BuildDefaultProfileId(true, ClassName),
+                Width = SavedWidth,
+                Height = SavedHeight,
+                IsResizable = true,
+                ClassName = ClassName
+            });
+        }
+
+        if (SavedWidth <= 0 || SavedHeight <= 0)
+        {
+            var primary = GetPrimaryResizableProfile();
+            if (primary != null)
+            {
+                SavedWidth = primary.Width;
+                SavedHeight = primary.Height;
+            }
+        }
+    }
+
+    public void SeedInitialWindowForm(IntPtr hwnd, int width, int height)
+    {
+        if (!WindowFormProfile.IsValidSize(width, height))
+            return;
+
+        bool isResizable = true;
+        string cls = ClassName ?? "";
+        if (hwnd != IntPtr.Zero && NativeMethods.IsWindow(hwnd))
+        {
+            isResizable = NativeMethods.ProbeWindowResizability(hwnd).IsResizable;
+            cls = NativeMethods.GetWindowClass(hwnd).Trim();
+        }
+
+        FormProfiles ??= [];
+        if (EnableMultiFormMemory)
+        {
+            var existing = FormProfiles.FirstOrDefault(p =>
+                p != null &&
+                p.IsResizable == isResizable &&
+                string.Equals(p.ClassName, cls, StringComparison.OrdinalIgnoreCase));
+            if (existing != null)
+            {
+                existing.Width = width;
+                existing.Height = height;
+                existing.Normalize();
+            }
+            else
+            {
+                if (FormProfiles.Count >= MaxFormProfilesPerRule)
+                {
+                    FormProfiles.RemoveAt(0);
+                }
+                FormProfiles.Add(new WindowFormProfile
+                {
+                    ProfileId = WindowFormProfile.BuildDefaultProfileId(isResizable, cls),
+                    Width = width,
+                    Height = height,
+                    IsResizable = isResizable,
+                    ClassName = cls
+                });
+            }
+
+            if (isResizable)
+            {
+                SavedWidth = width;
+                SavedHeight = height;
+            }
+        }
+        else
+        {
+            SavedWidth = width;
+            SavedHeight = height;
+        }
+    }
+
     public string DescribeFilter(int globalPeek, int globalGap = 0)
     {
         var parts = new List<string>();
@@ -753,8 +924,29 @@ public sealed class BindTargetRule
         if (HideFromTaskbar)
             parts.Add("任务栏已隐");
 
-        if (RememberSize && SavedWidth > 0 && SavedHeight > 0)
-            parts.Add($"{SavedWidth}×{SavedHeight}");
+        if (RememberSize)
+        {
+            var primary = EnableMultiFormMemory ? GetPrimaryResizableProfile() : null;
+            int dispW = primary?.Width ?? SavedWidth;
+            int dispH = primary?.Height ?? SavedHeight;
+            if ((dispW <= 0 || dispH <= 0) && EnableMultiFormMemory && FormProfiles != null)
+            {
+                var firstValid = FormProfiles.FirstOrDefault(p => p != null && p.HasValidSize());
+                if (firstValid != null)
+                {
+                    dispW = firstValid.Width;
+                    dispH = firstValid.Height;
+                }
+            }
+
+            if (dispW > 0 && dispH > 0)
+            {
+                string sizeText = (EnableMultiFormMemory && FormProfiles != null && FormProfiles.Count > 1)
+                    ? $"{dispW}×{dispH} ({FormProfiles.Count}形态)"
+                    : $"{dispW}×{dispH}";
+                parts.Add(sizeText);
+            }
+        }
 
         if (MaxWidth > 0)
             parts.Add($"≤{MaxWidth}px");
@@ -967,8 +1159,9 @@ public sealed class AppConfig
             rule.PeekPixels = 0;
             if (rule.EdgeOffsetPercent.HasValue)
                 rule.EdgeOffsetPercent = Math.Clamp(rule.EdgeOffsetPercent.Value, 0.0, 1.0);
-            if (rule.SavedWidth < 0) rule.SavedWidth = 0;
-            if (rule.SavedHeight < 0) rule.SavedHeight = 0;
+            if (rule.SavedWidth < 0 || rule.SavedWidth > WindowFormProfile.MaxValidWidth) rule.SavedWidth = 0;
+            if (rule.SavedHeight < 0 || rule.SavedHeight > WindowFormProfile.MaxValidHeight) rule.SavedHeight = 0;
+            rule.NormalizeFormProfiles();
             if (!Enum.IsDefined(typeof(DockEdge), rule.LastEdge))
                 rule.LastEdge = DockEdge.None;
             rule.Bookmark ??= new BookmarkRuleOverride();

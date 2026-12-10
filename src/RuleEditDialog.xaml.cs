@@ -9,6 +9,9 @@ public sealed partial class RuleEditDialog : ContentDialog
     private readonly BindTargetRule _target;
     private readonly SegmentedControlHost _tabBar;
     private BookmarkStyleEditorControl? _bookmarkStyleEditor;
+    private readonly int _initialSavedWidth;
+    private readonly int _initialSavedHeight;
+    private bool _clearFormProfilesRequested;
 
     public bool HideTrayIconSelected { get; private set; }
     public bool DeleteRequested { get; private set; }
@@ -62,11 +65,15 @@ public sealed partial class RuleEditDialog : ContentDialog
         TglAutoRedock.IsOn = rule.AutoRedock;
         TglHideTaskbar.IsOn = rule.HideFromTaskbar;
         TglHideTrayIcon.IsOn = isTrayIconHidden;
+        _initialSavedWidth = Math.Clamp(rule.SavedWidth, 0, 3840);
+        _initialSavedHeight = Math.Clamp(rule.SavedHeight, 0, 2160);
         TglRememberSize.IsOn = rule.RememberSize;
+        TglMultiFormMemory.IsOn = rule.EnableMultiFormMemory;
 
-        NumSavedW.Value = Math.Clamp(rule.SavedWidth, 0, 3840);
-        NumSavedH.Value = Math.Clamp(rule.SavedHeight, 0, 2160);
+        NumSavedW.Value = _initialSavedWidth;
+        NumSavedH.Value = _initialSavedHeight;
         UpdateSavedSizeSubtitle();
+        SyncMultiFormUiState();
 
         TxtClassName.Text = rule.ClassName;
         NumMaxWidth.Value = Math.Clamp(rule.MaxWidth, 0, 3840);
@@ -124,11 +131,60 @@ public sealed partial class RuleEditDialog : ContentDialog
         TxtSavedSizeSub.Text = (w > 0 && h > 0) ? $"已记忆 {w}×{h}px" : "自动记录贴边尺寸";
     }
 
+    private void OnRememberSizeToggled(object sender, RoutedEventArgs e)
+    {
+        SyncMultiFormUiState();
+    }
+
+    private void OnMultiFormMemoryToggled(object sender, RoutedEventArgs e)
+    {
+        SyncMultiFormUiState();
+    }
+
+    private void SyncMultiFormUiState()
+    {
+        if (TglRememberSize == null || TglMultiFormMemory == null || TxtMultiFormSub == null) return;
+        TglMultiFormMemory.IsEnabled = TglRememberSize.IsOn;
+
+        if (!TglRememberSize.IsOn)
+        {
+            TxtMultiFormSub.Text = "需先开启「记忆贴边窗口大小」";
+            return;
+        }
+
+        if (!TglMultiFormMemory.IsOn)
+        {
+            TxtMultiFormSub.Text = "已关闭，所有窗口形态共用单一尺寸";
+            return;
+        }
+
+        if (_clearFormProfilesRequested)
+        {
+            TxtMultiFormSub.Text = "已清零，将在下次贴边时自动识别不同窗口形态";
+            return;
+        }
+
+        var profiles = _target.FormProfiles?.Where(p => p != null && p.HasValidSize()).ToList() ?? [];
+        if (profiles.Count == 0)
+        {
+            TxtMultiFormSub.Text = "将在下次贴边时自动区分固定登录框与可拉伸主窗口";
+            return;
+        }
+
+        var summaryParts = profiles
+            .Take(3)
+            .Select(p => $"{(p.IsResizable ? "可拉伸" : "固定")} {p.Width}×{p.Height}");
+        string extra = profiles.Count > 3 ? $" 等 {profiles.Count} 项" : "";
+        TxtMultiFormSub.Text = $"已记忆 {profiles.Count} 种形态：{string.Join(" / ", summaryParts)}{extra}";
+    }
+
     private void OnClearSizeClick(object sender, RoutedEventArgs e)
     {
+        _clearFormProfilesRequested = true;
         NumSavedW.Value = 0;
         NumSavedH.Value = 0;
         UpdateSavedSizeSubtitle();
+        SyncMultiFormUiState();
     }
 
     private async void OnAdvancedExpanderExpanding(Expander sender, ExpanderExpandingEventArgs args)
@@ -180,8 +236,43 @@ public sealed partial class RuleEditDialog : ContentDialog
         _target.HideFromTaskbar = TglHideTaskbar.IsOn;
         HideTrayIconSelected = TglHideTrayIcon.IsOn;
         _target.RememberSize = TglRememberSize.IsOn;
-        _target.SavedWidth = double.IsNaN(NumSavedW.Value) ? 0 : Math.Max(0, (int)Math.Round(NumSavedW.Value));
-        _target.SavedHeight = double.IsNaN(NumSavedH.Value) ? 0 : Math.Max(0, (int)Math.Round(NumSavedH.Value));
+        _target.EnableMultiFormMemory = TglMultiFormMemory.IsOn;
+        _target.FormProfiles ??= [];
+        if (_clearFormProfilesRequested)
+        {
+            _target.FormProfiles.Clear();
+        }
+
+        int newSavedW = double.IsNaN(NumSavedW.Value) ? 0 : Math.Max(0, (int)Math.Round(NumSavedW.Value));
+        int newSavedH = double.IsNaN(NumSavedH.Value) ? 0 : Math.Max(0, (int)Math.Round(NumSavedH.Value));
+        _target.SavedWidth = newSavedW;
+        _target.SavedHeight = newSavedH;
+
+        if (_target.EnableMultiFormMemory &&
+            (newSavedW != _initialSavedWidth || newSavedH != _initialSavedHeight || _clearFormProfilesRequested))
+        {
+            if (WindowFormProfile.IsValidSize(newSavedW, newSavedH))
+            {
+                var primary = _target.GetPrimaryResizableProfile();
+                if (primary != null)
+                {
+                    primary.Width = newSavedW;
+                    primary.Height = newSavedH;
+                }
+                else
+                {
+                    _target.FormProfiles.Add(new WindowFormProfile
+                    {
+                        ProfileId = WindowFormProfile.BuildDefaultProfileId(true, TxtClassName.Text.Trim()),
+                        Width = newSavedW,
+                        Height = newSavedH,
+                        IsResizable = true,
+                        ClassName = TxtClassName.Text.Trim()
+                    });
+                }
+            }
+        }
+        _target.NormalizeFormProfiles();
         _target.ClassName = TxtClassName.Text.Trim();
         _target.MaxWidth = double.IsNaN(NumMaxWidth.Value) ? 0 : Math.Max(0, (int)Math.Round(NumMaxWidth.Value));
         _target.TitleFilter = TxtTitleFilter.Text.Trim();

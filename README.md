@@ -12,7 +12,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v3.4.7-2563EB?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-v3.4.8-2563EB?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-09090B?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/UI-WinUI%203%20(Windows%20App%20SDK%201.8)-27272A?style=flat-square" alt="WinUI 3" />
   <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square" alt=".NET 10" />
@@ -21,7 +21,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 下载最新版 v3.4.7</strong></a>
+  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 下载最新版 v3.4.8</strong></a>
   &nbsp;·&nbsp;
   <a href="./CHANGELOG.md"><strong>📋 完整更新日志 (CHANGELOG)</strong></a>
   &nbsp;·&nbsp;
@@ -60,7 +60,7 @@
 
 普通用户**无需编译源码，也无需安装任何 `.NET` 或 Windows App SDK 运行库**：
 
-1. 前往 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载最新免安装压缩包 **`EdgeStudio_v3.4.7_win-x64_portable.zip`**；
+1. 前往 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载最新免安装压缩包 **`EdgeStudio_v3.4.8_win-x64_portable.zip`**；
 2. 将压缩包**完整解压**到任意非临时文件夹（请勿直接在压缩软件预览窗口内双击）；
 3. 双击运行 **`EdgeStudio.exe`** 即可使用（支持 64 位 Windows 10 `1809+` 及 Windows 11）。
 
@@ -73,6 +73,7 @@
 - **双形态精简渲染引擎**：纯 GDI+ 抗锯齿分层透明渲染，提供 **MiniDock 紧凑堆叠胶囊簇**（默认推荐，支持仅图标 / 图标+名 / 仅名称）与 **极简光丝磁针**（`3px` 光丝 + `14px` 透明热区）两套形态；支持磨砂点缀 / 纯色醒目、`25%~100%` 整窗透明度与 `260px` 桌面实时预览舞台全联动。
 - **常驻书签槽位与零摩擦交互**：点击窗口最小化（`_`）、最大化（`□`）或关入托盘（`×`）均不移出托管队列；支持左键直出锁定 + 失焦自动藏回、中键/右键钉住对照、32bpp 自绘圆角右键菜单、**`Ctrl+左键` 四向跨边磁吸拖拽**、**`Shift+左键` 组内换位**、底座滚轮切窗、鼠标侧键窥视与自定义修饰键 **`1~0` 槽位热键**。
 - **多进程防分身 & 同进程副窗守护**：自动复用重建窗口槽位（如 Gemini/微信）；展开主窗时自动将微信图片查看器、表情面板、多级右键菜单及同进程独立副窗随动置顶，绝不遮挡或误收。
+- **多形态窗口尺寸独立记忆**：自动识别并隔离同一软件内「固定尺寸登录框 / 弹窗」与「可拉伸主工作窗」（兼容微信 4.0 等同窗口类应用），固定弹窗绝不被强行拉伸，主窗尺寸独立记忆精准还原，并支持在单软件高级配置中按需开关或清零。
 - **严守置顶与全屏防误判**：严格保持 `HWND_TOPMOST`（前台切换与原地最大化实时保活 Z-Order）；全屏自动隐藏智能排除普通最大化浏览器窗口（如 Chrome），即便开启任务栏自动隐藏也不会误藏顶部 MiniDock。
 
 ### 2. 二级托盘区（隐身托盘收纳盒）& Win10 / Win11 零注入深度隐藏
@@ -153,7 +154,7 @@ EdgeStudio/
 # 1. 本地编译并输出到 .\app 与根目录看门狗 EdgeStudio.exe
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
 
-# 2. 打包零依赖全自包含免安装发布版（自动联动版本号并输出至 .\release\EdgeStudio_v3.4.7_win-x64_portable.zip）
+# 2. 打包零依赖全自包含免安装发布版（自动联动版本号并输出至 .\release\EdgeStudio_v3.4.8_win-x64_portable.zip）
 powershell -ExecutionPolicy Bypass -File .\src\package.ps1
 
 # 3. 校验全仓库版本号与文档一致性（升版只需修改 src\EdgeStudio.csproj 中的 <Version>）

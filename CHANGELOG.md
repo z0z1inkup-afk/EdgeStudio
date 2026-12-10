@@ -4,6 +4,17 @@
 
 ---
 
+## [v3.4.8] - 2026-12-10
+
+### ✨ 核心功能升级
+- **新增多形态窗口尺寸独立记忆引擎**（`src/AppConfig.cs`、`src/NativeMethods.cs`、`src/EdgeHideController.cs`、`src/MainWindow.xaml.cs`、`src/RuleEditDialog.xaml(.cs)`）
+  - **多形态数据模型与旧配置无感迁移**：引入 `WindowFormProfile` 多形态尺寸快照模型与 `EnableMultiFormMemory` 规则开关（默认开启，单规则上限 8 条形态），反序列化旧版 `config.json` 时自动将既有单一尺寸平滑迁入首个可拉伸形态；
+  - **四层真实可拉伸探测引擎 `ProbeWindowResizability`**：综合校验 `WS_THICKFRAME`、`WM_GETMINMAXINFO` 跟踪尺寸上下限、可见态 5 点边框 `WM_NCHITTEST` 命中探测与隐藏态缓存 / `WS_MAXIMIZEBOX`，精准区分微信 4.0（`Qt51514QWindowIcon`）等同窗口类软件的「固定尺寸登录框」与「可自由拉伸主窗口」；
+  - **全链路形态隔离保存与精准还原**：适配贴边入槽、失焦隐藏、唤出展开、热更新、冷启动首帧锚定、最小化恢复、同槽位换绑（`RebindSessionHwnd` 清理旧形态缓存）与同 `HWND` 形态切换；固定弹窗一律走 `SWP_NOSIZE` 防拉伸且不污染主窗尺寸，可拉伸主窗独立记忆并精准还原（同时严格移除改变尺寸时的 `SWP_NOSENDCHANGING`，保障目标窗自身 `WM_GETMINMAXINFO` 锁与异构 DPI 重排）；
+  - **配置弹窗开关与状态回显**：在单软件配置弹窗（`RuleEditDialog`）「高级窗口过滤与手动尺寸」折叠区新增「启用多形态窗口记忆」开关与已记忆形态计数/尺寸实时回显，支持与「记忆贴边窗口大小」联动及一键清零。
+
+---
+
 ## [v3.4.7] - 2026-12-09
 
 ### ✨ 体验优化与稳定性加固

@@ -1918,18 +1918,31 @@ public sealed partial class MainWindow : Window
             offset = edge is DockEdge.Top or DockEdge.Bottom ? rect.Left : rect.Top;
         }
 
-        return new BindTargetRule
+        var draft = new BindTargetRule
         {
             DisplayName = string.IsNullOrWhiteSpace(row.DisplayName) ? row.ProcessName : row.DisplayName,
             ProcessName = row.ProcessName,
             RememberSize = true,
-            SavedWidth = win?.Width ?? 0,
-            SavedHeight = win?.Height ?? 0,
+            EnableMultiFormMemory = true,
+            SavedWidth = 0,
+            SavedHeight = 0,
             AutoRedock = true,
             LastEdge = edge,
             LastOffset = offset,
             Enabled = enabledByDefault
         };
+
+        if (win != null && win.Hwnd != IntPtr.Zero && win.Width > 0 && win.Height > 0)
+        {
+            draft.SeedInitialWindowForm(win.Hwnd, win.Width, win.Height);
+        }
+        else if (win != null)
+        {
+            draft.SavedWidth = win.Width;
+            draft.SavedHeight = win.Height;
+        }
+
+        return draft;
     }
 
     private void OnExitAppClick(object sender, RoutedEventArgs e)
