@@ -795,6 +795,32 @@ public sealed partial class MainWindow : Window
             TxtPinBorderStatus.Foreground = pinOn ? inkSecondary : inkMuted;
             TxtPinBorderHint.Text = $"粗细 {cfg.PinBorder.Thickness}px · 圆角 {cfg.PinBorder.CornerRadius}px · {cfg.PinBorder.OpacityPercent}%";
 
+            bool nhOn = cfg.NotificationHub.Enabled;
+            TxtNotificationHubStatus.Text = nhOn ? "已开启" : "已关闭";
+            TxtNotificationHubStatus.Foreground = nhOn ? inkSecondary : inkMuted;
+            if (nhOn)
+            {
+                string srcLabel = (cfg.NotificationHub.EnableWeChat, cfg.NotificationHub.EnableQQ) switch
+                {
+                    (true, true) => "微信 · QQ",
+                    (true, false) => "仅微信",
+                    (false, true) => "仅 QQ",
+                    _ => "未选来源"
+                };
+                string cornerLabel = cfg.NotificationHub.AnchorCorner switch
+                {
+                    NotificationAnchorCorner.TopLeft => "左上",
+                    NotificationAnchorCorner.BottomRight => "右下",
+                    NotificationAnchorCorner.BottomLeft => "左下",
+                    _ => "右上"
+                };
+                TxtNotificationHubHint.Text = $"{srcLabel} · {cornerLabel} ({cfg.NotificationHub.MarginRight}, {cfg.NotificationHub.MarginTop})";
+            }
+            else
+            {
+                TxtNotificationHubHint.Text = "在桌面角落推送微信/QQ新消息";
+            }
+
             TxtToggleSlideBtn.Text = string.IsNullOrWhiteSpace(cfg.Hotkeys.ToggleSlide)
                 ? "立即呼出 / 收起贴边窗口"
                 : $"立即呼出 / 收起 ({cfg.Hotkeys.ToggleSlide})";
@@ -1311,6 +1337,9 @@ public sealed partial class MainWindow : Window
     private async void OnOpenPinBorderSettingsClick(object sender, RoutedEventArgs e) =>
         await OpenPinBorderDialogAsync();
 
+    private async void OnOpenNotificationHubSettingsClick(object sender, RoutedEventArgs e) =>
+        await OpenNotificationHubDialogAsync();
+
     private async Task<XamlRoot?> EnsureXamlRootReadyAsync()
     {
         for (int i = 0; i < 8 && Content.XamlRoot == null; i++)
@@ -1351,6 +1380,30 @@ public sealed partial class MainWindow : Window
         try
         {
             if (await PreferenceDialogs.ShowPinBorderStyleDialogAsync(root, App.Current.Config))
+            {
+                App.Current.NotifyRulesMutated();
+                RefreshAllViews();
+            }
+        }
+        finally
+        {
+            App.Current.IsModalDialogOpen = false;
+        }
+    }
+
+    public async Task OpenNotificationHubDialogAsync()
+    {
+        if (App.Current.IsModalDialogOpen) return;
+        var root = await EnsureXamlRootReadyAsync();
+        if (root == null) return;
+
+        App.Current.IsModalDialogOpen = true;
+        try
+        {
+            if (await PreferenceDialogs.ShowNotificationHubDialogAsync(
+                    root,
+                    App.Current.Config,
+                    preview => App.Current.SendTestNotification(preview)))
             {
                 App.Current.NotifyRulesMutated();
                 RefreshAllViews();

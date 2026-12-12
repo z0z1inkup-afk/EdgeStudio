@@ -4,6 +4,24 @@
 
 ---
 
+## [v3.5.0] - 2026-12-12
+
+### ✨ 核心新特性
+- **微信 / QQ 桌面消息通知区 (`NotificationHub`)**（新增 `src/MessageNotificationWatcher.cs`、`src/NotificationToastOverlay.cs`；修改 `src/AppConfig.cs`、`src/EdgeHideController.cs`、`src/PreferenceDialogs.cs`、`src/MainWindow.xaml(.cs)`、`src/App.xaml.cs`）
+  - **零注入原生 COM VTable `IUIAutomation` 后台监听**：后台独立线程 `1300ms` 增量轮询非前台微信（4.0 `session_list`/`mmui::ChatSessionCell`）与 QQ（QQNT `recent-contact-list`/`recent-contact-item`），支持免打扰过滤、同名聚合与独立 `(AppKey, Sender)` 已播报快照去重防循环，绝不补发历史未读或重复刷屏；
+  - **32bpp 预乘 ARGB 玻璃态堆叠浮窗**：全程 `WS_EX_NOACTIVATE` + `MA_NOACTIVATE` 零焦点抢占；物理像素全量绘制（`Microsoft YaHei` + `UnitPixel` + `AntiAliasGridFit` + `GdipSetTextContrast(0)` + `TextureBrush` 圆角抗锯齿），支持四角锚定与 X/Y 自定义边距避开桌面时钟、1~5 张平滑堆叠、悬停暂停倒计时、左键秒唤主窗/右键关闭、隐私模式、全屏免打扰、浅/深色主题同步及弹窗「发送测试通知」实时预览与自适应滚动设置面板。
+- **书签悬停灵动岛迷你音乐控件 & 独立桌面歌词 (`MediaHoverWidget`)**（新增 `src/MediaControlService.cs`、`src/PerAppVolumeService.cs`、`src/LyricProviderService.cs`、`src/MediaMiniPlayerOverlay.cs`、`src/DesktopLyricOverlay.cs`；修改 `src/AppConfig.cs`、`src/AppIconColorExtractor.cs`、`src/EdgeBookmarkManager.cs`、`src/EdgeHideController.cs`、`src/PersonalizationDialogs.cs`、`src/App.xaml.cs`）
+  - 原生 WinRT SMTC 媒体会话监听 + 32bpp 专辑封面动态主色光晕 + 140ms Ease-Out 灵动岛浮窗 + 原生 WASAPI COM VTable 单应用滚轮独立调音 HUD；
+  - 网易云 + LRCLIB 双源实时歌词与纯 GDI+ 鼠标穿透桌面歌词条（支持解锁拖拽持久化），并豁免第三方播放器自带桌面歌词窗口。
+- **全屏穿透唤出槽位全局快捷键**（`src/AppConfig.cs`、`src/HotkeyManager.cs`、`src/EdgeHideController.cs`、`src/HotkeyDialog.xaml(.cs)`、`src/App.xaml.cs`）
+  - 新增双自定义修饰键 + `1~0` 全屏穿透通道（默认 `Ctrl+Alt`），支持 `220ms` 短按锁定 / 长按窥视，仅放行目标单窗及同进程副窗浮于无边框全屏游戏/视频上方，切回后无闪烁回归沉浸全屏。
+- **多窗口临时钉住智能避让排布（Keep-Size Smart Placement）**（`src/EdgeHideController.cs`、`src/EdgeBookmarkManager.cs`）
+  - 支持多窗并发处于 `PinnedCompare` 临时钉住对照态，并采用 4 级原尺寸选位算法自动避让已有窗口与标题栏，且不污染默认贴边位置记忆。
+- **二级托盘区方案 B · 极简悬停风格 UI 重构**（`src/NativeMethods.cs`、`src/App.xaml`、`src/ThemeManager.cs`、`src/SecondaryTrayFlyout.xaml(.cs)`）
+  - 收口 18 个 `SecondaryTray*` 动态画刷 Token，Win11 自动启用 `DWMWCP_ROUND` 圆角与内高光、Win10 严格切 `0px` 直边零黑角，搭配 `36×36` 悬停底座与微色阶底栏。
+
+---
+
 ## [v3.4.8] - 2026-12-10
 
 ### ✨ 核心功能升级

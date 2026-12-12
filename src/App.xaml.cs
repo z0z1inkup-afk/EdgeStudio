@@ -30,8 +30,21 @@ public partial class App : Application
     private MainWindow? _mainWindow;
     private TrayFlyoutWindow? _trayFlyout;
     private SecondaryTrayFlyout? _secondaryTrayFlyout;
+    private MediaMiniPlayerOverlay? _mediaMiniPlayerOverlay;
+    private MediaControlService? _mediaControlService;
+    private LyricProviderService? _lyricProviderService;
+    private DesktopLyricOverlay? _desktopLyricOverlay;
+    private MessageNotificationWatcher? _notificationWatcher;
+    private NotificationToastOverlay? _notificationOverlay;
+    private volatile IReadOnlyList<NotificationTargetWindow> _notificationTargetsSnapshot = [];
     private TrayIconActionService _trayActionService = null!;
     private long _secondaryTrayUnlockedUntilTick;
+    private IntPtr _mediaHoverCandidateHwnd;
+    private long _mediaHoverCandidateSinceTick;
+    private IntPtr _activeMediaTargetHwnd;
+    private string _activeMediaProcessName = string.Empty;
+    private string _activeMediaExePath = string.Empty;
+    private long _mediaLeaveSinceTick;
     public bool IsModalDialogOpen { get; set; }
 
     public AppConfig Config => _config;
@@ -77,6 +90,7 @@ public partial class App : Application
         _trayActionService = new TrayIconActionService(_dispatcher);
         _controller.StateChanged += () =>
         {
+            RefreshNotificationTargetsSnapshot();
             RefreshTrayStatusAndBadge();
             UiStateChanged?.Invoke();
         };
@@ -93,8 +107,8 @@ public partial class App : Application
 
         _hotkeyManager = new HotkeyManager();
         _hotkeyManager.HotkeyPressed += action => _dispatcher.TryEnqueue(() => OnHotkeyPressed(action));
-        _hotkeyManager.SlotHotkeyHoldReached += idx => _dispatcher.TryEnqueue(() => _controller.HandleSlotHotkeyHoldPeek(idx));
-        _hotkeyManager.SlotHotkeyReleased += (idx, wasHold) => _dispatcher.TryEnqueue(() => _controller.HandleSlotHotkeyReleased(idx, wasHold));
+        _hotkeyManager.SlotHotkeyHoldReached += (idx, allowFs) => _dispatcher.TryEnqueue(() => _controller.HandleSlotHotkeyHoldPeek(idx, allowFs));
+        _hotkeyManager.SlotHotkeyReleased += (idx, wasHold, allowFs) => _dispatcher.TryEnqueue(() => _controller.HandleSlotHotkeyReleased(idx, wasHold, allowFs));
         _hotkeyManager.SessionEnding += () =>
         {
             ExitApplicationCleanly("WindowsSessionEnding", terminateProcess: false);
@@ -138,12 +152,20 @@ public partial class App : Application
 
         _trayIcon.SetVisible(true);
         RefreshTrayStatusAndBadge();
+        InitializeMediaServices();
+        InitializeNotificationHubServices();
 
         if (!_hotkeyManager.ApplyHotkeys(_config.Hotkeys, out var hkErrors) && hkErrors.Count > 0 && _trayIcon.IsVisible)
         {
             _trayIcon.ShowNotification("快捷键冲突提示", string.Join("；", hkErrors), warning: true);
         }
-        _hotkeyManager.ApplySlotHotkeys(_config.Bookmark.EnableSlotHotkeys, _config.Bookmark.SlotHotkeyModifiers, _dispatcher, out _);
+        _hotkeyManager.ApplySlotHotkeys(
+            _config.Bookmark.EnableSlotHotkeys,
+            _config.Bookmark.SlotHotkeyModifiers,
+            _config.Bookmark.EnableFullscreenSlotHotkeys,
+            _config.Bookmark.FullscreenSlotHotkeyModifiers,
+            _dispatcher,
+            out _);
 
         _trayManager.Reconcile();
         SetupConfigWatcher();
@@ -367,6 +389,11 @@ public partial class App : Application
         _mainWindow?.ApplyCurrentTheme();
         _trayFlyout?.ApplyCurrentTheme();
         _secondaryTrayFlyout?.ApplyCurrentTheme();
+        _mediaMiniPlayerOverlay?.ApplyTheme(_config.Personalization);
+        _desktopLyricOverlay?.ApplySettings(_config.Bookmark, _config.Personalization);
+        _notificationOverlay?.ApplyTheme(_config.Personalization);
+        _notificationOverlay?.UpdateSettings(_config.NotificationHub);
+        _notificationWatcher?.UpdateSettings(_config.NotificationHub);
         _controller.UpdateConfig(_config);
         _desktopDblClickWatcher.SetEnabled(_config.DesktopDoubleClick.Enabled);
         _hotkeyManager.ApplyHotkeys(_config.Hotkeys, out _);
@@ -382,6 +409,9 @@ public partial class App : Application
         _mainWindow?.ApplyCurrentTheme(settings);
         _trayFlyout?.ApplyCurrentTheme(settings);
         _secondaryTrayFlyout?.ApplyCurrentTheme(settings);
+        _mediaMiniPlayerOverlay?.ApplyTheme(settings);
+        _desktopLyricOverlay?.ApplySettings(_config.Bookmark, settings);
+        _notificationOverlay?.ApplyTheme(settings);
         _controller.UpdateConfig(_config);
         UiStateChanged?.Invoke();
     }
@@ -396,8 +426,22 @@ public partial class App : Application
         SaveConfigInternal();
         _trayManager.Reconcile();
         _controller.UpdateConfig(_config);
+        _desktopLyricOverlay?.ApplySettings(_config.Bookmark, _config.Personalization);
+        _notificationOverlay?.UpdateSettings(_config.NotificationHub);
+        _notificationWatcher?.UpdateSettings(_config.NotificationHub);
+        if (!_config.Bookmark.EnableHoverMediaWidget)
+        {
+            HideMediaMiniPlayer();
+        }
+        SyncMediaAndLyricsState();
         _desktopDblClickWatcher.SetEnabled(_config.DesktopDoubleClick.Enabled);
-        _hotkeyManager.ApplySlotHotkeys(_config.Bookmark.EnableSlotHotkeys, _config.Bookmark.SlotHotkeyModifiers, _dispatcher, out _);
+        _hotkeyManager.ApplySlotHotkeys(
+            _config.Bookmark.EnableSlotHotkeys,
+            _config.Bookmark.SlotHotkeyModifiers,
+            _config.Bookmark.EnableFullscreenSlotHotkeys,
+            _config.Bookmark.FullscreenSlotHotkeyModifiers,
+            _dispatcher,
+            out _);
         RefreshTrayStatusAndBadge();
         UiStateChanged?.Invoke();
     }
@@ -855,6 +899,22 @@ public partial class App : Application
             _secondaryTrayFlyout = null;
         }
 
+        if (_mediaMiniPlayerOverlay != null)
+        {
+            try { _mediaMiniPlayerOverlay.Dispose(); } catch { }
+            _mediaMiniPlayerOverlay = null;
+        }
+        try { _desktopLyricOverlay?.Dispose(); } catch { }
+        _desktopLyricOverlay = null;
+        try { _lyricProviderService?.Dispose(); } catch { }
+        _lyricProviderService = null;
+        try { _mediaControlService?.Dispose(); } catch { }
+        _mediaControlService = null;
+        try { _notificationWatcher?.Dispose(); } catch { }
+        _notificationWatcher = null;
+        try { _notificationOverlay?.Dispose(); } catch { }
+        _notificationOverlay = null;
+
         if (_trayFlyout != null)
         {
             try { _trayFlyout.CloseForReal(); } catch { }
@@ -891,6 +951,7 @@ public partial class App : Application
             {
                 try { _desktopDblClickWatcher?.Dispose(); } catch { }
                 try { _hotkeyManager?.Dispose(); } catch { }
+                try { _notificationWatcher?.Dispose(); } catch { }
 
                 bool wOk = _controller == null || _controller.RestoreAllManagedWindowsSync(maxTotalMs: 1500);
                 bool tOk = _trayManager == null || _trayManager.RestoreAllHiddenTrayIconsSync();
@@ -911,5 +972,251 @@ public partial class App : Application
         catch { }
 
         WindowRestoreHelper.RestoreFromDiskSnapshot(reason, Environment.ProcessId, false, true);
+    }
+
+    private void InitializeMediaServices()
+    {
+        _mediaControlService = new MediaControlService();
+        _lyricProviderService = new LyricProviderService(_dispatcher);
+        _desktopLyricOverlay = new DesktopLyricOverlay();
+
+        _desktopLyricOverlay.PositionCommitted += (x, y) => _dispatcher.TryEnqueue(() =>
+        {
+            _config.Bookmark.DesktopLyricsX = x;
+            _config.Bookmark.DesktopLyricsY = y;
+            SaveConfigInternal();
+        });
+
+        _mediaControlService.MediaStateChanged += () => _dispatcher.TryEnqueue(SyncMediaAndLyricsState);
+        _lyricProviderService.CurrentLyricChanged += _ => _dispatcher.TryEnqueue(UpdateMediaViewsWithCurrentLyric);
+        _lyricProviderService.ProgressUpdated += () => _dispatcher.TryEnqueue(UpdateMediaViewsWithCurrentLyric);
+
+        _controller.MediaHoverTick += HandleMediaHoverTick;
+        _controller.MediaFlyoutDismissRequested += () => HideMediaMiniPlayer(animated: false);
+
+        _desktopLyricOverlay.ApplySettings(_config.Bookmark, _config.Personalization);
+        _mediaControlService.Start();
+    }
+
+    private void HandleMediaHoverTick(MediaHoverTickInfo info)
+    {
+        if (IsExiting || _mediaControlService == null || _lyricProviderService == null)
+            return;
+
+        bool suppressed = info.IsPaused || info.IsFullscreenActive;
+        _desktopLyricOverlay?.SetSuppressed(suppressed);
+        _notificationOverlay?.SetFullscreenSuppressed(info.IsFullscreenActive);
+
+        if (!_config.Bookmark.EnableHoverMediaWidget || suppressed)
+        {
+            _mediaHoverCandidateHwnd = IntPtr.Zero;
+            _mediaHoverCandidateSinceTick = 0;
+            HideMediaMiniPlayer(animated: false);
+            _lyricProviderService.SetConsumerState(false, _config.Bookmark.EnableDesktopLyrics && !suppressed);
+            return;
+        }
+
+        var hov = info.HoveredBookmark;
+        bool flyoutVisible = _mediaMiniPlayerOverlay?.IsVisible ?? false;
+
+        if (hov != null && !info.IsMouseDown)
+        {
+            if (_mediaHoverCandidateHwnd != hov.TargetHwnd)
+            {
+                _mediaHoverCandidateHwnd = hov.TargetHwnd;
+                _mediaHoverCandidateSinceTick = info.NowTick;
+            }
+
+            bool matched = _mediaControlService.TryMatchSessionForProcess(hov.ProcessName, out var snap) && snap != null;
+            if (matched && (!flyoutVisible || _activeMediaTargetHwnd != hov.TargetHwnd))
+            {
+                if (info.NowTick - _mediaHoverCandidateSinceTick >= 280)
+                {
+                    ShowMediaMiniPlayer(hov, snap!);
+                }
+            }
+        }
+        else if (!flyoutVisible)
+        {
+            _mediaHoverCandidateHwnd = IntPtr.Zero;
+            _mediaHoverCandidateSinceTick = 0;
+        }
+
+        if (_mediaMiniPlayerOverlay is { IsVisible: true })
+        {
+            bool insideBookmark = hov != null && hov.TargetHwnd == _activeMediaTargetHwnd;
+            bool insideFlyoutOrBridge = _mediaMiniPlayerOverlay.IsCursorInsideSelfOrBridge(info.Cursor);
+            if (insideBookmark || insideFlyoutOrBridge)
+            {
+                _mediaLeaveSinceTick = 0;
+            }
+            else
+            {
+                if (_mediaLeaveSinceTick == 0)
+                    _mediaLeaveSinceTick = info.NowTick;
+                else if (info.NowTick - _mediaLeaveSinceTick >= 240)
+                    HideMediaMiniPlayer(animated: true);
+            }
+        }
+
+        _lyricProviderService.SetConsumerState(
+            _mediaMiniPlayerOverlay?.IsVisible ?? false,
+            _config.Bookmark.EnableDesktopLyrics && !suppressed);
+    }
+
+    private void ShowMediaMiniPlayer(BookmarkHoverSnapshot hov, MediaTrackSnapshot snap)
+    {
+        if (IsExiting) return;
+
+        if (_mediaMiniPlayerOverlay == null)
+        {
+            _mediaMiniPlayerOverlay = new MediaMiniPlayerOverlay(_dispatcher);
+            _mediaMiniPlayerOverlay.ApplyTheme(_config.Personalization);
+            _mediaMiniPlayerOverlay.PreviousClicked += sessionKey => _ = _mediaControlService?.TrySkipPreviousAsync(sessionKey);
+            _mediaMiniPlayerOverlay.PlayPauseClicked += sessionKey => _ = _mediaControlService?.TryTogglePlayPauseAsync(sessionKey);
+            _mediaMiniPlayerOverlay.NextClicked += sessionKey => _ = _mediaControlService?.TrySkipNextAsync(sessionKey);
+            _mediaMiniPlayerOverlay.ToggleDesktopLyricsClicked += () =>
+            {
+                _config.Bookmark.EnableDesktopLyrics = !_config.Bookmark.EnableDesktopLyrics;
+                SaveConfigInternal();
+                _desktopLyricOverlay?.ApplySettings(_config.Bookmark, _config.Personalization);
+                SyncMediaAndLyricsState();
+                UiStateChanged?.Invoke();
+            };
+            _mediaMiniPlayerOverlay.ToggleDesktopLyricsLockClicked += () =>
+            {
+                _config.Bookmark.DesktopLyricsLocked = !_config.Bookmark.DesktopLyricsLocked;
+                SaveConfigInternal();
+                _desktopLyricOverlay?.ApplySettings(_config.Bookmark, _config.Personalization);
+                UpdateMediaViewsWithCurrentLyric();
+                UiStateChanged?.Invoke();
+            };
+            _mediaMiniPlayerOverlay.VolumeWheelScrolled += delta =>
+            {
+                if (!string.IsNullOrWhiteSpace(_activeMediaProcessName) &&
+                    PerAppVolumeService.TryAdjustProcessVolume(_activeMediaProcessName, delta, out int pct, out bool muted))
+                {
+                    _mediaMiniPlayerOverlay?.ShowVolumeHud(pct, muted);
+                }
+            };
+        }
+
+        _activeMediaTargetHwnd = hov.TargetHwnd;
+        _activeMediaProcessName = hov.ProcessName;
+        _activeMediaExePath = hov.ExePath;
+        _mediaLeaveSinceTick = 0;
+
+        _lyricProviderService?.SetConsumerState(true, _config.Bookmark.EnableDesktopLyrics);
+        _lyricProviderService?.UpdatePlaybackSnapshot(snap);
+        _mediaMiniPlayerOverlay.UpdateState(
+            snap,
+            _lyricProviderService?.CurrentLyricText ?? "",
+            _lyricProviderService?.CurrentProgressRatio ?? 0.0,
+            _activeMediaExePath,
+            _config.Bookmark.EnableDesktopLyrics,
+            _config.Bookmark.DesktopLyricsLocked);
+        _mediaMiniPlayerOverlay.ShowForAnchor(hov);
+    }
+
+    private void HideMediaMiniPlayer(bool animated = false)
+    {
+        _mediaLeaveSinceTick = 0;
+        _activeMediaTargetHwnd = IntPtr.Zero;
+        _activeMediaProcessName = string.Empty;
+        if (animated)
+            _mediaMiniPlayerOverlay?.HideFlyoutAnimated();
+        else
+            _mediaMiniPlayerOverlay?.HideImmediate();
+        _lyricProviderService?.SetConsumerState(false, _config.Bookmark.EnableDesktopLyrics);
+    }
+
+    private void SyncMediaAndLyricsState()
+    {
+        if (IsExiting || _mediaControlService == null || _lyricProviderService == null)
+            return;
+
+        MediaTrackSnapshot? flyoutSnap = null;
+        if (_mediaMiniPlayerOverlay is { IsVisible: true } && !string.IsNullOrWhiteSpace(_activeMediaProcessName))
+        {
+            _mediaControlService.TryMatchSessionForProcess(_activeMediaProcessName, out flyoutSnap);
+            if (flyoutSnap == null)
+            {
+                HideMediaMiniPlayer(animated: false);
+            }
+        }
+
+        var lyricSnap = flyoutSnap ?? _mediaControlService.GetBestActiveSnapshot(
+            string.IsNullOrWhiteSpace(_activeMediaProcessName) ? null : _activeMediaProcessName);
+        _lyricProviderService.UpdatePlaybackSnapshot(lyricSnap);
+        UpdateMediaViewsWithCurrentLyric();
+    }
+
+    private void UpdateMediaViewsWithCurrentLyric()
+    {
+        if (IsExiting || _mediaControlService == null || _lyricProviderService == null)
+            return;
+
+        string lyricText = _lyricProviderService.CurrentLyricText;
+        double progressRatio = _lyricProviderService.CurrentProgressRatio;
+
+        if (_mediaMiniPlayerOverlay is { IsVisible: true } && !string.IsNullOrWhiteSpace(_activeMediaProcessName))
+        {
+            if (_mediaControlService.TryMatchSessionForProcess(_activeMediaProcessName, out var snap) && snap != null)
+            {
+                _mediaMiniPlayerOverlay.UpdateState(
+                    snap,
+                    lyricText,
+                    progressRatio,
+                    _activeMediaExePath,
+                    _config.Bookmark.EnableDesktopLyrics,
+                    _config.Bookmark.DesktopLyricsLocked);
+            }
+            else
+            {
+                HideMediaMiniPlayer(animated: false);
+            }
+        }
+
+        if (_desktopLyricOverlay != null)
+        {
+            var lyricSnap = _mediaControlService.GetBestActiveSnapshot(
+                string.IsNullOrWhiteSpace(_activeMediaProcessName) ? null : _activeMediaProcessName);
+            _desktopLyricOverlay.UpdateLyric(lyricText, lyricSnap);
+        }
+    }
+
+    private void RefreshNotificationTargetsSnapshot()
+    {
+        if (_controller == null) return;
+        _notificationTargetsSnapshot = _controller.GetTrackedTargetWindowsForNotification();
+    }
+
+    private void InitializeNotificationHubServices()
+    {
+        _notificationOverlay = new NotificationToastOverlay(_dispatcher);
+        _notificationOverlay.ApplyTheme(_config.Personalization);
+        _notificationOverlay.UpdateSettings(_config.NotificationHub);
+        _notificationOverlay.CardActivated += msg => _dispatcher.TryEnqueue(() =>
+        {
+            if (IsExiting) return;
+            _controller.TryActivateNotificationTarget(msg.SourceHwnd, msg.ProcessName);
+        });
+
+        RefreshNotificationTargetsSnapshot();
+
+        _notificationWatcher = new MessageNotificationWatcher(() => _notificationTargetsSnapshot);
+        _notificationWatcher.MessageReceived += msg => _dispatcher.TryEnqueue(() =>
+        {
+            if (IsExiting) return;
+            _notificationOverlay?.PushNotification(msg);
+        });
+        _notificationWatcher.Start(_config.NotificationHub);
+    }
+
+    public void SendTestNotification(NotificationHubSettings previewSettings)
+    {
+        if (IsExiting || _notificationOverlay == null) return;
+        _notificationOverlay.ApplyTheme(_config.Personalization);
+        _notificationOverlay.ShowTestNotifications(previewSettings);
     }
 }

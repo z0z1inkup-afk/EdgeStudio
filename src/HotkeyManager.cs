@@ -33,17 +33,20 @@ public sealed class HotkeyManager : IDisposable
     private IntPtr _hwnd;
     private readonly HashSet<int> _registeredIds = [];
     private readonly HashSet<int> _registeredSlotIds = [];
+    private readonly HashSet<int> _registeredFullscreenSlotIds = [];
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _slotHoldTimer;
     private int _activeSlotIndex = -1;
     private uint _activeSlotVk;
     private uint _activeSlotModifiers = NativeMethods.MOD_ALT;
+    private uint _fullscreenSlotModifiers = NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT;
+    private bool _activeSlotAllowInFullscreen;
     private long _activeSlotDownTick;
     private bool _activeSlotHoldFired;
 
     public event Action<HotkeyAction>? HotkeyPressed;
     public event Action? SessionEnding;
-    public event Action<int>? SlotHotkeyHoldReached;
-    public event Action<int, bool>? SlotHotkeyReleased;
+    public event Action<int, bool>? SlotHotkeyHoldReached;
+    public event Action<int, bool, bool>? SlotHotkeyReleased;
 
     public HotkeyManager()
     {
@@ -85,7 +88,12 @@ public sealed class HotkeyManager : IDisposable
             int id = wParam.ToInt32();
             if (id is >= 101 and <= 110)
             {
-                OnSlotHotkeyDown(id - 101);
+                OnSlotHotkeyDown(id - 101, allowInFullscreen: false);
+                return IntPtr.Zero;
+            }
+            if (id is >= 201 and <= 210)
+            {
+                OnSlotHotkeyDown(id - 201, allowInFullscreen: true);
                 return IntPtr.Zero;
             }
             if (Enum.IsDefined(typeof(HotkeyAction), id))
@@ -436,18 +444,68 @@ public sealed class HotkeyManager : IDisposable
         return parts.Count > 0 ? string.Join("+", parts) : "Alt";
     }
 
+    public static int CountModifiers(uint modifiers)
+    {
+        int count = 0;
+        if ((modifiers & NativeMethods.MOD_CONTROL) != 0) count++;
+        if ((modifiers & NativeMethods.MOD_ALT) != 0) count++;
+        if ((modifiers & NativeMethods.MOD_SHIFT) != 0) count++;
+        if ((modifiers & NativeMethods.MOD_WIN) != 0) count++;
+        return count;
+    }
+
+    public static uint ParseModifiersExact(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return 0;
+
+        uint mods = 0;
+        string[] tokens = raw.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (string token in tokens)
+        {
+            switch (token.ToUpperInvariant())
+            {
+                case "CTRL":
+                case "CONTROL":
+                    mods |= NativeMethods.MOD_CONTROL;
+                    break;
+                case "ALT":
+                    mods |= NativeMethods.MOD_ALT;
+                    break;
+                case "SHIFT":
+                    mods |= NativeMethods.MOD_SHIFT;
+                    break;
+                case "WIN":
+                case "WINDOWS":
+                case "LWIN":
+                case "RWIN":
+                    mods |= NativeMethods.MOD_WIN;
+                    break;
+            }
+        }
+        return mods;
+    }
+
+    public static string NormalizeTwoModifiersString(string? raw, string fallback = "Ctrl+Alt")
+    {
+        uint mods = ParseModifiersExact(raw);
+        return CountModifiers(mods) == 2 ? FormatModifiers(mods) : fallback;
+    }
+
     public static string NormalizeModifiersString(string? raw) =>
         FormatModifiers(ParseModifiers(raw));
 
     public bool ApplySlotHotkeys(
         bool enabled,
         string? modifiersRaw,
+        bool fullscreenEnabled,
+        string? fullscreenModifiersRaw,
         Microsoft.UI.Dispatching.DispatcherQueue dispatcher,
         out List<string> errors)
     {
         errors = [];
         UnregisterSlotHotkeys();
-        if (!enabled || _hwnd == IntPtr.Zero)
+        if ((!enabled && !fullscreenEnabled) || _hwnd == IntPtr.Zero)
             return true;
 
         if (_slotHoldTimer == null)
@@ -461,18 +519,57 @@ public sealed class HotkeyManager : IDisposable
         _activeSlotModifiers = mods;
         string modLabel = FormatModifiers(mods);
 
-        for (int i = 0; i < 10; i++)
+        if (enabled)
         {
-            int id = 101 + i;
-            uint vk = i == 9 ? (uint)'0' : (uint)('1' + i);
-            string keyName = i == 9 ? "0" : (i + 1).ToString();
-            if (NativeMethods.RegisterHotKey(_hwnd, id, mods | NativeMethods.MOD_NOREPEAT, vk))
+            for (int i = 0; i < 10; i++)
             {
-                _registeredSlotIds.Add(id);
+                int id = 101 + i;
+                uint vk = i == 9 ? (uint)'0' : (uint)('1' + i);
+                string keyName = i == 9 ? "0" : (i + 1).ToString();
+                if (NativeMethods.RegisterHotKey(_hwnd, id, mods | NativeMethods.MOD_NOREPEAT, vk))
+                {
+                    _registeredSlotIds.Add(id);
+                }
+                else
+                {
+                    string msg = $"「{modLabel}+{keyName}」槽位热键注册失败，可能已被其他软件占用";
+                    errors.Add(msg);
+                    Program.AppendDiagLog($"SlotHotkey register failed: {modLabel}+{keyName}");
+                }
+            }
+        }
+
+        if (fullscreenEnabled)
+        {
+            uint fsMods = ParseModifiersExact(fullscreenModifiersRaw);
+            if (CountModifiers(fsMods) != 2)
+            {
+                errors.Add("全屏穿透槽位热键必须包含且仅包含 2 个不同的修饰键");
+            }
+            else if (enabled && fsMods == _activeSlotModifiers)
+            {
+                errors.Add("全屏穿透槽位热键不能与常规槽位热键使用相同的修饰键组合");
             }
             else
             {
-                errors.Add($"「{modLabel}+{keyName}」槽位热键注册失败，可能已被其他软件占用");
+                _fullscreenSlotModifiers = fsMods;
+                string fsLabel = FormatModifiers(fsMods);
+                for (int i = 0; i < 10; i++)
+                {
+                    int id = 201 + i;
+                    uint vk = i == 9 ? (uint)'0' : (uint)('1' + i);
+                    string keyName = i == 9 ? "0" : (i + 1).ToString();
+                    if (NativeMethods.RegisterHotKey(_hwnd, id, fsMods | NativeMethods.MOD_NOREPEAT, vk))
+                    {
+                        _registeredFullscreenSlotIds.Add(id);
+                    }
+                    else
+                    {
+                        string msg = $"「{fsLabel}+{keyName}」全屏穿透槽位热键注册失败，可能已被其他软件占用";
+                        errors.Add(msg);
+                        Program.AppendDiagLog($"FullscreenSlotHotkey register failed: {fsLabel}+{keyName}");
+                    }
+                }
             }
         }
 
@@ -484,20 +581,27 @@ public sealed class HotkeyManager : IDisposable
         _slotHoldTimer?.Stop();
         _activeSlotIndex = -1;
         _activeSlotHoldFired = false;
+        _activeSlotAllowInFullscreen = false;
         if (_hwnd != IntPtr.Zero)
         {
             foreach (int id in _registeredSlotIds)
             {
                 NativeMethods.UnregisterHotKey(_hwnd, id);
             }
+            foreach (int id in _registeredFullscreenSlotIds)
+            {
+                NativeMethods.UnregisterHotKey(_hwnd, id);
+            }
         }
         _registeredSlotIds.Clear();
+        _registeredFullscreenSlotIds.Clear();
     }
 
-    private void OnSlotHotkeyDown(int slotIndex)
+    private void OnSlotHotkeyDown(int slotIndex, bool allowInFullscreen)
     {
         _activeSlotIndex = slotIndex;
         _activeSlotVk = slotIndex == 9 ? (uint)'0' : (uint)('1' + slotIndex);
+        _activeSlotAllowInFullscreen = allowInFullscreen;
         _activeSlotDownTick = Environment.TickCount64;
         _activeSlotHoldFired = false;
         _slotHoldTimer?.Start();
@@ -505,16 +609,17 @@ public sealed class HotkeyManager : IDisposable
 
     private bool AreActiveSlotModifiersDown()
     {
-        if ((_activeSlotModifiers & NativeMethods.MOD_CONTROL) != 0 &&
+        uint mods = _activeSlotAllowInFullscreen ? _fullscreenSlotModifiers : _activeSlotModifiers;
+        if ((mods & NativeMethods.MOD_CONTROL) != 0 &&
             (NativeMethods.GetAsyncKeyState(NativeMethods.VK_CONTROL) & 0x8000) == 0)
             return false;
-        if ((_activeSlotModifiers & NativeMethods.MOD_ALT) != 0 &&
+        if ((mods & NativeMethods.MOD_ALT) != 0 &&
             (NativeMethods.GetAsyncKeyState(NativeMethods.VK_MENU) & 0x8000) == 0)
             return false;
-        if ((_activeSlotModifiers & NativeMethods.MOD_SHIFT) != 0 &&
+        if ((mods & NativeMethods.MOD_SHIFT) != 0 &&
             (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) == 0)
             return false;
-        if ((_activeSlotModifiers & NativeMethods.MOD_WIN) != 0 &&
+        if ((mods & NativeMethods.MOD_WIN) != 0 &&
             (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LWIN) & 0x8000) == 0 &&
             (NativeMethods.GetAsyncKeyState(NativeMethods.VK_RWIN) & 0x8000) == 0)
             return false;
@@ -535,17 +640,19 @@ public sealed class HotkeyManager : IDisposable
         {
             int idx = _activeSlotIndex;
             bool wasHold = _activeSlotHoldFired;
+            bool allowFs = _activeSlotAllowInFullscreen;
             _activeSlotIndex = -1;
             _activeSlotHoldFired = false;
+            _activeSlotAllowInFullscreen = false;
             sender.Stop();
-            SlotHotkeyReleased?.Invoke(idx, wasHold);
+            SlotHotkeyReleased?.Invoke(idx, wasHold, allowFs);
             return;
         }
 
         if (!_activeSlotHoldFired && Environment.TickCount64 - _activeSlotDownTick >= 220)
         {
             _activeSlotHoldFired = true;
-            SlotHotkeyHoldReached?.Invoke(_activeSlotIndex);
+            SlotHotkeyHoldReached?.Invoke(_activeSlotIndex, _activeSlotAllowInFullscreen);
         }
     }
 

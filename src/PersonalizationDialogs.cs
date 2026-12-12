@@ -615,6 +615,35 @@ public static class PersonalizationDialogs
         compatBody.Children.Add(occludeRow);
         tabTriggerLeft.Children.Add(SettingsUiKit.CreateCard(null, compatBody, new Thickness(14, 10, 14, 10)));
 
+        var mediaBody = new StackPanel { Spacing = 10 };
+        var (hoverMediaRow, tglHoverMedia, _) = SettingsUiKit.CreateToggleRow(
+            "隐藏态悬停显示迷你音乐控件",
+            "悬停网易云等隐藏态音乐书签 280ms 弹出无焦点播放控件",
+            config.Bookmark.EnableHoverMediaWidget);
+        var (desktopLyricRow, tglDesktopLyric, _) = SettingsUiKit.CreateToggleRow(
+            "启用独立桌面歌词",
+            "基于系统媒体信息实时显示穿透桌面歌词（全屏自动隐藏）",
+            config.Bookmark.EnableDesktopLyrics);
+        var (lyricLockRow, tglLyricLock, _) = SettingsUiKit.CreateToggleRow(
+            "锁定桌面歌词穿透",
+            "关闭后可直接鼠标拖拽歌词条调整位置并自动保存",
+            config.Bookmark.DesktopLyricsLocked);
+        lyricLockRow.Visibility = tglDesktopLyric.IsOn ? Visibility.Visible : Visibility.Collapsed;
+        tglDesktopLyric.Toggled += (_, _) =>
+        {
+            lyricLockRow.Visibility = tglDesktopLyric.IsOn ? Visibility.Visible : Visibility.Collapsed;
+        };
+
+        mediaBody.Children.Add(hoverMediaRow);
+        mediaBody.Children.Add(new Border
+        {
+            Height = 1,
+            Background = ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 223, 229, 238))
+        });
+        mediaBody.Children.Add(desktopLyricRow);
+        mediaBody.Children.Add(lyricLockRow);
+        tabTriggerLeft.Children.Add(SettingsUiKit.CreateCard("媒体控件与桌面歌词", mediaBody, new Thickness(14, 11, 14, 11)));
+
         // 底部交互速查提示条（覆盖全部书签与底座操作）
         tabTriggerLeft.Children.Add(new Border
         {
@@ -681,6 +710,9 @@ public static class PersonalizationDialogs
             txtSlotMod.Text = $"{slotMods} + 1~0";
             if (slotTitleTb != null) slotTitleTb.Text = $"{slotMods}+1~0 槽位热键";
             tglAllowOcclude.IsOn = !defGlobal.IsBookmarkTopmost;
+            tglHoverMedia.IsOn = defGlobal.EnableHoverMediaWidget;
+            tglDesktopLyric.IsOn = defGlobal.EnableDesktopLyrics;
+            tglLyricLock.IsOn = defGlobal.DesktopLyricsLocked;
             styleEditor.ApplyStyle(defGlobal.DefaultStyle);
             styleEditor.SetTopmostPreview(defGlobal.IsBookmarkTopmost);
             onTopmostPreviewChanged?.Invoke(defGlobal.IsBookmarkTopmost);
@@ -713,6 +745,14 @@ public static class PersonalizationDialogs
         config.Bookmark.SlotHotkeyModifiers = slotMods;
         config.Bookmark.HideWindowPeekWhenActive = true;
         config.Bookmark.IsBookmarkTopmost = !tglAllowOcclude.IsOn;
+        config.Bookmark.EnableHoverMediaWidget = tglHoverMedia.IsOn;
+        config.Bookmark.EnableDesktopLyrics = tglDesktopLyric.IsOn;
+        config.Bookmark.DesktopLyricsLocked = tglLyricLock.IsOn;
+        if (resetClicked)
+        {
+            config.Bookmark.DesktopLyricsX = null;
+            config.Bookmark.DesktopLyricsY = null;
+        }
         config.Bookmark.DefaultStyle = builtStyle;
         config.Bookmark.Normalize();
         return true;

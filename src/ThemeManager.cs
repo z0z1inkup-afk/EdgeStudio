@@ -190,6 +190,25 @@ public static class ThemeManager
             modalTintOpacity = 0.62 + t * 0.24;
         }
 
+        bool isWin11 = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+        byte secondarySurfaceAlpha;
+        if (p.BackdropMode == AppBackdropMode.Solid)
+        {
+            secondarySurfaceAlpha = 255;
+        }
+        else if (useMica)
+        {
+            secondarySurfaceAlpha = canvasAlpha;
+        }
+        else if (isWin11)
+        {
+            secondarySurfaceAlpha = (byte)Math.Round((dark ? 64 : 76) + t * (dark ? 110 : 112));
+        }
+        else
+        {
+            secondarySurfaceAlpha = (byte)Math.Round((dark ? 120 : 136) + t * (dark ? 98 : 92));
+        }
+
         if (dark)
         {
             SetResourceBrushColor(res, "CanvasTintBrush", Color.FromArgb(canvasAlpha, 17, 20, 18));
@@ -233,6 +252,25 @@ public static class ThemeManager
                 modalBrush.TintOpacity = modalTintOpacity;
                 modalBrush.FallbackColor = Color.FromArgb(255, 27, 32, 29);
             }
+
+            SetResourceBrushColor(res, "SecondaryTraySurfaceBrush", Color.FromArgb(secondarySurfaceAlpha, 17, 20, 18));
+            SetResourceBrushColor(res, "SecondaryTrayOuterBorderBrush", Color.FromArgb((byte)(isWin11 ? 0x1C : 0x24), 255, 255, 255));
+            SetResourceBrushColor(res, "SecondaryTrayInnerHighlightBrush", Color.FromArgb((byte)(isWin11 ? 0x14 : 0), 255, 255, 255));
+            SetResourceBrushColor(res, "SecondaryTrayTextPrimaryBrush", Color.FromArgb(255, 241, 245, 243));
+            SetResourceBrushColor(res, "SecondaryTrayTextSecondaryBrush", Color.FromArgb(255, 181, 192, 186));
+            SetResourceBrushColor(res, "SecondaryTrayTextHoverBrush", Color.FromArgb(255, 255, 255, 255));
+            SetResourceBrushColor(res, "SecondaryTrayHintBrush", Color.FromArgb(255, 124, 135, 129));
+            SetResourceBrushColor(res, "SecondaryTrayBadgeBgBrush", Color.FromArgb(0x14, 255, 255, 255));
+            SetResourceBrushColor(res, "SecondaryTrayBadgeTextBrush", Color.FromArgb(255, 183, 194, 188));
+            SetResourceBrushColor(res, "SecondaryTraySlotHoverBgBrush", Color.FromArgb(0x1A, 255, 255, 255));
+            SetResourceBrushColor(res, "SecondaryTraySlotHoverBorderBrush", Color.FromArgb(0x1A, 255, 255, 255));
+            SetResourceBrushColor(res, "SecondaryTraySlotPressedBgBrush", Color.FromArgb(0x26, 255, 255, 255));
+            SetResourceBrushColor(res, "SecondaryTrayFooterBgBrush", Color.FromArgb(0x08, 255, 255, 255));
+            SetResourceBrushColor(res, "SecondaryTrayFooterBorderBrush", Color.FromArgb(0x0F, 255, 255, 255));
+            SetResourceBrushColor(res, "SecondaryTrayReleaseActiveBgBrush", Color.FromArgb(0x29, 16, 185, 129));
+            SetResourceBrushColor(res, "SecondaryTrayReleaseActiveHoverBgBrush", Color.FromArgb(0x38, 16, 185, 129));
+            SetResourceBrushColor(res, "SecondaryTrayReleaseActiveBorderBrush", Color.FromArgb(0x59, 16, 185, 129));
+            SetResourceBrushColor(res, "SecondaryTrayReleaseActiveFgBrush", Color.FromArgb(255, 110, 231, 183));
         }
         else
         {
@@ -277,6 +315,25 @@ public static class ThemeManager
                 modalBrush.TintOpacity = modalTintOpacity;
                 modalBrush.FallbackColor = Color.FromArgb(255, 249, 250, 252);
             }
+
+            SetResourceBrushColor(res, "SecondaryTraySurfaceBrush", Color.FromArgb(secondarySurfaceAlpha, 229, 234, 240));
+            SetResourceBrushColor(res, "SecondaryTrayOuterBorderBrush", Color.FromArgb((byte)(isWin11 ? 0x1A : 0x29), 15, 23, 42));
+            SetResourceBrushColor(res, "SecondaryTrayInnerHighlightBrush", isWin11 ? Color.FromArgb(0x66, 255, 255, 255) : Color.FromArgb(0, 0, 0, 0));
+            SetResourceBrushColor(res, "SecondaryTrayTextPrimaryBrush", Color.FromArgb(255, 22, 29, 36));
+            SetResourceBrushColor(res, "SecondaryTrayTextSecondaryBrush", Color.FromArgb(255, 71, 85, 105));
+            SetResourceBrushColor(res, "SecondaryTrayTextHoverBrush", Color.FromArgb(255, 15, 23, 42));
+            SetResourceBrushColor(res, "SecondaryTrayHintBrush", Color.FromArgb(255, 100, 116, 139));
+            SetResourceBrushColor(res, "SecondaryTrayBadgeBgBrush", Color.FromArgb(0x14, 15, 23, 42));
+            SetResourceBrushColor(res, "SecondaryTrayBadgeTextBrush", Color.FromArgb(255, 71, 85, 105));
+            SetResourceBrushColor(res, "SecondaryTraySlotHoverBgBrush", Color.FromArgb(0x12, 15, 23, 42));
+            SetResourceBrushColor(res, "SecondaryTraySlotHoverBorderBrush", Color.FromArgb(0x14, 15, 23, 42));
+            SetResourceBrushColor(res, "SecondaryTraySlotPressedBgBrush", Color.FromArgb(0x1E, 15, 23, 42));
+            SetResourceBrushColor(res, "SecondaryTrayFooterBgBrush", Color.FromArgb(0x09, 15, 23, 42));
+            SetResourceBrushColor(res, "SecondaryTrayFooterBorderBrush", Color.FromArgb(0x0F, 15, 23, 42));
+            SetResourceBrushColor(res, "SecondaryTrayReleaseActiveBgBrush", Color.FromArgb(0x24, 16, 185, 129));
+            SetResourceBrushColor(res, "SecondaryTrayReleaseActiveHoverBgBrush", Color.FromArgb(0x33, 16, 185, 129));
+            SetResourceBrushColor(res, "SecondaryTrayReleaseActiveBorderBrush", Color.FromArgb(0x59, 16, 185, 129));
+            SetResourceBrushColor(res, "SecondaryTrayReleaseActiveFgBrush", Color.FromArgb(255, 4, 120, 87));
         }
 
         // Accent & Primary Action Tokens

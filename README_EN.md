@@ -11,7 +11,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v3.4.8-2563EB?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-v3.5.0-2563EB?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-09090B?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/UI-WinUI%203%20(Windows%20App%20SDK%201.8)-27272A?style=flat-square" alt="WinUI 3" />
   <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square" alt=".NET 10" />
@@ -20,7 +20,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 Download Latest v3.4.8</strong></a>
+  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 Download Latest v3.5.0</strong></a>
   &nbsp;·&nbsp;
   <a href="./CHANGELOG.md"><strong>📋 Changelog</strong></a>
   &nbsp;·&nbsp;
@@ -59,7 +59,7 @@
 
 No compilation or external `.NET` / Windows App SDK runtime installation is required:
 
-1. Download **`EdgeStudio_v3.4.8_win-x64_portable.zip`** from the **[Releases page](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)**;
+1. Download **`EdgeStudio_v3.5.0_win-x64_portable.zip`** from the **[Releases page](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)**;
 2. **Extract the entire archive** to a non-temporary folder;
 3. Double-click **`EdgeStudio.exe`** to launch (supports 64-bit Windows 10 `1809+` and Windows 11).
 
@@ -94,6 +94,11 @@ No compilation or external `.NET` / Windows App SDK runtime installation is requ
 - **32-bit Premultiplied ARGB Pin Border**: Pin any window on top with a 100% click-through customizable highlight border (color, thickness, corner radius, opacity).
 - **4-Layer Crash-Proof Watchdog**: Atomic runtime snapshots (`RuntimeStateStore`), shared Win32/VTable restoration engine (`WindowRestoreHelper`), external kernel-wait watchdog (`EdgeStudio.exe`), and startup self-healing ensure all hidden windows and tray icons are restored in milliseconds even after a force-kill or crash.
 - **In-App Self-Updater**: Silent 24h GitHub Releases check, direct/mirror download switch, mandatory **SHA-256 verification**, atomic replacement, and automatic rollback on error.
+- **Fullscreen Passthrough Slot Hotkeys & Smart Multi-Pin Placement**: Dedicated dual-modifier `1~0` hotkeys pop a single target window over borderless fullscreen apps (tap-to-lock / hold-to-peek), while multi-pin comparison automatically arranges windows without overlap.
+
+### 5. WeChat / QQ Desktop Notification Hub & Dynamic Island Media Widget
+- **WeChat / QQ Desktop Notification Hub**: Zero-injection native VTable `IUIAutomation` background watcher for WeChat 4.0 and QQNT, rendering crisp 32bpp glassmorphic toast cards at any screen corner (`WS_EX_NOACTIVATE` zero focus steal, custom margins to avoid desktop clocks, privacy mode, fullscreen DND, click-to-summon & right-click dismiss).
+- **Bookmark-Hover Media Mini-Player & Desktop Lyrics**: Hovering docked music bookmarks reveals a 32bpp mini-player with SMTC album-art ambient glow, per-app WASAPI wheel volume HUD, and click-through dual-source desktop lyrics.
 
 ---
 

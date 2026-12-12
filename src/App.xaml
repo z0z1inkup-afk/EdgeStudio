@@ -71,6 +71,26 @@
             <SolidColorBrush x:Key="ExitButtonForegroundBrush" Color="#9A3B46" />
             <SolidColorBrush x:Key="ExitButtonHoverForegroundBrush" Color="#822A35" />
 
+            <!-- Secondary Tray Flyout Dynamic Tokens -->
+            <SolidColorBrush x:Key="SecondaryTraySurfaceBrush" Color="#F0E5EAF0" />
+            <SolidColorBrush x:Key="SecondaryTrayOuterBorderBrush" Color="#290F172A" />
+            <SolidColorBrush x:Key="SecondaryTrayInnerHighlightBrush" Color="#00000000" />
+            <SolidColorBrush x:Key="SecondaryTrayTextPrimaryBrush" Color="#161D24" />
+            <SolidColorBrush x:Key="SecondaryTrayTextSecondaryBrush" Color="#475569" />
+            <SolidColorBrush x:Key="SecondaryTrayTextHoverBrush" Color="#0F172A" />
+            <SolidColorBrush x:Key="SecondaryTrayHintBrush" Color="#64748B" />
+            <SolidColorBrush x:Key="SecondaryTrayBadgeBgBrush" Color="#140F172A" />
+            <SolidColorBrush x:Key="SecondaryTrayBadgeTextBrush" Color="#475569" />
+            <SolidColorBrush x:Key="SecondaryTraySlotHoverBgBrush" Color="#120F172A" />
+            <SolidColorBrush x:Key="SecondaryTraySlotHoverBorderBrush" Color="#140F172A" />
+            <SolidColorBrush x:Key="SecondaryTraySlotPressedBgBrush" Color="#1E0F172A" />
+            <SolidColorBrush x:Key="SecondaryTrayFooterBgBrush" Color="#090F172A" />
+            <SolidColorBrush x:Key="SecondaryTrayFooterBorderBrush" Color="#0F0F172A" />
+            <SolidColorBrush x:Key="SecondaryTrayReleaseActiveBgBrush" Color="#2410B981" />
+            <SolidColorBrush x:Key="SecondaryTrayReleaseActiveHoverBgBrush" Color="#3310B981" />
+            <SolidColorBrush x:Key="SecondaryTrayReleaseActiveBorderBrush" Color="#5910B981" />
+            <SolidColorBrush x:Key="SecondaryTrayReleaseActiveFgBrush" Color="#047857" />
+
             <AcrylicBrush
                 x:Key="ModalGlassBrush"
                 TintColor="#F9FAFC"

@@ -50,6 +50,16 @@ internal sealed record BookmarkInteractionEvent(
     int WheelDeltaSign = 0,
     List<IntPtr>? AffectedHwnds = null);
 
+internal sealed record BookmarkHoverSnapshot(
+    IntPtr TargetHwnd,
+    string ProcessName,
+    string ExePath,
+    DockEdge Edge,
+    NativeMethods.RECT AnchorRect,
+    NativeMethods.RECT DockRect,
+    IntPtr MonitorHandle,
+    long HoverSinceTick);
+
 /// <summary>
 /// 贴边隐藏「边缘书签」管理器：
 /// - 支持 LiquidEar / LuminousThread / IndexTab / MiniDock / ClassicCapsule 五套形态；
@@ -985,7 +995,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
             new()
             {
                 Action = BookmarkInteractionKind.ContextPinCompare,
-                Label = "临时钉住对照",
+                Label = isPinnedCompare ? "取消临时钉住" : "临时钉住对照",
                 Icon = ContextMenuIconKind.Pin,
                 IsChecked = isPinnedCompare
             },
@@ -2501,6 +2511,114 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 slots));
         }
         return result;
+    }
+
+    public bool TryGetHoveredHiddenBookmark(NativeMethods.POINT cursor, out BookmarkHoverSnapshot? snapshot)
+    {
+        snapshot = null;
+        if (_contextMenuOpen ||
+            NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) < 0 ||
+            NativeMethods.GetKeyState(NativeMethods.VK_SHIFT) < 0)
+        {
+            return false;
+        }
+
+        foreach (var entry in _entries.Values)
+        {
+            if (!entry.IsShown || entry.SlotState != BookmarkSlotState.Hidden || entry.IsDragging || entry.IsPressedInside)
+                continue;
+
+            var bounds = new NativeMethods.RECT
+            {
+                Left = entry.X,
+                Top = entry.Y,
+                Right = entry.X + entry.Width,
+                Bottom = entry.Y + entry.Height
+            };
+            if (!entry.IsHovered && !bounds.Contains(cursor))
+                continue;
+
+            snapshot = new BookmarkHoverSnapshot(
+                entry.TargetHwnd,
+                entry.ProcessName,
+                entry.ExePath,
+                entry.Edge,
+                bounds,
+                bounds,
+                entry.MonitorHandle,
+                entry.HoverSinceTick);
+            return true;
+        }
+
+        foreach (var dock in _miniDocks.Values)
+        {
+            if (!dock.IsShown || dock.IsDraggingPosition || dock.IsDraggingSlot || dock.IsPressedInside || dock.CurrentSlots.Count == 0)
+                continue;
+
+            var dockBounds = new NativeMethods.RECT
+            {
+                Left = dock.X,
+                Top = dock.Y,
+                Right = dock.X + dock.Width,
+                Bottom = dock.Y + dock.Height
+            };
+            if (!dock.IsHovered && !dockBounds.Contains(cursor))
+                continue;
+
+            int idx = dock.HoveredSlotIndex >= 0 && dock.HoveredSlotIndex < dock.CurrentSlots.Count
+                ? dock.HoveredSlotIndex
+                : HitTestMiniDockSlot(dock, cursor.X - dock.X, cursor.Y - dock.Y);
+            if (idx < 0 || idx >= dock.CurrentSlots.Count)
+                continue;
+
+            var slot = dock.CurrentSlots[idx];
+            if (slot.SlotState != BookmarkSlotState.Hidden)
+                continue;
+
+            var slotRect = GetMiniDockSlotRect(dock, idx);
+            snapshot = new BookmarkHoverSnapshot(
+                slot.TargetHwnd,
+                slot.ProcessName,
+                slot.ExePath,
+                dock.Key.Edge,
+                slotRect,
+                dockBounds,
+                dock.Key.MonitorHandle,
+                dock.HoverSinceTick);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static NativeMethods.RECT GetMiniDockSlotRect(MiniDockEntry dock, int slotIndex)
+    {
+        bool horiz = dock.Key.Edge is DockEdge.Top or DockEdge.Bottom;
+        var (_, slotExtDip) = MiniDockRenderer.ResolveSlotMetrics(dock.LastStyle, dock.Key.Edge);
+        int pad = (int)Math.Round(MiniDockRenderer.DockPaddingDip * dock.Scale);
+        int ext = (int)Math.Round(slotExtDip * dock.Scale);
+        int step = (int)Math.Round((slotExtDip + MiniDockRenderer.SlotDividerDip) * dock.Scale);
+
+        if (horiz)
+        {
+            int left = dock.X + pad + slotIndex * step;
+            return new NativeMethods.RECT
+            {
+                Left = left,
+                Top = dock.Y,
+                Right = Math.Min(dock.X + dock.Width, left + ext),
+                Bottom = dock.Y + dock.Height
+            };
+        }
+
+        int top = dock.Y + pad + slotIndex * step;
+        return new NativeMethods.RECT
+        {
+            Left = dock.X,
+            Top = top,
+            Right = dock.X + dock.Width,
+            Bottom = Math.Min(dock.Y + dock.Height, top + ext)
+        };
     }
 
     public void Dispose()

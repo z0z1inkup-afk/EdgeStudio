@@ -39,6 +39,13 @@
             <Border Height="1" Background="{StaticResource SoftDividerBrush}" />
         </StackPanel>
 
+        <!-- Body Scrollable Container -->
+        <ScrollViewer
+            MaxHeight="460"
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Disabled"
+            Padding="0,0,6,0">
+        <StackPanel Spacing="14">
         <!-- Card 1: 窗口贴边与置顶 -->
         <Border
             Background="{StaticResource SubtleSurfaceBrush}"
@@ -108,6 +115,59 @@
                     <TextBox x:Name="BoxSlotModifiers" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" PreviewKeyDown="OnSlotModifierPreviewKeyDown" PreviewKeyUp="OnSlotModifierPreviewKeyUp" GotFocus="OnSlotModifierGotFocus" LostFocus="OnSlotModifierLostFocus" />
                     <Button Grid.Column="2" Content="清除" Style="{StaticResource RowActionButtonStyle}" CornerRadius="8" HorizontalAlignment="Stretch" Tag="SlotModifiers" Click="OnClearHotkeyClick" />
                 </Grid>
+
+                <Border Height="1" Background="{StaticResource SoftDividerBrush}" Margin="0,2" />
+
+                <!-- 全屏穿透唤出槽位 (双修饰键 + 1~0) -->
+                <StackPanel Spacing="8">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                            <TextBlock Text="全屏穿透唤出槽位 (1~0)" FontSize="13" Foreground="{StaticResource InkPrimaryBrush}" />
+                            <TextBlock Text="在全屏视频或无边框全屏游戏中穿透唤出窗口，需选择 2 个修饰键" FontSize="11.5" TextWrapping="Wrap" Foreground="{StaticResource InkMutedBrush}" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="TglFullscreenSlot" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnFullscreenSlotToggled" />
+                    </Grid>
+
+                    <Grid x:Name="PanelFullscreenSlotMods" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                            <ToggleButton x:Name="BtnFsCtrl" Content="Ctrl" Height="30" Padding="12,0" CornerRadius="8" FontSize="12" Click="OnFullscreenModToggleClick" />
+                            <ToggleButton x:Name="BtnFsAlt" Content="Alt" Height="30" Padding="12,0" CornerRadius="8" FontSize="12" Click="OnFullscreenModToggleClick" />
+                            <ToggleButton x:Name="BtnFsShift" Content="Shift" Height="30" Padding="12,0" CornerRadius="8" FontSize="12" Click="OnFullscreenModToggleClick" />
+                            <ToggleButton x:Name="BtnFsWin" Content="Win" Height="30" Padding="12,0" CornerRadius="8" FontSize="12" Click="OnFullscreenModToggleClick" />
+                        </StackPanel>
+                        <Border
+                            Grid.Column="1"
+                            Background="{StaticResource CardSurfaceBrush}"
+                            BorderBrush="{StaticResource HairlineBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Height="30"
+                            Padding="10,0">
+                            <TextBlock
+                                x:Name="TxtFullscreenSlotPreview"
+                                Text="Ctrl + Alt + 1~0"
+                                FontSize="12"
+                                VerticalAlignment="Center"
+                                HorizontalAlignment="Center"
+                                Foreground="{StaticResource InkPrimaryBrush}" />
+                        </Border>
+                    </Grid>
+
+                    <TextBlock
+                        x:Name="TxtFullscreenModHint"
+                        Visibility="Collapsed"
+                        FontSize="11.5"
+                        TextWrapping="Wrap"
+                        Foreground="{StaticResource DangerTextBrush}" />
+                </StackPanel>
             </StackPanel>
         </Border>
 
@@ -160,6 +220,8 @@
                 </Grid>
             </StackPanel>
         </Border>
+        </StackPanel>
+        </ScrollViewer>
 
         <TextBlock
             x:Name="TxtConflictError"

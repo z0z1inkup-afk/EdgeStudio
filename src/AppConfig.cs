@@ -563,6 +563,13 @@ public sealed class BookmarkGlobalSettings
     public bool EnableEdgeWheelSwitch { get; set; } = true;
     public bool EnableSlotHotkeys { get; set; } = false;
     public string SlotHotkeyModifiers { get; set; } = "Alt";
+    public bool EnableFullscreenSlotHotkeys { get; set; } = false;
+    public string FullscreenSlotHotkeyModifiers { get; set; } = "Ctrl+Alt";
+    public bool EnableHoverMediaWidget { get; set; } = true;
+    public bool EnableDesktopLyrics { get; set; } = false;
+    public bool DesktopLyricsLocked { get; set; } = true;
+    public int? DesktopLyricsX { get; set; }
+    public int? DesktopLyricsY { get; set; }
     public Dictionary<string, double> MiniDockEdgeOffsets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public BookmarkStyleSettings DefaultStyle { get; set; } = new();
 
@@ -574,6 +581,12 @@ public sealed class BookmarkGlobalSettings
             TriggerMode = BookmarkTriggerMode.ClickAutoHide;
         HoverDelayMs = Math.Clamp(HoverDelayMs, 0, 800);
         SlotHotkeyModifiers = HotkeyManager.NormalizeModifiersString(SlotHotkeyModifiers);
+        FullscreenSlotHotkeyModifiers = HotkeyManager.NormalizeTwoModifiersString(FullscreenSlotHotkeyModifiers);
+        if (EnableSlotHotkeys && EnableFullscreenSlotHotkeys &&
+            string.Equals(SlotHotkeyModifiers, FullscreenSlotHotkeyModifiers, StringComparison.OrdinalIgnoreCase))
+        {
+            EnableFullscreenSlotHotkeys = false;
+        }
 
         MiniDockEdgeOffsets ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         var cleanOffsets = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
@@ -602,6 +615,13 @@ public sealed class BookmarkGlobalSettings
         EnableEdgeWheelSwitch = EnableEdgeWheelSwitch,
         EnableSlotHotkeys = EnableSlotHotkeys,
         SlotHotkeyModifiers = SlotHotkeyModifiers,
+        EnableFullscreenSlotHotkeys = EnableFullscreenSlotHotkeys,
+        FullscreenSlotHotkeyModifiers = FullscreenSlotHotkeyModifiers,
+        EnableHoverMediaWidget = EnableHoverMediaWidget,
+        EnableDesktopLyrics = EnableDesktopLyrics,
+        DesktopLyricsLocked = DesktopLyricsLocked,
+        DesktopLyricsX = DesktopLyricsX,
+        DesktopLyricsY = DesktopLyricsY,
         MiniDockEdgeOffsets = new Dictionary<string, double>(MiniDockEdgeOffsets, StringComparer.OrdinalIgnoreCase),
         DefaultStyle = DefaultStyle.Clone()
     };
@@ -955,6 +975,55 @@ public sealed class BindTargetRule
     }
 }
 
+public enum NotificationAnchorCorner
+{
+    TopRight,
+    TopLeft,
+    BottomRight,
+    BottomLeft
+}
+
+public sealed class NotificationHubSettings
+{
+    public bool Enabled { get; set; } = false;
+    public bool EnableWeChat { get; set; } = true;
+    public bool EnableQQ { get; set; } = true;
+    public bool PrivacyMode { get; set; } = false;
+    public bool PauseInFullscreen { get; set; } = true;
+    public int DisplayDurationSeconds { get; set; } = 5;
+    public int MaxVisibleCards { get; set; } = 3;
+
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public NotificationAnchorCorner AnchorCorner { get; set; } = NotificationAnchorCorner.TopRight;
+
+    public int MarginRight { get; set; } = 24;
+    public int MarginTop { get; set; } = 140;
+
+    public void Normalize()
+    {
+        DisplayDurationSeconds = Math.Clamp(DisplayDurationSeconds, 3, 15);
+        MaxVisibleCards = Math.Clamp(MaxVisibleCards, 1, 5);
+        MarginRight = Math.Clamp(MarginRight, 0, 400);
+        MarginTop = Math.Clamp(MarginTop, 0, 600);
+        if (!Enum.IsDefined(typeof(NotificationAnchorCorner), AnchorCorner))
+            AnchorCorner = NotificationAnchorCorner.TopRight;
+    }
+
+    public NotificationHubSettings Clone() => new()
+    {
+        Enabled = Enabled,
+        EnableWeChat = EnableWeChat,
+        EnableQQ = EnableQQ,
+        PrivacyMode = PrivacyMode,
+        PauseInFullscreen = PauseInFullscreen,
+        DisplayDurationSeconds = DisplayDurationSeconds,
+        MaxVisibleCards = MaxVisibleCards,
+        AnchorCorner = AnchorCorner,
+        MarginRight = MarginRight,
+        MarginTop = MarginTop
+    };
+}
+
 public sealed class AppConfig
 {
     public string MachineId { get; set; } = "";
@@ -980,6 +1049,7 @@ public sealed class AppConfig
     public UiWindowSettings Ui { get; set; } = new();
     public HotkeySettings Hotkeys { get; set; } = new();
     public UpdateSettings Update { get; set; } = new();
+    public NotificationHubSettings NotificationHub { get; set; } = new();
     public List<string> FavoritePreferences { get; set; } = [];
     public List<BindTargetRule> Targets { get; set; } = [];
 
@@ -1120,6 +1190,9 @@ public sealed class AppConfig
 
         Update ??= new UpdateSettings();
         Update.Normalize();
+
+        NotificationHub ??= new NotificationHubSettings();
+        NotificationHub.Normalize();
 
         FavoritePreferences ??= [];
         FavoritePreferences = FavoritePreferences

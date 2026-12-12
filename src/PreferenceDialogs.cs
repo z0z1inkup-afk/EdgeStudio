@@ -385,4 +385,283 @@ public static class PreferenceDialogs
         config.PinBorder.Normalize();
         return true;
     }
+
+    public static async Task<bool> ShowNotificationHubDialogAsync(
+        XamlRoot xamlRoot,
+        AppConfig config,
+        Action<NotificationHubSettings>? onTestNotification)
+    {
+        var dlg = CreateStyledDialog(xamlRoot);
+        double hostHeight = xamlRoot.Size.Height > 0 ? xamlRoot.Size.Height : 760;
+        double dialogMaxHeight = Math.Clamp(hostHeight - 56, 460, 680);
+        double scrollMaxHeight = Math.Clamp(dialogMaxHeight - 182, 260, 490);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 680, minWidth: 640, maxWidth: 740, maxHeight: dialogMaxHeight);
+
+        var outerGrid = new Grid
+        {
+            Width = 640,
+            RowSpacing = 10,
+            Language = "zh-CN"
+        };
+        outerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        outerGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var bodyStack = new StackPanel
+        {
+            Spacing = 10,
+            Padding = new Thickness(0, 2, 2, 6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Language = "zh-CN"
+        };
+
+        var btnTest = new Button
+        {
+            Content = "发送测试通知",
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
+            FontFamily = SettingsUiKit.EditorialFont,
+            FontSize = 12,
+            Language = "zh-CN"
+        };
+        if (Application.Current.Resources["SecondarySoftButtonStyle"] is Style secStyle)
+            btnTest.Style = secStyle;
+
+        var header = SettingsUiKit.CreateDialogHeader(
+            "桌面消息通知区",
+            "在桌面角落以毛玻璃卡片实时推送微信 / QQ 新消息，不抢焦点，点击卡片直接唤出主窗",
+            rightControl: btnTest);
+        Grid.SetRow(header, 0);
+        outerGrid.Children.Add(header);
+
+        var nh = config.NotificationHub;
+
+        var (enableRow, tglEnabled, _) = SettingsUiKit.CreateToggleRow(
+            "开启桌面消息通知区",
+            "仅在微信或 QQ 处于后台或贴边隐藏时低频监听并弹出卡片",
+            nh.Enabled);
+        bodyStack.Children.Add(SettingsUiKit.CreateCard(null, enableRow, new Thickness(14, 9, 14, 9)));
+
+        // 卡片 1：监听来源与隐私（2x2 紧凑开关）
+        var (wxRow, tglWx, _) = SettingsUiKit.CreateToggleRow("监听微信消息", "支持 Weixin 4.0 / WeChat", nh.EnableWeChat);
+        var (qqRow, tglQq, _) = SettingsUiKit.CreateToggleRow("监听 QQ 消息", "支持 QQNT / QQ", nh.EnableQQ);
+        var (privRow, tglPrivacy, _) = SettingsUiKit.CreateToggleRow("隐私保护模式", "隐藏发信人与正文，仅提示收到新消息", nh.PrivacyMode);
+        var (fsRow, tglFullscreen, _) = SettingsUiKit.CreateToggleRow("全屏自动免打扰", "全屏游戏或视频期间静默隐藏通知", nh.PauseInFullscreen);
+
+        var sourceGrid = new Grid { ColumnSpacing = 18, RowSpacing = 6 };
+        sourceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        sourceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        Grid.SetRow(wxRow, 0); Grid.SetColumn(wxRow, 0);
+        Grid.SetRow(qqRow, 0); Grid.SetColumn(qqRow, 1);
+        Grid.SetRow(privRow, 1); Grid.SetColumn(privRow, 0);
+        Grid.SetRow(fsRow, 1); Grid.SetColumn(fsRow, 1);
+        sourceGrid.Children.Add(wxRow);
+        sourceGrid.Children.Add(qqRow);
+        sourceGrid.Children.Add(privRow);
+        sourceGrid.Children.Add(fsRow);
+
+        var sourceCard = SettingsUiKit.CreateCard("监听来源与隐私", sourceGrid, new Thickness(14, 10, 14, 10));
+        bodyStack.Children.Add(sourceCard);
+
+        // 卡片 2：显示位置与行为
+        var posBody = new StackPanel { Spacing = 8 };
+
+        NotificationAnchorCorner selectedCorner = nh.AnchorCorner;
+        var cornerButtons = new List<(NotificationAnchorCorner Corner, Button Btn)>();
+        var cornerRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var cornerHeader = new Grid { ColumnSpacing = 18 };
+        cornerHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        cornerHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var cornerTextStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        cornerTextStack.Children.Add(new TextBlock
+        {
+            Text = "屏幕锚点位置",
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.ItemTitleFontSize,
+            FontWeight = FontWeights.Normal,
+            Foreground = s_inkPrimary
+        });
+        cornerTextStack.Children.Add(new TextBlock
+        {
+            Text = "默认右上角，顶部边距 140px 自动避开桌面时钟",
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.SubtextFontSize,
+            FontWeight = FontWeights.Normal,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = s_inkMuted
+        });
+
+        Grid.SetColumn(cornerTextStack, 0);
+        Grid.SetColumn(cornerRow, 1);
+        cornerHeader.Children.Add(cornerTextStack);
+        cornerHeader.Children.Add(cornerRow);
+
+        (NotificationAnchorCorner Corner, string Label)[] corners =
+        [
+            (NotificationAnchorCorner.TopRight, "右上角"),
+            (NotificationAnchorCorner.TopLeft, "左上角"),
+            (NotificationAnchorCorner.BottomRight, "右下角"),
+            (NotificationAnchorCorner.BottomLeft, "左下角")
+        ];
+
+        void RefreshCornerButtons()
+        {
+            var accentBrush = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
+            var normalBg = s_white;
+            var hoverBg = ThemeManager.GetBrush("HoverSurfaceBrush", Color.FromArgb(255, 240, 243, 247));
+            var normalBorder = s_hairline;
+            var normalFg = s_inkPrimary;
+            var activeFg = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255));
+
+            foreach (var (c, b) in cornerButtons)
+            {
+                bool active = c == selectedCorner;
+                var targetBg = active ? accentBrush : normalBg;
+                var targetBorder = active ? accentBrush : normalBorder;
+                var targetFg = active ? activeFg : normalFg;
+
+                b.Background = targetBg;
+                b.BorderBrush = targetBorder;
+                b.Foreground = targetFg;
+                b.Resources["ButtonBackgroundPointerOver"] = active ? accentBrush : hoverBg;
+                b.Resources["ButtonBackgroundPressed"] = targetBg;
+                b.Resources["ButtonBorderBrushPointerOver"] = targetBorder;
+                b.Resources["ButtonBorderBrushPressed"] = targetBorder;
+                b.Resources["ButtonForegroundPointerOver"] = targetFg;
+                b.Resources["ButtonForegroundPressed"] = targetFg;
+            }
+        }
+
+        foreach (var (corner, label) in corners)
+        {
+            var b = new Button
+            {
+                Content = label,
+                Height = 28,
+                MinWidth = 0,
+                MinHeight = 0,
+                Padding = new Thickness(11, 0, 11, 0),
+                CornerRadius = new CornerRadius(6),
+                FontFamily = SettingsUiKit.EditorialFont,
+                FontSize = 12,
+                BorderThickness = new Thickness(1),
+                Language = "zh-CN"
+            };
+            b.Resources["ControlCornerRadius"] = new CornerRadius(6);
+            b.Click += (_, _) =>
+            {
+                selectedCorner = corner;
+                RefreshCornerButtons();
+            };
+            cornerButtons.Add((corner, b));
+            cornerRow.Children.Add(b);
+        }
+        RefreshCornerButtons();
+        posBody.Children.Add(cornerHeader);
+
+        var (durRow, sldDuration, _, _) = SettingsUiKit.CreateSliderRow(
+            "单条停留时长", "鼠标悬停卡片时自动暂停全部倒计时", 3, 15, 1, nh.DisplayDurationSeconds, v => $"{Math.Round(v):0}秒");
+        var (maxRow, sldMaxCards, _, _) = SettingsUiKit.CreateSliderRow(
+            "同时显示条数", "超出后自动淡出最早收到的通知", 1, 5, 1, nh.MaxVisibleCards, v => $"{Math.Round(v):0}条");
+        var (mxRow, sldMarginX, _, _) = SettingsUiKit.CreateSliderRow(
+            "水平边缘距离", "距屏幕左/右工作区边缘像素", 0, 400, 2, nh.MarginRight, v => $"{Math.Round(v):0}px");
+        var (myRow, sldMarginY, _, _) = SettingsUiKit.CreateSliderRow(
+            "垂直边缘距离", "距屏幕顶/底工作区边缘像素", 0, 600, 2, nh.MarginTop, v => $"{Math.Round(v):0}px");
+
+        var slidersGrid = new Grid { ColumnSpacing = 18, RowSpacing = 8 };
+        slidersGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        slidersGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        slidersGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        slidersGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        Grid.SetRow(durRow, 0); Grid.SetColumn(durRow, 0);
+        Grid.SetRow(maxRow, 0); Grid.SetColumn(maxRow, 1);
+        Grid.SetRow(mxRow, 1); Grid.SetColumn(mxRow, 0);
+        Grid.SetRow(myRow, 1); Grid.SetColumn(myRow, 1);
+        slidersGrid.Children.Add(durRow);
+        slidersGrid.Children.Add(maxRow);
+        slidersGrid.Children.Add(mxRow);
+        slidersGrid.Children.Add(myRow);
+
+        posBody.Children.Add(slidersGrid);
+
+        var posCard = SettingsUiKit.CreateCard("显示位置与行为", posBody, new Thickness(14, 10, 14, 10));
+        bodyStack.Children.Add(posCard);
+
+        var scroll = new ScrollViewer
+        {
+            MaxHeight = scrollMaxHeight,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 10, 0),
+            Content = bodyStack
+        };
+        Grid.SetRow(scroll, 1);
+        outerGrid.Children.Add(scroll);
+
+        NotificationHubSettings CollectDraft()
+        {
+            var draft = new NotificationHubSettings
+            {
+                Enabled = tglEnabled.IsOn,
+                EnableWeChat = tglWx.IsOn,
+                EnableQQ = tglQq.IsOn,
+                PrivacyMode = tglPrivacy.IsOn,
+                PauseInFullscreen = tglFullscreen.IsOn,
+                DisplayDurationSeconds = (int)Math.Round(sldDuration.Value),
+                MaxVisibleCards = (int)Math.Round(sldMaxCards.Value),
+                AnchorCorner = selectedCorner,
+                MarginRight = (int)Math.Round(sldMarginX.Value),
+                MarginTop = (int)Math.Round(sldMarginY.Value)
+            };
+            draft.Normalize();
+            return draft;
+        }
+
+        btnTest.Click += (_, _) => onTestNotification?.Invoke(CollectDraft());
+
+        void SyncEnabledUi()
+        {
+            bool on = tglEnabled.IsOn;
+            sourceCard.IsHitTestVisible = on;
+            sourceCard.Opacity = on ? 1.0 : 0.48;
+            posCard.IsHitTestVisible = on;
+            posCard.Opacity = on ? 1.0 : 0.48;
+        }
+        tglEnabled.Toggled += (_, _) => SyncEnabledUi();
+        SyncEnabledUi();
+
+        dlg.Content = outerGrid;
+
+        var res = await dlg.ShowAsync();
+        if (res != ContentDialogResult.Primary)
+            return false;
+
+        var finalCfg = CollectDraft();
+        nh.Enabled = finalCfg.Enabled;
+        nh.EnableWeChat = finalCfg.EnableWeChat;
+        nh.EnableQQ = finalCfg.EnableQQ;
+        nh.PrivacyMode = finalCfg.PrivacyMode;
+        nh.PauseInFullscreen = finalCfg.PauseInFullscreen;
+        nh.DisplayDurationSeconds = finalCfg.DisplayDurationSeconds;
+        nh.MaxVisibleCards = finalCfg.MaxVisibleCards;
+        nh.AnchorCorner = finalCfg.AnchorCorner;
+        nh.MarginRight = finalCfg.MarginRight;
+        nh.MarginTop = finalCfg.MarginTop;
+        nh.Normalize();
+        return true;
+    }
 }

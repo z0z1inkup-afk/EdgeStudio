@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using SteamEdgeHide.UIEffects;
 
@@ -12,6 +13,9 @@ public sealed partial class HotkeyDialog : ContentDialog
     private readonly Dictionary<TextBox, string> _values = [];
     private bool _slotEnabled;
     private string _slotModifiers;
+    private bool _fsSlotEnabled;
+    private uint _fsSlotModBits;
+    private bool _syncingFsUi;
 
     public HotkeyDialog(AppConfig config, HotkeyManager hotkeyManager)
     {
@@ -36,6 +40,13 @@ public sealed partial class HotkeyDialog : ContentDialog
         _slotEnabled = config.Bookmark.EnableSlotHotkeys;
         _slotModifiers = HotkeyManager.NormalizeModifiersString(config.Bookmark.SlotHotkeyModifiers);
         RefreshSlotBoxDisplay(focused: false);
+
+        _fsSlotEnabled = config.Bookmark.EnableFullscreenSlotHotkeys;
+        uint parsedFs = HotkeyManager.ParseModifiersExact(config.Bookmark.FullscreenSlotHotkeyModifiers);
+        _fsSlotModBits = HotkeyManager.CountModifiers(parsedFs) == 2
+            ? parsedFs
+            : (NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT);
+        SyncFullscreenSlotUi();
     }
 
     private void SetBoxValue(TextBox box, string raw)
@@ -207,7 +218,110 @@ public sealed partial class HotkeyDialog : ContentDialog
         _slotModifiers = "Alt";
         _slotEnabled = false;
         RefreshSlotBoxDisplay(focused: false);
+        _fsSlotEnabled = false;
+        _fsSlotModBits = NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT;
+        SyncFullscreenSlotUi();
         TxtConflictError.Visibility = Visibility.Collapsed;
+    }
+
+    private void SyncFullscreenSlotUi()
+    {
+        _syncingFsUi = true;
+        try
+        {
+            TglFullscreenSlot.IsOn = _fsSlotEnabled;
+            BtnFsCtrl.IsChecked = (_fsSlotModBits & NativeMethods.MOD_CONTROL) != 0;
+            BtnFsAlt.IsChecked = (_fsSlotModBits & NativeMethods.MOD_ALT) != 0;
+            BtnFsShift.IsChecked = (_fsSlotModBits & NativeMethods.MOD_SHIFT) != 0;
+            BtnFsWin.IsChecked = (_fsSlotModBits & NativeMethods.MOD_WIN) != 0;
+
+            BtnFsCtrl.IsEnabled = _fsSlotEnabled;
+            BtnFsAlt.IsEnabled = _fsSlotEnabled;
+            BtnFsShift.IsEnabled = _fsSlotEnabled;
+            BtnFsWin.IsEnabled = _fsSlotEnabled;
+            PanelFullscreenSlotMods.Opacity = _fsSlotEnabled ? 1.0 : 0.55;
+
+            UpdateFullscreenPreviewAndHint();
+        }
+        finally
+        {
+            _syncingFsUi = false;
+        }
+    }
+
+    private void UpdateFullscreenPreviewAndHint(string? overrideHint = null)
+    {
+        int cnt = HotkeyManager.CountModifiers(_fsSlotModBits);
+        if (cnt == 0)
+        {
+            TxtFullscreenSlotPreview.Text = "未选择修饰键";
+        }
+        else
+        {
+            string modStr = HotkeyManager.FormatModifiers(_fsSlotModBits).Replace("+", " + ");
+            TxtFullscreenSlotPreview.Text = $"{modStr} + 1~0";
+        }
+
+        string? hint = overrideHint;
+        if (hint == null && _fsSlotEnabled)
+        {
+            if (cnt != 2)
+            {
+                hint = "必须选择 2 个不同的修饰键";
+            }
+            else if (_slotEnabled &&
+                     HotkeyManager.ParseModifiersExact(_slotModifiers) == _fsSlotModBits)
+            {
+                hint = "不能与常规槽位热键使用相同的修饰键组合";
+            }
+        }
+
+        if (!string.IsNullOrEmpty(hint))
+        {
+            TxtFullscreenModHint.Text = hint;
+            TxtFullscreenModHint.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            TxtFullscreenModHint.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnFullscreenSlotToggled(object sender, RoutedEventArgs e)
+    {
+        if (_syncingFsUi) return;
+        _fsSlotEnabled = TglFullscreenSlot.IsOn;
+        SyncFullscreenSlotUi();
+    }
+
+    private void OnFullscreenModToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (_syncingFsUi || sender is not ToggleButton clicked) return;
+
+        uint newBits = 0;
+        if (BtnFsCtrl.IsChecked == true) newBits |= NativeMethods.MOD_CONTROL;
+        if (BtnFsAlt.IsChecked == true) newBits |= NativeMethods.MOD_ALT;
+        if (BtnFsShift.IsChecked == true) newBits |= NativeMethods.MOD_SHIFT;
+        if (BtnFsWin.IsChecked == true) newBits |= NativeMethods.MOD_WIN;
+
+        int cnt = HotkeyManager.CountModifiers(newBits);
+        if (cnt > 2)
+        {
+            _syncingFsUi = true;
+            try
+            {
+                clicked.IsChecked = false;
+            }
+            finally
+            {
+                _syncingFsUi = false;
+            }
+            UpdateFullscreenPreviewAndHint("最多只能选择 2 个修饰键，请先取消其中一个");
+            return;
+        }
+
+        _fsSlotModBits = newBits;
+        UpdateFullscreenPreviewAndHint();
     }
 
     private void OnPrimarySaveClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
@@ -225,11 +339,59 @@ public sealed partial class HotkeyDialog : ContentDialog
         };
 
         var allErrors = new List<string>();
+        string fsModsStr = HotkeyManager.CountModifiers(_fsSlotModBits) == 2
+            ? HotkeyManager.FormatModifiers(_fsSlotModBits)
+            : _config.Bookmark.FullscreenSlotHotkeyModifiers;
+
+        if (_fsSlotEnabled)
+        {
+            if (HotkeyManager.CountModifiers(_fsSlotModBits) != 2)
+            {
+                allErrors.Add("「全屏穿透唤出槽位 (1~0)」必须选择且仅选择 2 个不同的修饰键");
+            }
+            else if (_slotEnabled && HotkeyManager.ParseModifiersExact(_slotModifiers) == _fsSlotModBits)
+            {
+                allErrors.Add($"「全屏穿透唤出槽位」与「快捷选取槽位软件」不能使用相同的修饰键 ({fsModsStr})");
+            }
+            else
+            {
+                string[] globalRaws =
+                [
+                    candidate.ToggleSlide,
+                    candidate.ToggleBindWindow,
+                    candidate.TogglePinWindow,
+                    candidate.TogglePause,
+                    candidate.ToggleDeepHideTray,
+                    candidate.ToggleMainWindow,
+                    candidate.ToggleSecondaryTray
+                ];
+                foreach (string raw in globalRaws)
+                {
+                    if (string.IsNullOrWhiteSpace(raw) || !HotkeyManager.TryParse(raw, out var gSpec) || gSpec.IsEmpty)
+                        continue;
+                    if (gSpec.Modifiers == _fsSlotModBits && gSpec.VirtualKey is >= '0' and <= '9')
+                    {
+                        allErrors.Add($"「全屏穿透唤出槽位 ({fsModsStr} + 1~0)」与全局快捷键「{gSpec}」冲突");
+                        break;
+                    }
+                }
+            }
+        }
+
         if (!_hotkeyManager.ApplyHotkeys(candidate, out var errors))
             allErrors.AddRange(errors);
 
-        if (!_hotkeyManager.ApplySlotHotkeys(_slotEnabled, _slotModifiers, DispatcherQueue, out var slotErrors))
+        if (allErrors.Count == 0 &&
+            !_hotkeyManager.ApplySlotHotkeys(
+                _slotEnabled,
+                _slotModifiers,
+                _fsSlotEnabled,
+                fsModsStr,
+                DispatcherQueue,
+                out var slotErrors))
+        {
             allErrors.AddRange(slotErrors);
+        }
 
         if (allErrors.Count > 0)
         {
@@ -242,12 +404,20 @@ public sealed partial class HotkeyDialog : ContentDialog
         _config.Hotkeys = candidate;
         _config.Bookmark.EnableSlotHotkeys = _slotEnabled;
         _config.Bookmark.SlotHotkeyModifiers = _slotModifiers;
+        _config.Bookmark.EnableFullscreenSlotHotkeys = _fsSlotEnabled;
+        _config.Bookmark.FullscreenSlotHotkeyModifiers = fsModsStr;
     }
 
     private void OnDialogClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
     {
         // Re-apply active config hotkeys if user cancelled
         _hotkeyManager.ApplyHotkeys(_config.Hotkeys, out _);
-        _hotkeyManager.ApplySlotHotkeys(_config.Bookmark.EnableSlotHotkeys, _config.Bookmark.SlotHotkeyModifiers, DispatcherQueue, out _);
+        _hotkeyManager.ApplySlotHotkeys(
+            _config.Bookmark.EnableSlotHotkeys,
+            _config.Bookmark.SlotHotkeyModifiers,
+            _config.Bookmark.EnableFullscreenSlotHotkeys,
+            _config.Bookmark.FullscreenSlotHotkeyModifiers,
+            DispatcherQueue,
+            out _);
     }
 }

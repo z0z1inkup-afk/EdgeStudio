@@ -322,7 +322,7 @@ public static class AppIconColorExtractor
         }
     }
 
-    private static bool TryExtractDominantColor(int width, int height, byte[] bgra, out byte r, out byte g, out byte b)
+    public static bool TryExtractDominantColor(int width, int height, byte[] bgra, out byte r, out byte g, out byte b)
     {
         r = 0;
         g = 0;

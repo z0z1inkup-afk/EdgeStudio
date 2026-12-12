@@ -403,6 +403,49 @@
                                                 </StackPanel>
                                             </Grid>
                                         </ui:InteractiveNavRowButton>
+
+                                        <ui:InteractiveNavRowButton
+                                            x:Name="PrefRowNotificationHub"
+                                            Style="{StaticResource PrefNavRowButtonStyle}"
+                                            ToolTipService.ToolTip="在桌面指定角落实时显示微信 / QQ 新消息卡片，点击卡片直接唤窗"
+                                            Click="OnOpenNotificationHubSettingsClick">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock
+                                                        Text="桌面消息通知区"
+                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontSize="13"
+                                                        FontWeight="Bold"
+                                                        Foreground="{StaticResource InkPrimaryBrush}" />
+                                                    <TextBlock
+                                                        x:Name="TxtNotificationHubHint"
+                                                        Text="在桌面角落推送微信/QQ新消息"
+                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontSize="11"
+                                                        LineHeight="16"
+                                                        TextWrapping="Wrap"
+                                                        MaxLines="2"
+                                                        TextTrimming="CharacterEllipsis"
+                                                        Foreground="{StaticResource InkMutedBrush}" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <TextBlock
+                                                        x:Name="TxtNotificationHubStatus"
+                                                        Text="已关闭"
+                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontSize="12"
+                                                        Foreground="{StaticResource InkMutedBrush}"
+                                                        VerticalAlignment="Center" />
+                                                    <Canvas Width="6" Height="10" VerticalAlignment="Center">
+                                                        <Path Data="M 1,1 L 5,5 L 1,9" Stroke="{StaticResource InkMutedBrush}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                    </Canvas>
+                                                </StackPanel>
+                                            </Grid>
+                                        </ui:InteractiveNavRowButton>
                                     </StackPanel>
 
                                     <Border Height="1" Background="{StaticResource SoftDividerBrush}" />

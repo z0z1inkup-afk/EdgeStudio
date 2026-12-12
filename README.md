@@ -12,7 +12,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v3.4.8-2563EB?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-v3.5.0-2563EB?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-09090B?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/UI-WinUI%203%20(Windows%20App%20SDK%201.8)-27272A?style=flat-square" alt="WinUI 3" />
   <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square" alt=".NET 10" />
@@ -21,7 +21,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 下载最新版 v3.4.8</strong></a>
+  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 下载最新版 v3.5.0</strong></a>
   &nbsp;·&nbsp;
   <a href="./CHANGELOG.md"><strong>📋 完整更新日志 (CHANGELOG)</strong></a>
   &nbsp;·&nbsp;
@@ -60,7 +60,7 @@
 
 普通用户**无需编译源码，也无需安装任何 `.NET` 或 Windows App SDK 运行库**：
 
-1. 前往 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载最新免安装压缩包 **`EdgeStudio_v3.4.8_win-x64_portable.zip`**；
+1. 前往 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载最新免安装压缩包 **`EdgeStudio_v3.5.0_win-x64_portable.zip`**；
 2. 将压缩包**完整解压**到任意非临时文件夹（请勿直接在压缩软件预览窗口内双击）；
 3. 双击运行 **`EdgeStudio.exe`** 即可使用（支持 64 位 Windows 10 `1809+` 及 Windows 11）。
 
@@ -96,6 +96,11 @@
 - **全屏沉浸全隐 & 桌面空白双击**：全屏游戏/视频时自动隐藏同屏贴边窗口、书签与系统任务栏；双击桌面空白处一键呼出/收起（自动检测图标选中态，绝不误触桌面图标）。
 - **异常退出防丢失四层防护**：实时运行态快照（`RuntimeStateStore`）+ 双端纯 Win32 还原引擎（`WindowRestoreHelper`）+ 根目录外部阻塞看门狗（`EdgeStudio.exe`）+ 启动自愈，即使进程被任务管理器强杀或闪退，也能毫秒级自动拉回全部隐藏窗口与托盘图标。
 - **应用内检测与一键在线自更新**：每 24 小时后台静默检测 GitHub Releases，支持 **GitHub 官方直连 / 国内加速镜像**、强制 **SHA-256 校验**、原子替换与失败自动回滚。
+- **全屏穿透与多窗智能避让**：新增全屏穿透槽位热键（双修饰键 + `1~0`，仅放行目标单窗浮于全屏应用上方，支持短按锁定/长按窥视）；支持多窗并发临时钉住对照与 4 级原尺寸智能避让排布。
+
+### 5. 微信 / QQ 桌面消息通知区 & 灵动岛音乐控件
+- **微信 / QQ 桌面消息通知区 (`NotificationHub`)**：零注入原生 VTable `IUIAutomation` 后台监听微信 4.0 与 QQNT 新消息（支持免打扰过滤与去重防循环），在桌面角落弹出纯 GDI+ 32bpp 玻璃态卡片（`WS_EX_NOACTIVATE` 零焦点抢占、四角锚定避开桌面时钟、隐私模式、全屏免打扰、左键秒唤主窗/右键关闭）。
+- **书签悬停灵动岛音乐控件 & 独立桌面歌词**：悬停音乐软件书签弹出 32bpp 玻璃态迷你播放器（SMTC 封面主色光晕 + WASAPI 单应用滚轮调音 HUD），支持双源实时桌面歌词与外部桌面歌词窗口豁免。
 
 ---
 
@@ -154,7 +159,7 @@ EdgeStudio/
 # 1. 本地编译并输出到 .\app 与根目录看门狗 EdgeStudio.exe
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
 
-# 2. 打包零依赖全自包含免安装发布版（自动联动版本号并输出至 .\release\EdgeStudio_v3.4.8_win-x64_portable.zip）
+# 2. 打包零依赖全自包含免安装发布版（自动联动版本号并输出至 .\release\EdgeStudio_v3.5.0_win-x64_portable.zip）
 powershell -ExecutionPolicy Bypass -File .\src\package.ps1
 
 # 3. 校验全仓库版本号与文档一致性（升版只需修改 src\EdgeStudio.csproj 中的 <Version>）

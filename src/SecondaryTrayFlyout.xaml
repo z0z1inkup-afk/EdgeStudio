@@ -6,98 +6,238 @@
 
     <Border
         x:Name="RootBorder"
-        Background="{StaticResource CanvasTintBrush}"
-        BorderBrush="{StaticResource HairlineBorderBrush}"
+        Background="{StaticResource SecondaryTraySurfaceBrush}"
+        BorderBrush="{StaticResource SecondaryTrayOuterBorderBrush}"
         BorderThickness="1"
         CornerRadius="0"
-        Padding="12,10"
+        Padding="0"
         Language="zh-CN"
         PreviewKeyDown="OnRootPreviewKeyDown">
 
-        <Grid RowSpacing="8">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="32" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
+        <Border.Resources>
+            <Style x:Key="SecondaryTrayGhostButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Padding" Value="8,4" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="FontFamily" Value="{StaticResource EditorialFontFamily}" />
+                <Setter Property="FontSize" Value="11" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <ContentPresenter
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </Border.Resources>
 
-            <!-- 顶栏：标题 + 临时全放/收回 -->
-            <Grid Grid.Row="0" ColumnSpacing="8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+        <Grid>
+            <!-- Win11 顶部极淡内高光线（Win10 自动隐藏） -->
+            <Border
+                x:Name="TopInnerHighlight"
+                Height="1"
+                VerticalAlignment="Top"
+                Background="{StaticResource SecondaryTrayInnerHighlightBrush}"
+                IsHitTestVisible="False"
+                Visibility="Collapsed" />
 
-                <TextBlock
-                    x:Name="TxtTitle"
-                    Grid.Column="0"
-                    Text="已收纳托盘 (0)"
-                    FontFamily="{StaticResource EditorialFontFamily}"
-                    FontSize="12"
-                    FontWeight="Bold"
-                    VerticalAlignment="Center"
-                    Foreground="{StaticResource InkPrimaryBrush}" />
+            <Grid RowSpacing="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="38" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="36" />
+                </Grid.RowDefinitions>
 
-                <Button
-                    x:Name="BtnReleaseAll"
-                    Grid.Column="1"
-                    Style="{StaticResource RowActionButtonStyle}"
-                    Height="26"
-                    Padding="10,0"
-                    CornerRadius="8"
-                    VerticalAlignment="Center"
-                    Click="OnReleaseAllClick">
-                    <TextBlock
-                        x:Name="TxtReleaseAll"
-                        Text="临时全放"
-                        FontFamily="{StaticResource EditorialFontFamily}"
-                        FontSize="11"
-                        FontWeight="Normal" />
-                </Button>
-            </Grid>
+                <!-- 1. 紧凑顶栏：状态圆点 + 标题 + 圆角数字徽章 + 幽灵全放/收回按钮 -->
+                <Grid Grid.Row="0" Height="38" Padding="12,0,10,0" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-            <!-- 中间图标网格（4列，>12项切5列；最多4行超出内部平滑滚动） -->
-            <ScrollViewer
-                x:Name="GridScroll"
-                Grid.Row="1"
-                MaxHeight="194"
-                VerticalScrollBarVisibility="Auto"
-                HorizontalScrollBarVisibility="Disabled">
-                <Grid x:Name="IconGrid" RowSpacing="4" ColumnSpacing="4" />
-            </ScrollViewer>
-
-            <!-- 底栏：1px 分隔线 + 管理 / 主界面 -->
-            <StackPanel Grid.Row="2" Spacing="8">
-                <Border Height="1" Background="{StaticResource SoftDividerBrush}" />
-                <Grid Height="26">
-                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button
-                            Style="{StaticResource RowActionButtonStyle}"
-                            Height="26"
-                            Padding="10,0"
-                            CornerRadius="8"
-                            Click="OnOpenManageClick">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Ellipse
+                            x:Name="StatusDot"
+                            Width="6"
+                            Height="6"
+                            Fill="#10B981"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            Text="已收纳托盘"
+                            FontFamily="{StaticResource EditorialFontFamily}"
+                            FontSize="12"
+                            FontWeight="Bold"
+                            VerticalAlignment="Center"
+                            Foreground="{StaticResource SecondaryTrayTextPrimaryBrush}" />
+                        <Border
+                            x:Name="CountBadge"
+                            CornerRadius="9"
+                            Padding="6,1"
+                            Background="{StaticResource SecondaryTrayBadgeBgBrush}"
+                            VerticalAlignment="Center">
                             <TextBlock
-                                Text="管理"
+                                x:Name="TxtCount"
+                                Text="0"
                                 FontFamily="{StaticResource EditorialFontFamily}"
                                 FontSize="11"
-                                FontWeight="Normal" />
-                        </Button>
-                        <Button
-                            Style="{StaticResource SecondarySoftButtonStyle}"
-                            Height="26"
-                            Padding="10,0"
-                            CornerRadius="8"
-                            Click="OnOpenMainClick">
-                            <TextBlock
-                                Text="主界面"
-                                FontFamily="{StaticResource EditorialFontFamily}"
-                                FontSize="11"
-                                FontWeight="Normal" />
-                        </Button>
+                                FontWeight="Bold"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource SecondaryTrayBadgeTextBrush}" />
+                        </Border>
                     </StackPanel>
+
+                    <Button
+                        x:Name="BtnReleaseAll"
+                        Grid.Column="1"
+                        Style="{StaticResource SecondaryTrayGhostButtonStyle}"
+                        VerticalAlignment="Center"
+                        Click="OnReleaseAllClick">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <Viewbox Width="12" Height="12" VerticalAlignment="Center">
+                                <Canvas Width="16" Height="16">
+                                    <Path
+                                        x:Name="IconReleasePath"
+                                        Stroke="{StaticResource SecondaryTrayTextSecondaryBrush}"
+                                        StrokeThickness="1.5"
+                                        StrokeStartLineCap="Round"
+                                        StrokeEndLineCap="Round"
+                                        StrokeLineJoin="Round"
+                                        Data="M8,10 L8,3 M5,6 L8,3 L11,6 M3,11 L3,13 L13,13 L13,11" />
+                                    <Path
+                                        x:Name="IconReclaimPath"
+                                        Visibility="Collapsed"
+                                        Stroke="{StaticResource SecondaryTrayReleaseActiveFgBrush}"
+                                        StrokeThickness="1.5"
+                                        StrokeStartLineCap="Round"
+                                        StrokeEndLineCap="Round"
+                                        StrokeLineJoin="Round"
+                                        Data="M8,3 L8,10 M5,7 L8,10 L11,7 M3,11 L3,13 L13,13 L13,11" />
+                                </Canvas>
+                            </Viewbox>
+                            <TextBlock
+                                x:Name="TxtReleaseAll"
+                                Text="临时全放"
+                                FontFamily="{StaticResource EditorialFontFamily}"
+                                FontSize="11"
+                                FontWeight="Normal"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource SecondaryTrayTextSecondaryBrush}" />
+                        </StackPanel>
+                    </Button>
                 </Grid>
-            </StackPanel>
+
+                <!-- 2. 极简悬停图标网格（4列，>12项切5列；36x36 透明槽位 + 20x20 清晰图标） -->
+                <ScrollViewer
+                    x:Name="GridScroll"
+                    Grid.Row="1"
+                    MaxHeight="178"
+                    Padding="10,4,10,10"
+                    VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled">
+                    <Grid x:Name="IconGrid" RowSpacing="6" ColumnSpacing="6" HorizontalAlignment="Center" />
+                </ScrollViewer>
+
+                <!-- 3. 均衡紧凑底栏：微色阶底栏 + 左侧动态提示 + 右侧幽灵双动作 -->
+                <Border
+                    x:Name="FooterBar"
+                    Grid.Row="2"
+                    Height="36"
+                    Background="{StaticResource SecondaryTrayFooterBgBrush}"
+                    BorderBrush="{StaticResource SecondaryTrayFooterBorderBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="12,0,8,0">
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock
+                            x:Name="TxtFooterHint"
+                            Grid.Column="0"
+                            Text="左键唤窗 · 右键菜单"
+                            FontFamily="{StaticResource EditorialFontFamily}"
+                            FontSize="10.5"
+                            FontWeight="Normal"
+                            Foreground="{StaticResource SecondaryTrayHintBrush}"
+                            VerticalAlignment="Center"
+                            TextTrimming="CharacterEllipsis" />
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                            <Button
+                                x:Name="BtnManage"
+                                Style="{StaticResource SecondaryTrayGhostButtonStyle}"
+                                VerticalAlignment="Center"
+                                Click="OnOpenManageClick">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <Viewbox Width="12" Height="12" VerticalAlignment="Center">
+                                        <Canvas Width="16" Height="16">
+                                            <Path
+                                                x:Name="IconManagePath"
+                                                Stroke="{StaticResource SecondaryTrayTextSecondaryBrush}"
+                                                StrokeThickness="1.5"
+                                                StrokeStartLineCap="Round"
+                                                StrokeEndLineCap="Round"
+                                                Data="M2,5 L14,5 M2,11 L14,11 M5,3 L5,7 M11,9 L11,13" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock
+                                        x:Name="TxtManage"
+                                        Text="管理"
+                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                        FontSize="11"
+                                        FontWeight="Normal"
+                                        VerticalAlignment="Center"
+                                        Foreground="{StaticResource SecondaryTrayTextSecondaryBrush}" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button
+                                x:Name="BtnMain"
+                                Style="{StaticResource SecondaryTrayGhostButtonStyle}"
+                                VerticalAlignment="Center"
+                                Click="OnOpenMainClick">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <Viewbox Width="12" Height="12" VerticalAlignment="Center">
+                                        <Canvas Width="16" Height="16">
+                                            <Path
+                                                x:Name="IconMainPath"
+                                                Stroke="{StaticResource SecondaryTrayTextSecondaryBrush}"
+                                                StrokeThickness="1.5"
+                                                StrokeStartLineCap="Round"
+                                                StrokeEndLineCap="Round"
+                                                StrokeLineJoin="Round"
+                                                Data="M2.5,3.5 L13.5,3.5 L13.5,12.5 L2.5,12.5 Z M2.5,6.5 L13.5,6.5" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock
+                                        x:Name="TxtMain"
+                                        Text="主界面"
+                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                        FontSize="11"
+                                        FontWeight="Normal"
+                                        VerticalAlignment="Center"
+                                        Foreground="{StaticResource SecondaryTrayTextSecondaryBrush}" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
         </Grid>
     </Border>
 </Window>

@@ -1,5 +1,4 @@
 using Microsoft.UI;
-using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -13,14 +12,28 @@ using Windows.Security.Cryptography;
 using Windows.System;
 using Windows.UI;
 using WinRT.Interop;
+using XamlPath = Microsoft.UI.Xaml.Shapes.Path;
 
 namespace SteamEdgeHide;
 
 public sealed partial class SecondaryTrayFlyout : Window
 {
+    private sealed class GhostButtonState
+    {
+        public required Button Button { get; init; }
+        public required XamlPath[] Icons { get; init; }
+        public required TextBlock Label { get; init; }
+        public bool IsReleaseToggle { get; init; }
+        public bool IsHovered { get; set; }
+        public bool IsPressed { get; set; }
+    }
+
+    private static readonly bool s_isWin11 = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+
     private readonly IntPtr _hwnd;
     private readonly AppWindow _appWindow;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _outsideClickTimer;
+    private readonly List<GhostButtonState> _ghostButtons = [];
 
     private bool _allowRealClose;
     private bool _firstActivatedDone;
@@ -30,8 +43,9 @@ public sealed partial class SecondaryTrayFlyout : Window
     private long _lastDeactivatedTick;
     private NativeMethods.POINT _lastAnchorPt;
     private NativeMethods.RECT? _lastAnchorRect;
-    private int _currentDipWidth = 220;
+    private int _currentDipWidth = 252;
 
+    private static readonly SolidColorBrush s_emeraldDot = new(Color.FromArgb(255, 16, 185, 129));
     private static readonly SolidColorBrush s_amberDot = new(Color.FromArgb(255, 245, 158, 11));
     private static readonly SolidColorBrush s_transparentBrush = new(Color.FromArgb(0, 0, 0, 0));
 
@@ -64,6 +78,11 @@ public sealed partial class SecondaryTrayFlyout : Window
             0, 0, 0, 0,
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
 
+        WireGhostButton(BtnReleaseAll, [IconReleasePath, IconReclaimPath], TxtReleaseAll, isReleaseToggle: true);
+        WireGhostButton(BtnManage, [IconManagePath], TxtManage, isReleaseToggle: false);
+        WireGhostButton(BtnMain, [IconMainPath], TxtMain, isReleaseToggle: false);
+
+        ApplyWindowChromeAdaptation();
         ApplyCurrentTheme();
 
         _outsideClickTimer = DispatcherQueue.CreateTimer();
@@ -92,6 +111,118 @@ public sealed partial class SecondaryTrayFlyout : Window
             _appWindow,
             overrideSettings ?? App.Current.Config.Personalization,
             customizeTitleBar: false);
+        ApplyWindowChromeAdaptation();
+        RefreshAllGhostButtonsVisual();
+        if (_appWindow.IsVisible)
+        {
+            RefreshView();
+        }
+    }
+
+    private void ApplyWindowChromeAdaptation()
+    {
+        if (s_isWin11)
+        {
+            NativeMethods.SetWindowCornerPreference(_hwnd, NativeMethods.DWMWCP_ROUND);
+            RootBorder.CornerRadius = new CornerRadius(12);
+            FooterBar.CornerRadius = new CornerRadius(0, 0, 11, 11);
+            TopInnerHighlight.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            RootBorder.CornerRadius = new CornerRadius(0);
+            FooterBar.CornerRadius = new CornerRadius(0);
+            TopInnerHighlight.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void WireGhostButton(Button button, XamlPath[] icons, TextBlock label, bool isReleaseToggle)
+    {
+        var state = new GhostButtonState
+        {
+            Button = button,
+            Icons = icons,
+            Label = label,
+            IsReleaseToggle = isReleaseToggle
+        };
+        _ghostButtons.Add(state);
+
+        button.PointerEntered += (_, _) =>
+        {
+            state.IsHovered = true;
+            UpdateGhostButtonVisual(state);
+        };
+        button.PointerExited += (_, _) =>
+        {
+            state.IsHovered = false;
+            state.IsPressed = false;
+            UpdateGhostButtonVisual(state);
+        };
+        button.PointerPressed += (_, _) =>
+        {
+            state.IsPressed = true;
+            UpdateGhostButtonVisual(state);
+        };
+        button.PointerReleased += (_, _) =>
+        {
+            state.IsPressed = false;
+            UpdateGhostButtonVisual(state);
+        };
+        button.PointerCanceled += (_, _) =>
+        {
+            state.IsHovered = false;
+            state.IsPressed = false;
+            UpdateGhostButtonVisual(state);
+        };
+
+        UpdateGhostButtonVisual(state);
+    }
+
+    private void RefreshAllGhostButtonsVisual()
+    {
+        foreach (var state in _ghostButtons)
+        {
+            UpdateGhostButtonVisual(state);
+        }
+    }
+
+    private static void UpdateGhostButtonVisual(GhostButtonState state)
+    {
+        bool activeRelease = state.IsReleaseToggle && SystemTrayManager.IsTemporaryReleaseAllActive;
+
+        SolidColorBrush bg;
+        SolidColorBrush border;
+        SolidColorBrush fg;
+
+        if (activeRelease)
+        {
+            bg = state.IsPressed || state.IsHovered
+                ? ThemeManager.GetBrush("SecondaryTrayReleaseActiveHoverBgBrush", Color.FromArgb(0x33, 16, 185, 129))
+                : ThemeManager.GetBrush("SecondaryTrayReleaseActiveBgBrush", Color.FromArgb(0x24, 16, 185, 129));
+            border = ThemeManager.GetBrush("SecondaryTrayReleaseActiveBorderBrush", Color.FromArgb(0x59, 16, 185, 129));
+            fg = ThemeManager.GetBrush("SecondaryTrayReleaseActiveFgBrush", Color.FromArgb(255, 4, 120, 87));
+        }
+        else
+        {
+            bg = state.IsPressed
+                ? ThemeManager.GetBrush("SecondaryTraySlotPressedBgBrush", Color.FromArgb(0x1E, 15, 23, 42))
+                : (state.IsHovered
+                    ? ThemeManager.GetBrush("SecondaryTraySlotHoverBgBrush", Color.FromArgb(0x12, 15, 23, 42))
+                    : s_transparentBrush);
+            border = s_transparentBrush;
+            fg = state.IsHovered || state.IsPressed
+                ? ThemeManager.GetBrush("SecondaryTrayTextHoverBrush", Color.FromArgb(255, 15, 23, 42))
+                : ThemeManager.GetBrush("SecondaryTrayTextSecondaryBrush", Color.FromArgb(255, 71, 85, 105));
+        }
+
+        state.Button.Background = bg;
+        state.Button.BorderBrush = border;
+        state.Label.Foreground = fg;
+        foreach (var icon in state.Icons)
+        {
+            icon.Stroke = fg;
+        }
+        state.Button.Opacity = state.Button.IsEnabled ? 1.0 : 0.42;
     }
 
     internal void ShowAnchored(int fallbackScreenX, int fallbackScreenY, NativeMethods.RECT? trayIconRect)
@@ -223,14 +354,26 @@ public sealed partial class SecondaryTrayFlyout : Window
     private void RefreshView()
     {
         var items = SystemTrayManager.GetSecondaryTrayItemsStatic(App.Current.Config.TrayDeepHide);
-        TxtTitle.Text = $"已收纳托盘 ({items.Count})";
+        var resident = SystemTrayManager.GetResidentMonitorSummary(App.Current.Config.TrayDeepHide);
+
+        int offlineCount = items.Count(i => !i.IsRunning);
+        int missingCount = resident.Enabled ? Math.Max(offlineCount, resident.MissingDisplayNames.Count) : offlineCount;
+
+        TxtCount.Text = items.Count.ToString();
+        StatusDot.Fill = missingCount > 0 ? s_amberDot : s_emeraldDot;
+        TxtFooterHint.Text = resident.Enabled && missingCount > 0
+            ? $"{missingCount} 项未运行 · 点击补启"
+            : "左键唤窗 · 右键菜单";
 
         bool released = SystemTrayManager.IsTemporaryReleaseAllActive;
         TxtReleaseAll.Text = released ? "一键收回" : "临时全放";
+        IconReleasePath.Visibility = released ? Visibility.Collapsed : Visibility.Visible;
+        IconReclaimPath.Visibility = released ? Visibility.Visible : Visibility.Collapsed;
         BtnReleaseAll.IsEnabled = items.Any(i => i.IsRunning);
+        RefreshAllGhostButtonsVisual();
 
         int cols = items.Count > 12 ? 5 : 4;
-        _currentDipWidth = cols * 44 + (cols - 1) * 4 + 26;
+        _currentDipWidth = cols == 5 ? 264 : (missingCount > 0 ? 260 : 252);
         RootBorder.Width = _currentDipWidth;
 
         IconGrid.Children.Clear();
@@ -239,13 +382,13 @@ public sealed partial class SecondaryTrayFlyout : Window
 
         for (int c = 0; c < cols; c++)
         {
-            IconGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+            IconGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
         }
 
         int rows = Math.Max(1, (int)Math.Ceiling(items.Count / (double)cols));
         for (int r = 0; r < rows; r++)
         {
-            IconGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
+            IconGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(36) });
         }
 
         if (items.Count == 0)
@@ -258,7 +401,7 @@ public sealed partial class SecondaryTrayFlyout : Window
                 FontSize = 11.5,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112))
+                Foreground = ThemeManager.GetBrush("SecondaryTrayHintBrush", Color.FromArgb(255, 100, 116, 139))
             };
             Grid.SetColumnSpan(emptyTb, cols);
             IconGrid.Children.Add(emptyTb);
@@ -276,38 +419,40 @@ public sealed partial class SecondaryTrayFlyout : Window
 
     private Border BuildIconSlot(SecondaryTrayItem item)
     {
-        var hoverBg = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
         var card = new Border
         {
-            Width = 44,
-            Height = 44,
+            Width = 36,
+            Height = 36,
             CornerRadius = new CornerRadius(8),
             Background = s_transparentBrush,
-            Opacity = item.IsRunning ? 1.0 : 0.42
+            BorderThickness = new Thickness(1),
+            BorderBrush = s_transparentBrush
         };
 
-        var root = new Grid { Width = 44, Height = 44 };
+        var root = new Grid { Width = 34, Height = 34 };
+        FrameworkElement iconVisual;
+
         if (item.IconBgra != null && item.IconWidth > 0 && item.IconHeight > 0)
         {
             var img = new Image
             {
-                Width = 24,
-                Height = 24,
+                Width = 20,
+                Height = 20,
                 Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
             _ = AssignIconAsync(img, item);
-            root.Children.Add(img);
+            iconVisual = img;
         }
         else
         {
             string letter = string.IsNullOrWhiteSpace(item.DisplayName) ? "?" : item.DisplayName[..1].ToUpperInvariant();
-            root.Children.Add(new Border
+            iconVisual = new Border
             {
-                Width = 24,
-                Height = 24,
-                CornerRadius = new CornerRadius(6),
+                Width = 20,
+                Height = 20,
+                CornerRadius = new CornerRadius(5),
                 Background = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -316,43 +461,107 @@ public sealed partial class SecondaryTrayFlyout : Window
                     Text = letter,
                     FontFamily = new FontFamily("Microsoft YaHei"),
                     Language = "zh-CN",
-                    FontSize = 12,
+                    FontSize = 11,
                     FontWeight = FontWeights.Bold,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                     Foreground = ThemeManager.GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255))
                 }
-            });
+            };
         }
+
+        if (!item.IsRunning)
+        {
+            iconVisual.Opacity = 0.42;
+        }
+        root.Children.Add(iconVisual);
 
         if (!item.IsRunning || item.IsTemporarilyReleased)
         {
             root.Children.Add(new Border
             {
-                Width = 7,
-                Height = 7,
-                CornerRadius = new CornerRadius(4),
-                Background = s_amberDot,
+                Width = 5,
+                Height = 5,
+                CornerRadius = new CornerRadius(3),
+                Background = !item.IsRunning ? s_amberDot : s_emeraldDot,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, 5, 5)
+                Margin = new Thickness(0, 0, 3, 3)
             });
         }
 
         card.Child = root;
 
-        string tip = item.IsRunning
-            ? (string.IsNullOrWhiteSpace(item.Tooltip) || string.Equals(item.Tooltip, item.DisplayName, StringComparison.OrdinalIgnoreCase)
-                ? $"{item.DisplayName}\n左键打开 · 右键原版菜单 · 中键管理"
-                : $"{item.DisplayName}\n{item.Tooltip}\n左键打开 · 右键原版菜单 · 中键管理")
-            : $"{item.DisplayName}\n未运行 · 左键点击启动";
+        string tip;
+        if (!item.IsRunning)
+        {
+            tip = $"{item.DisplayName}（未运行 · 左键一键补启）";
+        }
+        else
+        {
+            string baseTip = $"{item.DisplayName} · 左键唤窗 / 右键菜单";
+            if (!string.IsNullOrWhiteSpace(item.Tooltip) &&
+                !string.Equals(item.Tooltip, item.DisplayName, StringComparison.OrdinalIgnoreCase))
+            {
+                baseTip += $"\n{item.Tooltip}";
+            }
+            if (item.IsTemporarilyReleased)
+            {
+                baseTip += "\n（已临时放回系统托盘）";
+            }
+            tip = baseTip;
+        }
         ToolTipService.SetToolTip(card, tip);
 
-        card.PointerEntered += (_, _) => card.Background = hoverBg;
-        card.PointerExited += (_, _) => card.Background = s_transparentBrush;
+        bool hovered = false;
+        card.PointerEntered += (_, _) =>
+        {
+            hovered = true;
+            card.Background = ThemeManager.GetBrush("SecondaryTraySlotHoverBgBrush", Color.FromArgb(0x12, 15, 23, 42));
+            card.BorderBrush = ThemeManager.GetBrush("SecondaryTraySlotHoverBorderBrush", Color.FromArgb(0x14, 15, 23, 42));
+            if (!item.IsRunning)
+            {
+                iconVisual.Opacity = 0.85;
+            }
+        };
+        card.PointerExited += (_, _) =>
+        {
+            hovered = false;
+            card.Background = s_transparentBrush;
+            card.BorderBrush = s_transparentBrush;
+            if (!item.IsRunning)
+            {
+                iconVisual.Opacity = 0.42;
+            }
+        };
+        card.PointerReleased += (_, _) =>
+        {
+            if (hovered)
+            {
+                card.Background = ThemeManager.GetBrush("SecondaryTraySlotHoverBgBrush", Color.FromArgb(0x12, 15, 23, 42));
+                card.BorderBrush = ThemeManager.GetBrush("SecondaryTraySlotHoverBorderBrush", Color.FromArgb(0x14, 15, 23, 42));
+            }
+            else
+            {
+                card.Background = s_transparentBrush;
+                card.BorderBrush = s_transparentBrush;
+            }
+        };
+        card.PointerCanceled += (_, _) =>
+        {
+            hovered = false;
+            card.Background = s_transparentBrush;
+            card.BorderBrush = s_transparentBrush;
+            if (!item.IsRunning)
+            {
+                iconVisual.Opacity = 0.42;
+            }
+        };
         card.PointerPressed += (_, e) =>
         {
             e.Handled = true;
+            card.Background = ThemeManager.GetBrush("SecondaryTraySlotPressedBgBrush", Color.FromArgb(0x1E, 15, 23, 42));
+
             var props = e.GetCurrentPoint(card).Properties;
             if (props.IsMiddleButtonPressed ||
                 (props.IsRightButtonPressed && NativeMethods.IsKeyDown(NativeMethods.VK_SHIFT)))
@@ -412,10 +621,10 @@ public sealed partial class SecondaryTrayFlyout : Window
             measuredDipH = RootBorder.DesiredSize.Height;
         }
         catch { }
-        if (measuredDipH < 100) measuredDipH = 160;
+        if (measuredDipH < 100) measuredDipH = 150;
 
         int physW = (int)Math.Round(_currentDipWidth * scale);
-        int physH = (int)Math.Round((measuredDipH + 2) * scale);
+        int physH = (int)Math.Round(measuredDipH * scale);
         int gap = (int)Math.Round(8 * scale);
 
         NativeMethods.POINT refPt = anchorRect.HasValue
@@ -434,7 +643,7 @@ public sealed partial class SecondaryTrayFlyout : Window
         }
 
         var (work, mon) = areaInfo.Value;
-        physH = Math.Min(physH, Math.Max(140, work.Height - gap * 2));
+        physH = Math.Min(physH, Math.Max(130, work.Height - gap * 2));
 
         int x = refPt.X - physW / 2;
         x = Math.Clamp(x, work.Left + gap, Math.Max(work.Left + gap, work.Right - physW - gap));

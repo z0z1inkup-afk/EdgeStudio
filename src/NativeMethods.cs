@@ -148,6 +148,11 @@ internal static class NativeMethods
     public const uint WM_SETTINGCHANGE = 0x001A;
     public const uint WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    public const int DWMWCP_DEFAULT = 0;
+    public const int DWMWCP_DONOTROUND = 1;
+    public const int DWMWCP_ROUND = 2;
+    public const int DWMWCP_ROUNDSMALL = 3;
     public const uint TME_LEAVE = 0x00000002;
     public const int IDC_HAND = 32649;
     public const int IDC_ARROW = 32512;
@@ -849,6 +854,20 @@ internal static class NativeMethods
         catch
         {
             // Ignore on unsupported/elevated windows
+        }
+    }
+
+    public static void SetWindowCornerPreference(IntPtr hwnd, int preference)
+    {
+        if (hwnd == IntPtr.Zero || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+            return;
+        try
+        {
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref preference, sizeof(int));
+        }
+        catch
+        {
+            // Ignore on unsupported configurations
         }
     }
 
