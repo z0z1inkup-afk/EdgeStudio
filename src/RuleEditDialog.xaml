@@ -239,6 +239,31 @@
                                 Toggled="OnMultiFormMemoryToggled" />
                         </Grid>
 
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                                <TextBlock
+                                    Text="兼容软件全局热键（隐藏时不休眠）"
+                                    FontSize="12.5"
+                                    TextWrapping="Wrap"
+                                    Foreground="{StaticResource InkPrimaryBrush}" />
+                                <TextBlock
+                                    Text="QQ 默认自动开启（支持 Ctrl+Alt+Z/A）；若热键全失效请检查管理员权限与快捷键冲突"
+                                    FontSize="11.5"
+                                    TextWrapping="Wrap"
+                                    Foreground="{StaticResource InkMutedBrush}" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                x:Name="TglKeepAliveHide"
+                                Grid.Column="1"
+                                OnContent=""
+                                OffContent=""
+                                MinWidth="0" />
+                        </Grid>
+
                         <Border Height="1" Background="{StaticResource SoftDividerBrush}" />
 
                         <Grid ColumnSpacing="12">
@@ -283,13 +308,13 @@
             </ScrollViewer>
 
             <!-- Tab 2: 书签外观 (独立启用策略 + 双栏左控右览) -->
-            <StackPanel x:Name="TabBookmark" Spacing="12" Visibility="Collapsed">
+            <StackPanel x:Name="TabBookmark" Spacing="8" Visibility="Collapsed">
                 <Border
                     Background="{StaticResource SubtleSurfaceBrush}"
                     BorderBrush="{StaticResource HairlineBorderBrush}"
                     BorderThickness="1"
                     CornerRadius="12"
-                    Padding="14,10">
+                    Padding="14,8">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />

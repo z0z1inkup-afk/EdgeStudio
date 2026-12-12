@@ -122,6 +122,10 @@ internal sealed class EdgeBookmarkManager : IDisposable
         public int DragPreviewY;
         public int DragPreviewW;
         public int DragPreviewH;
+        public bool IsShiftReordering;
+        public int ReorderPreviewX;
+        public int ReorderPreviewY;
+        public int ReorderTargetIndex = -1;
         public BookmarkStyleSettings? LastStyle;
     }
 
@@ -174,12 +178,14 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
     private readonly Dictionary<IntPtr, BookmarkEntry> _entries = [];
     private readonly Dictionary<(IntPtr MonitorHandle, DockEdge Edge), MiniDockEntry> _miniDocks = [];
+    private readonly Dictionary<(IntPtr MonitorHandle, DockEdge Edge), List<BookmarkRenderRequest>> _singleGroupOrder = [];
     private readonly Dictionary<IntPtr, long> _hoverSuspendedUntil = [];
     private readonly Queue<BookmarkInteractionEvent> _interactions = [];
     private readonly object _interactLock = new();
     private bool _contextMenuOpen;
     private bool _lastIsDark;
     private bool _lastIsBookmarkTopmost = true;
+    private LuminousDisplayMode _lastLuminousDisplayMode = LuminousDisplayMode.ExpandedList;
     private (byte R, byte G, byte B) _lastThemeAccent = (37, 99, 235);
     private IntPtr _contextMenuHwnd;
     private BookmarkContextMenuModel? _contextMenuModel;
@@ -261,7 +267,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
     {
         foreach (var entry in _entries.Values)
         {
-            if (entry.IsDragging)
+            if (entry.IsDragging || entry.IsShiftReordering)
                 return true;
             if (entry.AnimDurationMs > 0 && Math.Abs(entry.ExpandProgress - entry.AnimTargetProgress) > 0.005f)
                 return true;
@@ -320,7 +326,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
         var (snapW, snapH) = measureForEdge(nearestEdge, scale);
         bool snapHoriz = nearestEdge is DockEdge.Top or DockEdge.Bottom;
-        int edgeMargin = (int)Math.Round(8 * scale);
+        int edgeMargin = (int)Math.Round(12 * scale);
         int spanStart = (snapHoriz ? work.Left : work.Top) + edgeMargin;
         int spanEnd = (snapHoriz ? work.Right : work.Bottom) - edgeMargin;
         int len = snapHoriz ? snapW : snapH;
@@ -422,7 +428,9 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 return new IntPtr(NativeMethods.MA_NOACTIVATE);
 
             case NativeMethods.WM_SETCURSOR:
-                bool useMoveCursor = entry.IsDragging || NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) < 0;
+                bool useMoveCursor = entry.IsDragging || entry.IsShiftReordering ||
+                    NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) < 0 ||
+                    NativeMethods.GetKeyState(NativeMethods.VK_SHIFT) < 0;
                 IntPtr cursorH = NativeMethods.LoadCursorW(IntPtr.Zero, new IntPtr(useMoveCursor ? NativeMethods.IDC_SIZEALL : NativeMethods.IDC_HAND));
                 if (cursorH != IntPtr.Zero)
                 {
@@ -470,7 +478,13 @@ internal sealed class EdgeBookmarkManager : IDisposable
                         {
                             var style = entry.LastStyle ?? new BookmarkStyleSettings();
                             var renderer = BookmarkRendererFactory.Get(style.ShapeStyle);
-                            var (lw, lh) = renderer.MeasureIdleSize(new BookmarkRenderContext { DockEdge = e, Scale = sc, Style = style });
+                            var (lw, lh) = renderer.MeasureIdleSize(new BookmarkRenderContext
+                            {
+                                DockEdge = e,
+                                Scale = sc,
+                                Style = style,
+                                LuminousDisplayMode = _lastLuminousDisplayMode
+                            });
                             return (Math.Max(14, (int)Math.Round(lw * sc)), Math.Max(14, (int)Math.Round(lh * sc)));
                         });
 
@@ -496,10 +510,34 @@ internal sealed class EdgeBookmarkManager : IDisposable
                         entry.Y = res.Y;
                     }
                 }
+                else if (entry.IsShiftReordering)
+                {
+                    if ((NativeMethods.GetAsyncKeyState(0x1B) & 0x8000) != 0)
+                    {
+                        entry.IsShiftReordering = false;
+                        entry.IsPressedInside = false;
+                        entry.ReorderTargetIndex = -1;
+                        entry.LastRenderKey = "";
+                        NativeMethods.ReleaseCapture();
+                        return IntPtr.Zero;
+                    }
+
+                    NativeMethods.GetCursorPos(out var cur);
+                    bool horiz = entry.Edge is DockEdge.Top or DockEdge.Bottom;
+                    int len = horiz ? entry.Width : entry.Height;
+                    int maxPos = Math.Max(entry.SpanStart, entry.SpanEnd - len);
+                    int nextX = horiz ? Math.Clamp(cur.X - entry.DragAnchorX, entry.SpanStart, maxPos) : entry.X;
+                    int nextY = horiz ? entry.Y : Math.Clamp(cur.Y - entry.DragAnchorY, entry.SpanStart, maxPos);
+                    entry.ReorderPreviewX = nextX;
+                    entry.ReorderPreviewY = nextY;
+                    MoveBookmarkWindow(hWnd, nextX, nextY, entry.AppliedTopmost ?? _lastIsBookmarkTopmost);
+                    entry.X = nextX;
+                    entry.Y = nextY;
+                }
                 return IntPtr.Zero;
 
             case NativeMethods.WM_MOUSELEAVE:
-                if (!entry.IsDragging)
+                if (!entry.IsDragging && !entry.IsShiftReordering)
                 {
                     entry.IsHovered = false;
                     entry.IsPressedInside = false;
@@ -531,18 +569,36 @@ internal sealed class EdgeBookmarkManager : IDisposable
                     entry.LastRenderKey = "";
                     NativeMethods.SetCapture(hWnd);
                 }
+                else if (NativeMethods.GetKeyState(NativeMethods.VK_SHIFT) < 0 &&
+                         _lastLuminousDisplayMode == LuminousDisplayMode.ExpandedList)
+                {
+                    entry.IsShiftReordering = true;
+                    entry.IsDragging = false;
+                    entry.IsPressedInside = false;
+                    entry.DragAnchorX = Math.Clamp(entry.DragStartCursor.X - entry.X, 0, Math.Max(1, entry.Width));
+                    entry.DragAnchorY = Math.Clamp(entry.DragStartCursor.Y - entry.Y, 0, Math.Max(1, entry.Height));
+                    entry.ReorderPreviewX = entry.X;
+                    entry.ReorderPreviewY = entry.Y;
+                    entry.ReorderTargetIndex = -1;
+                    entry.LastRenderKey = "";
+                    NativeMethods.SetCapture(hWnd);
+                }
                 else
                 {
                     entry.IsPressedInside = true;
                     entry.IsDragging = false;
+                    entry.IsShiftReordering = false;
                 }
                 return IntPtr.Zero;
 
             case NativeMethods.WM_LBUTTONUP:
                 bool wasPressed = entry.IsPressedInside;
                 bool wasDragging = entry.IsDragging;
+                bool wasShiftReordering = entry.IsShiftReordering;
                 entry.IsPressedInside = false;
                 entry.IsDragging = false;
+                entry.IsShiftReordering = false;
+                entry.ReorderTargetIndex = -1;
                 if (wasDragging)
                 {
                     NativeMethods.ReleaseCapture();
@@ -554,7 +610,13 @@ internal sealed class EdgeBookmarkManager : IDisposable
                         {
                             var style = entry.LastStyle ?? new BookmarkStyleSettings();
                             var renderer = BookmarkRendererFactory.Get(style.ShapeStyle);
-                            var (lw, lh) = renderer.MeasureIdleSize(new BookmarkRenderContext { DockEdge = e, Scale = sc, Style = style });
+                            var (lw, lh) = renderer.MeasureIdleSize(new BookmarkRenderContext
+                            {
+                                DockEdge = e,
+                                Scale = sc,
+                                Style = style,
+                                LuminousDisplayMode = _lastLuminousDisplayMode
+                            });
                             return (Math.Max(14, (int)Math.Round(lw * sc)), Math.Max(14, (int)Math.Round(lh * sc)));
                         });
 
@@ -567,6 +629,40 @@ internal sealed class EdgeBookmarkManager : IDisposable
                         OffsetPercent: dropRes.NearestOffsetPercent,
                         MonitorHandle: dropRes.TargetMonitor,
                         Edge: dropRes.NearestEdge));
+                }
+                else if (wasShiftReordering)
+                {
+                    NativeMethods.ReleaseCapture();
+                    entry.LastRenderKey = "";
+                    if (_singleGroupOrder.TryGetValue((entry.MonitorHandle, entry.Edge), out var groupItems) && groupItems.Count > 1)
+                    {
+                        bool horiz = entry.Edge is DockEdge.Top or DockEdge.Bottom;
+                        var ordered = groupItems
+                            .Select((r, idx) =>
+                            {
+                                IntPtr k = ResolveSingleEntryKey(r);
+                                double center = idx * 1000.0;
+                                if (_entries.TryGetValue(k, out var ge))
+                                {
+                                    center = horiz ? (ge.X + ge.Width * 0.5) : (ge.Y + ge.Height * 0.5);
+                                }
+                                return (Req: r, Center: center, OrigIdx: idx);
+                            })
+                            .OrderBy(x => x.Center)
+                            .ThenBy(x => x.OrigIdx)
+                            .Select(x => x.Req.RuleId)
+                            .Where(id => !string.IsNullOrEmpty(id))
+                            .ToList();
+
+                        if (ordered.Count > 1)
+                        {
+                            EnqueueInteraction(new BookmarkInteractionEvent(
+                                BookmarkInteractionKind.MiniDockReorder,
+                                OrderedRuleIds: ordered,
+                                MonitorHandle: entry.MonitorHandle,
+                                Edge: entry.Edge));
+                        }
+                    }
                 }
                 else if (wasPressed && NativeMethods.GetClientRect(hWnd, out var rc))
                 {
@@ -586,6 +682,12 @@ internal sealed class EdgeBookmarkManager : IDisposable
                     entry.IsDragging = false;
                     entry.PreviewEdge = entry.OriginEdge;
                     entry.DragTempPercent = null;
+                    entry.LastRenderKey = "";
+                }
+                if (entry.IsShiftReordering)
+                {
+                    entry.IsShiftReordering = false;
+                    entry.ReorderTargetIndex = -1;
                     entry.LastRenderKey = "";
                 }
                 return IntPtr.Zero;
@@ -1558,6 +1660,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
         bool isBookmarkTopmost = true)
     {
         _lastIsBookmarkTopmost = isBookmarkTopmost;
+        _lastLuminousDisplayMode = bookmarkSettings.LuminousDisplayMode;
         if (isPaused || requests.Count == 0)
         {
             DestroyAll();
@@ -1592,6 +1695,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
         long nowTick = Environment.TickCount64;
 
         var singleWanted = new HashSet<IntPtr>();
+        var singleGroupsWanted = new HashSet<(IntPtr, DockEdge)>();
         var dockWanted = new HashSet<(IntPtr, DockEdge)>();
 
         var groups = visibleRequests.GroupBy(r => (r.MonitorHandle, r.Edge));
@@ -1613,6 +1717,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
             }
             if (singleItems.Count > 0)
             {
+                singleGroupsWanted.Add(group.Key);
                 foreach (var r in singleItems) singleWanted.Add(ResolveSingleEntryKey(r));
                 LayoutAndRenderSingleGroup(group.Key.MonitorHandle, group.Key.Edge, singleItems, isDark, themeAccent, bookmarkSettings, isBookmarkTopmost, nowTick);
             }
@@ -1620,6 +1725,9 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
         foreach (IntPtr h in _entries.Keys.Where(k => !singleWanted.Contains(k) && !_entries[k].IsDragging).ToList())
             RemoveEntry(h);
+
+        foreach (var k in _singleGroupOrder.Keys.Where(k => !singleGroupsWanted.Contains(k)).ToList())
+            _singleGroupOrder.Remove(k);
 
         foreach (var k in _miniDocks.Keys.Where(k => !dockWanted.Contains(k) && !_miniDocks[k].IsDraggingPosition).ToList())
             RemoveMiniDock(k);
@@ -1721,33 +1829,57 @@ internal sealed class EdgeBookmarkManager : IDisposable
         int ph = Math.Max(26, (int)Math.Round(lh * scale));
 
         bool horizontalEdge = edge is DockEdge.Top or DockEdge.Bottom;
-        int edgeMargin = (int)Math.Round(8 * scale);
-        int alignInset = (int)Math.Round(4 * scale);
+        int edgeMargin = (int)Math.Round(12 * scale);
         int spanStart = (horizontalEdge ? work.Left : work.Top) + edgeMargin;
         int spanEnd = (horizontalEdge ? work.Right : work.Bottom) - edgeMargin;
         dock.SpanStart = spanStart;
         dock.SpanEnd = spanEnd;
 
         int dockLen = horizontalEdge ? pw : ph;
-        int pos = baseStyle.Alignment switch
-        {
-            BookmarkAlignment.Start => Math.Clamp(spanStart + alignInset, spanStart, Math.Max(spanStart, spanEnd - dockLen)),
-            BookmarkAlignment.End => Math.Max(spanStart, spanEnd - dockLen - alignInset),
-            _ => spanStart + Math.Max(0, (spanEnd - spanStart - dockLen) / 2)
-        };
+        int pos;
         double? customPct = dock.DragTempPercent;
-        if (!customPct.HasValue && bookmarkSettings.MiniDockEdgeOffsets.TryGetValue(edge.ToString(), out double savedDockPct))
-        {
-            customPct = savedDockPct;
-        }
-        else if (!customPct.HasValue)
-        {
-            customPct = sortedItems.FirstOrDefault(r => r.EdgeOffsetPercent.HasValue)?.EdgeOffsetPercent;
-        }
         if (customPct.HasValue)
         {
             int avail = Math.Max(0, spanEnd - spanStart - dockLen);
             pos = spanStart + (int)Math.Round(avail * Math.Clamp(customPct.Value, 0.0, 1.0));
+        }
+        else if (bookmarkSettings.BookmarkAnchorMode != BookmarkAnchorMode.FreeFollow)
+        {
+            pos = bookmarkSettings.BookmarkAnchorMode switch
+            {
+                BookmarkAnchorMode.Start => Math.Clamp(spanStart, spanStart, Math.Max(spanStart, spanEnd - dockLen)),
+                BookmarkAnchorMode.End => Math.Max(spanStart, spanEnd - dockLen),
+                _ => spanStart + Math.Max(0, (spanEnd - spanStart - dockLen) / 2)
+            };
+        }
+        else
+        {
+            double? freePct = null;
+            if (bookmarkSettings.MiniDockEdgeOffsets.TryGetValue(edge.ToString(), out double savedDockPct))
+                freePct = savedDockPct;
+            else
+                freePct = sortedItems.FirstOrDefault(r => r.EdgeOffsetPercent.HasValue)?.EdgeOffsetPercent;
+
+            if (freePct.HasValue)
+            {
+                int avail = Math.Max(0, spanEnd - spanStart - dockLen);
+                pos = spanStart + (int)Math.Round(avail * Math.Clamp(freePct.Value, 0.0, 1.0));
+            }
+            else
+            {
+                var firstRect = sortedItems[0].WindowRect;
+                int winStart = horizontalEdge ? firstRect.Left : firstRect.Top;
+                int winLen = horizontalEdge ? firstRect.Width : firstRect.Height;
+                if (winLen >= 20)
+                {
+                    int naturalPos = winStart + (winLen - dockLen) / 2;
+                    pos = Math.Clamp(naturalPos, spanStart, Math.Max(spanStart, spanEnd - dockLen));
+                }
+                else
+                {
+                    pos = spanStart + Math.Max(0, (spanEnd - spanStart - dockLen) / 2);
+                }
+            }
         }
 
         int x = edge switch
@@ -1913,10 +2045,12 @@ internal sealed class EdgeBookmarkManager : IDisposable
         uint dpi = NativeMethods.GetMonitorDpi(monitorHandle);
         double scale = Math.Max(1.0, dpi / 96.0);
 
+        bool isExpandedList = bookmarkSettings.LuminousDisplayMode == LuminousDisplayMode.ExpandedList;
+        _singleGroupOrder[(monitorHandle, edge)] = items;
+
         bool horizontalEdge = edge is DockEdge.Top or DockEdge.Bottom;
-        int edgeMargin = (int)Math.Round(8 * scale);
-        int itemGap = (int)Math.Round(8 * scale);
-        int alignInset = (int)Math.Round(4 * scale);
+        int edgeMargin = (int)Math.Round(12 * scale);
+        int itemGap = (int)Math.Round(6 * scale);
 
         int spanStart = (horizontalEdge ? work.Left : work.Top) + edgeMargin;
         int spanEnd = (horizontalEdge ? work.Right : work.Bottom) - edgeMargin;
@@ -1943,14 +2077,13 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 bool hovered = existing.IsHovered;
                 targetProg = hovered ? 1f : 0f;
                 hoverGlow = hovered ? 1f : 0f;
-                opacityPct = hovered ? req.Style.HoverOpacityPercent : req.Style.IdleOpacityPercent;
 
                 if (Math.Abs(existing.AnimTargetProgress - targetProg) > 0.01f)
                 {
                     existing.AnimStartProgress = existing.ExpandProgress;
                     existing.AnimTargetProgress = targetProg;
                     existing.AnimStartTick = nowTick;
-                    existing.AnimDurationMs = hovered ? 160 : 120;
+                    existing.AnimDurationMs = hovered ? (isExpandedList ? 140 : 160) : 120;
                 }
 
                 if (existing.AnimDurationMs > 0)
@@ -1964,6 +2097,10 @@ internal sealed class EdgeBookmarkManager : IDisposable
                         existing.AnimDurationMs = 0;
                     }
                 }
+
+                opacityPct = isExpandedList
+                    ? Math.Clamp((int)Math.Round(req.Style.IdleOpacityPercent + (100 - req.Style.IdleOpacityPercent) * existing.ExpandProgress), 25, 100)
+                    : (hovered ? req.Style.HoverOpacityPercent : req.Style.IdleOpacityPercent);
             }
 
             float curProg = existing?.ExpandProgress ?? 0f;
@@ -1972,6 +2109,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 DockEdge = edge,
                 Scale = scale,
                 Style = req.Style,
+                LuminousDisplayMode = bookmarkSettings.LuminousDisplayMode,
                 Title = req.AppName,
                 Visual = visual,
                 ThemeAccent = themeAccent,
@@ -1982,7 +2120,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 HasUnreadPulse = req.HasUnreadPulse,
                 UnreadPulseIntensity = unreadInt,
                 OpacityPercent = opacityPct,
-                IsDraggingPosition = existing?.IsDragging ?? false
+                IsDraggingPosition = existing != null && (existing.IsDragging || existing.IsShiftReordering)
             };
 
             var renderer = BookmarkRendererFactory.Get(req.Style.ShapeStyle);
@@ -1994,36 +2132,129 @@ internal sealed class EdgeBookmarkManager : IDisposable
             int pw = Math.Max(14, (int)Math.Round(lw * scale));
             int ph = Math.Max(14, (int)Math.Round(lh * scale));
 
-            int len = horizontalEdge ? pw : ph;
-            int desired;
-            if (req.EdgeOffsetPercent.HasValue)
-            {
-                int avail = Math.Max(0, spanEnd - spanStart - len);
-                desired = spanStart + (int)Math.Round(avail * Math.Clamp(req.EdgeOffsetPercent.Value, 0.0, 1.0));
-            }
-            else
-            {
-                int winStart = horizontalEdge ? req.WindowRect.Left : req.WindowRect.Top;
-                int winLen = horizontalEdge ? req.WindowRect.Width : req.WindowRect.Height;
-                desired = ComputeDesiredAxisPosition(winStart, winLen, len, req.Style.Alignment, spanStart, spanEnd, alignInset);
-            }
-
-            rawLayouts.Add((req, existing, renderer, ctx, pw, ph, desired, curProg, hoverGlow));
+            rawLayouts.Add((req, existing, renderer, ctx, pw, ph, 0, curProg, hoverGlow));
         }
 
-        rawLayouts.Sort((a, b) =>
-        {
-            int cmp = a.Desired.CompareTo(b.Desired);
-            if (cmp != 0) return cmp;
-            return a.Req.TargetHwnd.ToInt64().CompareTo(b.Req.TargetHwnd.ToInt64());
-        });
+        int count = rawLayouts.Count;
+        int availAxis = Math.Max(40, spanEnd - spanStart);
+        int effectiveGap = itemGap;
+        int sumAxis = 0;
+        for (int i = 0; i < count; i++)
+            sumAxis += horizontalEdge ? rawLayouts[i].W : rawLayouts[i].H;
 
-        var packedSpecs = new (int Desired, int Length)[rawLayouts.Count];
-        for (int i = 0; i < rawLayouts.Count; i++)
+        if (isExpandedList && count > 1 && sumAxis + effectiveGap * (count - 1) > availAxis)
         {
-            packedSpecs[i] = (rawLayouts[i].Desired, horizontalEdge ? rawLayouts[i].W : rawLayouts[i].H);
+            int minAxisFloor = Math.Max(16, (int)Math.Round((horizontalEdge ? 36 : 22) * scale));
+            int minGap = Math.Max(2, (int)Math.Round(2 * scale));
+            int maxTotalGap = Math.Max(0, availAxis - count * minAxisFloor);
+            effectiveGap = Math.Clamp(maxTotalGap / (count - 1), minGap, itemGap);
+
+            int budget = Math.Max(count * 16, availAxis - effectiveGap * (count - 1));
+            if (sumAxis > budget && sumAxis > 0)
+            {
+                double ratio = (double)budget / sumAxis;
+                sumAxis = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    var item = rawLayouts[i];
+                    int curAxis = horizontalEdge ? item.W : item.H;
+                    int nextAxis = Math.Max(minAxisFloor, (int)Math.Floor(curAxis * ratio));
+                    if (horizontalEdge)
+                        rawLayouts[i] = item with { W = nextAxis };
+                    else
+                        rawLayouts[i] = item with { H = nextAxis };
+                    sumAxis += nextAxis;
+                }
+
+                // 兜底微调防止极多书签时溢出
+                int idx = count - 1;
+                while (sumAxis > budget && idx >= 0)
+                {
+                    var item = rawLayouts[idx];
+                    int curAxis = horizontalEdge ? item.W : item.H;
+                    int reduce = Math.Min(curAxis - 16, sumAxis - budget);
+                    if (reduce > 0)
+                    {
+                        if (horizontalEdge)
+                            rawLayouts[idx] = item with { W = curAxis - reduce };
+                        else
+                            rawLayouts[idx] = item with { H = curAxis - reduce };
+                        sumAxis -= reduce;
+                    }
+                    idx--;
+                }
+            }
         }
-        int[] positions = PackAxisPositions(packedSpecs, spanStart, spanEnd, itemGap);
+
+        int[] positions;
+        if (bookmarkSettings.BookmarkAnchorMode != BookmarkAnchorMode.FreeFollow)
+        {
+            int groupLen = sumAxis + effectiveGap * Math.Max(0, count - 1);
+            int groupStart = bookmarkSettings.BookmarkAnchorMode switch
+            {
+                BookmarkAnchorMode.Start => Math.Clamp(spanStart, spanStart, Math.Max(spanStart, spanEnd - groupLen)),
+                BookmarkAnchorMode.End => Math.Max(spanStart, spanEnd - groupLen),
+                _ => spanStart + Math.Max(0, (availAxis - groupLen) / 2)
+            };
+
+            positions = new int[count];
+            int cursorPos = groupStart;
+            for (int i = 0; i < count; i++)
+            {
+                positions[i] = cursorPos;
+                cursorPos += (horizontalEdge ? rawLayouts[i].W : rawLayouts[i].H) + effectiveGap;
+            }
+        }
+        else
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var item = rawLayouts[i];
+                var req = item.Req;
+                int len = horizontalEdge ? item.W : item.H;
+                int desired;
+                if (req.EdgeOffsetPercent.HasValue)
+                {
+                    int avail = Math.Max(0, spanEnd - spanStart - len);
+                    desired = spanStart + (int)Math.Round(avail * Math.Clamp(req.EdgeOffsetPercent.Value, 0.0, 1.0));
+                }
+                else
+                {
+                    int winStart = horizontalEdge ? req.WindowRect.Left : req.WindowRect.Top;
+                    int winLen = horizontalEdge ? req.WindowRect.Width : req.WindowRect.Height;
+                    if (winLen >= 20)
+                    {
+                        int naturalPos = winStart + (winLen - len) / 2;
+                        desired = Math.Clamp(naturalPos, spanStart, Math.Max(spanStart, spanEnd - len));
+                    }
+                    else
+                    {
+                        desired = spanStart + Math.Max(0, (spanEnd - spanStart - len) / 2);
+                    }
+                }
+                rawLayouts[i] = item with { Desired = desired };
+            }
+
+            rawLayouts.Sort((a, b) =>
+            {
+                int cmp = a.Desired.CompareTo(b.Desired);
+                if (cmp != 0) return cmp;
+                int oa = a.Req.MiniDockSlotOrder ?? int.MaxValue;
+                int ob = b.Req.MiniDockSlotOrder ?? int.MaxValue;
+                cmp = oa.CompareTo(ob);
+                if (cmp != 0) return cmp;
+                cmp = a.Req.RuleOrder.CompareTo(b.Req.RuleOrder);
+                if (cmp != 0) return cmp;
+                return a.Req.TargetHwnd.ToInt64().CompareTo(b.Req.TargetHwnd.ToInt64());
+            });
+
+            var packedSpecs = new (int Desired, int Length)[count];
+            for (int i = 0; i < count; i++)
+            {
+                packedSpecs[i] = (rawLayouts[i].Desired, horizontalEdge ? rawLayouts[i].W : rawLayouts[i].H);
+            }
+            positions = PackAxisPositions(packedSpecs, spanStart, spanEnd, effectiveGap);
+        }
 
         for (int i = 0; i < rawLayouts.Count; i++)
         {
@@ -2096,7 +2327,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
         int targetH = entry.IsDragging ? entry.DragPreviewH : height;
 
         string renderKey = string.Join('|',
-            req.AppName, ctx.DockEdge, req.Style.ShapeStyle, req.Style.ColorAccentMode,
+            req.AppName, ctx.DockEdge, req.Style.ShapeStyle, ctx.LuminousDisplayMode, req.Style.ColorAccentMode,
             req.Style.ShowIcon, req.Style.ShowName, req.Style.FontSize, req.Style.Alignment,
             req.Style.ColorMode, req.Style.ColorScope, req.Style.CustomColorHex, ctx.ThemeAccent,
             targetW, targetH, Math.Round(ctx.Scale, 2), ctx.IsDarkTheme,
@@ -2105,12 +2336,13 @@ internal sealed class EdgeBookmarkManager : IDisposable
             ctx.IsDraggingPosition, ctx.Visual != null);
 
         bool needRedraw = entry.LastRenderKey != renderKey;
-        bool needMove = !entry.IsDragging && (entry.X != x || entry.Y != y || entry.Width != targetW || entry.Height != targetH);
+        bool needMove = !entry.IsDragging && !entry.IsShiftReordering &&
+                        (entry.X != x || entry.Y != y || entry.Width != targetW || entry.Height != targetH);
 
         if (needRedraw)
         {
-            int rx = entry.IsDragging ? entry.DragPreviewX : x;
-            int ry = entry.IsDragging ? entry.DragPreviewY : y;
+            int rx = entry.IsDragging ? entry.DragPreviewX : (entry.IsShiftReordering ? entry.ReorderPreviewX : x);
+            int ry = entry.IsDragging ? entry.DragPreviewY : (entry.IsShiftReordering ? entry.ReorderPreviewY : y);
             RenderViaRenderer(entry.BookmarkHwnd, rx, ry, targetW, targetH, renderer, ctx, expandProgress, hoverGlow);
             entry.X = rx;
             entry.Y = ry;
@@ -2456,6 +2688,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
             }
         }
         _miniDocks.Clear();
+        _singleGroupOrder.Clear();
         _hoverSuspendedUntil.Clear();
     }
 
@@ -2513,6 +2746,59 @@ internal sealed class EdgeBookmarkManager : IDisposable
         return result;
     }
 
+    public bool TryGetBookmarkAnchorRect(IntPtr targetHwnd, string? ruleId, out NativeMethods.RECT bookmarkRect)
+    {
+        bookmarkRect = default;
+        if (targetHwnd != IntPtr.Zero && _entries.TryGetValue(targetHwnd, out var exact) && exact.Width > 0 && exact.Height > 0)
+        {
+            bookmarkRect = new NativeMethods.RECT
+            {
+                Left = exact.X,
+                Top = exact.Y,
+                Right = exact.X + exact.Width,
+                Bottom = exact.Y + exact.Height
+            };
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ruleId))
+        {
+            foreach (var e in _entries.Values)
+            {
+                if (string.Equals(e.RuleId, ruleId, StringComparison.OrdinalIgnoreCase) && e.Width > 0 && e.Height > 0)
+                {
+                    bookmarkRect = new NativeMethods.RECT
+                    {
+                        Left = e.X,
+                        Top = e.Y,
+                        Right = e.X + e.Width,
+                        Bottom = e.Y + e.Height
+                    };
+                    return true;
+                }
+            }
+        }
+
+        foreach (var dock in _miniDocks.Values)
+        {
+            if (dock.CurrentSlots.Count == 0 || dock.Width <= 0 || dock.Height <= 0)
+                continue;
+            for (int i = 0; i < dock.CurrentSlots.Count; i++)
+            {
+                var slot = dock.CurrentSlots[i];
+                bool match = (targetHwnd != IntPtr.Zero && slot.TargetHwnd == targetHwnd) ||
+                             (!string.IsNullOrWhiteSpace(ruleId) && string.Equals(slot.RuleId, ruleId, StringComparison.OrdinalIgnoreCase));
+                if (match)
+                {
+                    bookmarkRect = GetMiniDockSlotRect(dock, i);
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     public bool TryGetHoveredHiddenBookmark(NativeMethods.POINT cursor, out BookmarkHoverSnapshot? snapshot)
     {
         snapshot = null;
@@ -2525,7 +2811,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
         foreach (var entry in _entries.Values)
         {
-            if (!entry.IsShown || entry.SlotState != BookmarkSlotState.Hidden || entry.IsDragging || entry.IsPressedInside)
+            if (!entry.IsShown || entry.SlotState != BookmarkSlotState.Hidden || entry.IsDragging || entry.IsShiftReordering || entry.IsPressedInside)
                 continue;
 
             var bounds = new NativeMethods.RECT

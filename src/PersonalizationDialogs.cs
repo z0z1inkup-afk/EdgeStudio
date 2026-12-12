@@ -411,7 +411,7 @@ public static class PersonalizationDialogs
         dlg.PrimaryButtonText = "保存并应用";
         dlg.SecondaryButtonText = "重置默认";
         dlg.CloseButtonText = "取消";
-        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 760, minWidth: 720, maxWidth: 820, maxHeight: 660);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 760, minWidth: 720, maxWidth: 820, maxHeight: 680);
         ThemeManager.ApplyToDialog(dlg, config.Personalization);
 
         var root = new StackPanel { Width = 720, Spacing = 14 };
@@ -431,7 +431,6 @@ public static class PersonalizationDialogs
             rightControl: tabBar.Root));
 
         bool initialTopmost = config.Bookmark.IsBookmarkTopmost;
-        var initialAlignment = config.Bookmark.DefaultStyle.Alignment;
         bool resetClicked = false;
         var styleEditor = new BookmarkStyleEditorControl(
             config.Bookmark.DefaultStyle,
@@ -439,7 +438,9 @@ public static class PersonalizationDialogs
             previewAppName: "微信 (Weixin)",
             sampleAppColor: (7, 193, 96),
             initialIsTopmost: initialTopmost,
-            detachPanelsForHost: true);
+            detachPanelsForHost: true,
+            initialLuminousDisplayMode: config.Bookmark.LuminousDisplayMode,
+            initialAnchorMode: config.Bookmark.BookmarkAnchorMode);
 
         // ── Tab 1：书签外观（左侧 440px 控制区）──
         var tabAppearanceLeft = styleEditor.LeftPanel;
@@ -713,7 +714,7 @@ public static class PersonalizationDialogs
             tglHoverMedia.IsOn = defGlobal.EnableHoverMediaWidget;
             tglDesktopLyric.IsOn = defGlobal.EnableDesktopLyrics;
             tglLyricLock.IsOn = defGlobal.DesktopLyricsLocked;
-            styleEditor.ApplyStyle(defGlobal.DefaultStyle);
+            styleEditor.ApplyStyle(defGlobal.DefaultStyle, defGlobal.LuminousDisplayMode, defGlobal.BookmarkAnchorMode);
             styleEditor.SetTopmostPreview(defGlobal.IsBookmarkTopmost);
             onTopmostPreviewChanged?.Invoke(defGlobal.IsBookmarkTopmost);
         };
@@ -725,7 +726,7 @@ public static class PersonalizationDialogs
             return false;
 
         var builtStyle = styleEditor.BuildStyle();
-        if (builtStyle.Alignment != initialAlignment || resetClicked)
+        if (resetClicked)
         {
             config.Bookmark.MiniDockEdgeOffsets.Clear();
             foreach (var r in config.Targets)
@@ -754,6 +755,8 @@ public static class PersonalizationDialogs
             config.Bookmark.DesktopLyricsY = null;
         }
         config.Bookmark.DefaultStyle = builtStyle;
+        config.Bookmark.LuminousDisplayMode = styleEditor.SelectedLuminousDisplayMode;
+        config.Bookmark.BookmarkAnchorMode = styleEditor.SelectedAnchorMode;
         config.Bookmark.Normalize();
         return true;
     }
@@ -775,11 +778,19 @@ public sealed class BookmarkStyleEditorControl
     private readonly PersonalizationSettings _personalization;
     private readonly string _previewAppName;
     private readonly (byte R, byte G, byte B) _sampleAppColor;
+    private readonly bool _isGlobalMode;
 
     private readonly StackPanel _leftControlsRoot;
     private readonly List<(BookmarkShapeStyle Shape, Border Card, Border ThumbHost, TextBlock Title)> _shapeCards = [];
+    private readonly Grid _accentAndModeRow;
+    private readonly ColumnDefinition _luminousModeCol;
+    private readonly FrameworkElement _accentHeader;
+    private readonly FrameworkElement _accentHeaderCompact;
+    private readonly StackPanel _luminousModeGroup;
     private readonly SegmentedControlHost _segAccentMode;
+    private readonly SegmentedControlHost _segLuminousMode;
     private readonly SegmentedControlHost _segContent;
+    private readonly SegmentedControlHost _segAnchorMode;
     private readonly SegmentedControlHost _segAlignment;
     private readonly Slider _sldIdleOpacity;
 
@@ -792,12 +803,18 @@ public sealed class BookmarkStyleEditorControl
     private readonly Border _previewMiniDockBorder;
     private readonly StackPanel _previewMiniDockSlotsPanel;
     private readonly List<(Border Row, Border Bar, Border Icon, TextBlock Label, Color AppColor, string AppName)> _previewMiniDockSlots = [];
+    private readonly StackPanel _previewExpandedListPanel;
+    private readonly List<(Border Tag, Border Bar, Border Icon, TextBlock Label, Color AppColor, string AppName)> _previewExpandedTags = [];
     private readonly TextBlock _pillSizeText;
     private readonly TextBlock _pillStateText;
 
     private bool _isTopmostPreview;
     private bool _isPreviewHovered;
+    private int _hoveredExpandedTagIndex = -1;
     private int _wallpaperPresetIndex;
+
+    public LuminousDisplayMode SelectedLuminousDisplayMode { get; private set; }
+    public BookmarkAnchorMode SelectedAnchorMode { get; private set; }
 
     public BookmarkStyleEditorControl(
         BookmarkStyleSettings initialStyle,
@@ -805,10 +822,20 @@ public sealed class BookmarkStyleEditorControl
         string previewAppName,
         (byte R, byte G, byte B) sampleAppColor,
         bool initialIsTopmost = true,
-        bool detachPanelsForHost = false)
+        bool detachPanelsForHost = false,
+        LuminousDisplayMode initialLuminousDisplayMode = LuminousDisplayMode.ExpandedList,
+        BookmarkAnchorMode initialAnchorMode = BookmarkAnchorMode.FreeFollow,
+        bool isGlobalMode = true)
     {
         _draft = initialStyle.Clone();
         _draft.Normalize();
+        _isGlobalMode = isGlobalMode;
+        SelectedLuminousDisplayMode = Enum.IsDefined(typeof(LuminousDisplayMode), initialLuminousDisplayMode)
+            ? initialLuminousDisplayMode
+            : LuminousDisplayMode.ExpandedList;
+        SelectedAnchorMode = Enum.IsDefined(typeof(BookmarkAnchorMode), initialAnchorMode)
+            ? initialAnchorMode
+            : BookmarkAnchorMode.FreeFollow;
         _personalization = personalization;
         _previewAppName = previewAppName;
         _sampleAppColor = sampleAppColor;
@@ -819,7 +846,7 @@ public sealed class BookmarkStyleEditorControl
         RootElement.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(260) });
 
         // ── 左侧控制区（3 组清晰模块，一屏零滚动）──
-        _leftControlsRoot = new StackPanel { Spacing = 12, Padding = new Thickness(0, 0, 2, 2) };
+        _leftControlsRoot = new StackPanel { Spacing = 8, Padding = new Thickness(0, 0, 2, 2) };
 
         // 1. 2 列双形态大卡片（紧凑堆叠胶囊簇 [推荐] | 极简光丝磁针）
         var shapeGrid = new Grid { ColumnSpacing = 10 };
@@ -829,7 +856,7 @@ public sealed class BookmarkStyleEditorControl
         var shapeDefs = new (BookmarkShapeStyle Shape, string Name, string Desc, bool Recommended)[]
         {
             (BookmarkShapeStyle.MiniDock, "紧凑堆叠胶囊簇", "统一胶囊底座 · 滚轮切窗", true),
-            (BookmarkShapeStyle.LuminousThread, "极简光丝磁针", "3px 微光零遮挡 · 悬停展开", false)
+            (BookmarkShapeStyle.LuminousThread, "极简光丝磁针", "常驻彩色标签 · 可切 3px 光丝", false)
         };
 
         for (int i = 0; i < shapeDefs.Length; i++)
@@ -891,13 +918,14 @@ public sealed class BookmarkStyleEditorControl
             var card = new Border
             {
                 CornerRadius = new CornerRadius(SettingsUiKit.CardCornerRadius),
-                Padding = new Thickness(10, 10, 10, 10),
+                Padding = new Thickness(10, 8, 10, 8),
                 Child = row
             };
             card.PointerPressed += (_, _) =>
             {
                 _draft.ShapeStyle = shape;
                 UpdateShapeCardStates();
+                UpdateVisualModeVisibility();
                 UpdatePreview();
             };
 
@@ -907,17 +935,40 @@ public sealed class BookmarkStyleEditorControl
         }
         _leftControlsRoot.Children.Add(shapeGrid);
 
-        // 2. 视觉风格卡片：配色质感 + 显示内容（分行舒展排布）
-        var visualBody = new StackPanel { Spacing = 10 };
+        // 2. 视觉风格卡片：配色质感 (+ 静默形态并排零增高) + 显示内容
+        var visualBody = new StackPanel { Spacing = 8 };
+
+        _accentAndModeRow = new Grid { ColumnSpacing = 0 };
+        _accentAndModeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _luminousModeCol = new ColumnDefinition { Width = new GridLength(0) };
+        _accentAndModeRow.ColumnDefinitions.Add(_luminousModeCol);
 
         var accentGroup = new StackPanel { Spacing = 5 };
-        accentGroup.Children.Add(SettingsUiKit.CreateFieldLabel("配色质感", "应用主色智能取色"));
+        _accentHeader = SettingsUiKit.CreateFieldLabel("配色质感", "应用主色智能取色");
+        _accentHeaderCompact = SettingsUiKit.CreateFieldLabel("配色质感");
+        var accentHeaderHost = new Grid();
+        accentHeaderHost.Children.Add(_accentHeader);
+        accentHeaderHost.Children.Add(_accentHeaderCompact);
+        accentGroup.Children.Add(accentHeaderHost);
         _segAccentMode = new SegmentedControlHost(
             [new SegmentedOption("磨砂点缀"), new SegmentedOption("纯色醒目")],
             initialIndex: _draft.ColorAccentMode == BookmarkColorAccentMode.SolidFill ? 1 : 0,
             compact: true);
         accentGroup.Children.Add(_segAccentMode.Root);
-        visualBody.Children.Add(accentGroup);
+        Grid.SetColumn(accentGroup, 0);
+        _accentAndModeRow.Children.Add(accentGroup);
+
+        _luminousModeGroup = new StackPanel { Spacing = 5, Visibility = Visibility.Collapsed };
+        _luminousModeGroup.Children.Add(SettingsUiKit.CreateFieldLabel("静默形态"));
+        _segLuminousMode = new SegmentedControlHost(
+            [new SegmentedOption("常驻罗列"), new SegmentedOption("贴边微露")],
+            initialIndex: SelectedLuminousDisplayMode == LuminousDisplayMode.EdgeSliver ? 1 : 0,
+            compact: true);
+        _luminousModeGroup.Children.Add(_segLuminousMode.Root);
+        Grid.SetColumn(_luminousModeGroup, 1);
+        _accentAndModeRow.Children.Add(_luminousModeGroup);
+
+        visualBody.Children.Add(_accentAndModeRow);
 
         var contentGroup = new StackPanel { Spacing = 5 };
         contentGroup.Children.Add(SettingsUiKit.CreateFieldLabel("显示内容", "胶囊底座与展开态同步"));
@@ -934,10 +985,10 @@ public sealed class BookmarkStyleEditorControl
         contentGroup.Children.Add(_segContent.Root);
         visualBody.Children.Add(contentGroup);
 
-        _leftControlsRoot.Children.Add(SettingsUiKit.CreateCard("视觉风格", visualBody, new Thickness(14, 12, 14, 12)));
+        _leftControlsRoot.Children.Add(SettingsUiKit.CreateCard("视觉风格", visualBody, new Thickness(14, 10, 14, 10)));
 
-        // 3. 透明度与位置卡片：静默透明度 (25%–100%) + 停靠对齐 3 格矢量图标
-        var paramCardBody = new StackPanel { Spacing = 10 };
+        // 3. 透明度与位置卡片：静默透明度 + 书签悬停位置 + 窗口展开对齐
+        var paramCardBody = new StackPanel { Spacing = 7 };
         var (idleRow, sldIdle, _, _) = SettingsUiKit.CreateSliderRow(
             "静默透明度", "悬停书签时自动提亮至清晰状态", 25, 100, 1,
             Math.Clamp(_draft.IdleOpacityPercent, 25, 100),
@@ -945,8 +996,31 @@ public sealed class BookmarkStyleEditorControl
         _sldIdleOpacity = sldIdle;
         paramCardBody.Children.Add(idleRow);
 
-        var alignStack = new StackPanel { Spacing = 5 };
-        alignStack.Children.Add(SettingsUiKit.CreateFieldLabel("停靠对齐位置", "左右上中下 · 上下左中右"));
+        var anchorStack = new StackPanel { Spacing = 4 };
+        anchorStack.Children.Add(SettingsUiKit.CreateFieldLabel("书签悬停位置", "Ctrl+左键可拖至边缘任意位置"));
+        _segAnchorMode = new SegmentedControlHost(
+            [
+                new SegmentedOption("自由定位"),
+                new SegmentedOption("左 / 顶端"),
+                new SegmentedOption("居中"),
+                new SegmentedOption("右 / 底端")
+            ],
+            initialIndex: SelectedAnchorMode switch
+            {
+                BookmarkAnchorMode.Start => 1,
+                BookmarkAnchorMode.Center => 2,
+                BookmarkAnchorMode.End => 3,
+                _ => 0
+            },
+            compact: true);
+        anchorStack.Children.Add(_segAnchorMode.Root);
+        if (_isGlobalMode)
+        {
+            paramCardBody.Children.Add(anchorStack);
+        }
+
+        var alignStack = new StackPanel { Spacing = 4 };
+        alignStack.Children.Add(SettingsUiKit.CreateFieldLabel("窗口展开对齐", "窗口相对书签的展开方向"));
         _segAlignment = new SegmentedControlHost(
             [
                 new SegmentedOption("左 / 顶端", sel => SettingsUiKit.CreateAlignmentIcon(BookmarkAlignment.Start, sel)),
@@ -958,12 +1032,12 @@ public sealed class BookmarkStyleEditorControl
         alignStack.Children.Add(_segAlignment.Root);
         paramCardBody.Children.Add(alignStack);
 
-        _leftControlsRoot.Children.Add(SettingsUiKit.CreateCard("透明度与位置", paramCardBody, new Thickness(14, 12, 14, 12)));
+        _leftControlsRoot.Children.Add(SettingsUiKit.CreateCard("透明度与位置", paramCardBody, new Thickness(14, 10, 14, 10)));
 
         LeftPanel = _leftControlsRoot;
 
         // ── 右侧 260px「实时桌面边缘模拟舞台」──
-        var stageCanvas = new Grid { Height = 248 };
+        var stageCanvas = new Grid { Height = 264 };
 
         // 顶部 3 枚壁纸底色切换圆点（浅色办公 / 深色夜间 / 高饱和壁纸）
         var wallpaperDots = new StackPanel
@@ -1016,10 +1090,10 @@ public sealed class BookmarkStyleEditorControl
         _mockWindowBox = new Border
         {
             Width = 140,
-            Height = 170,
-            Margin = new Thickness(12, 34, 26, 20),
+            Height = 92,
+            Margin = new Thickness(12, 48, 24, 0),
             HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(12, 10, 12, 10),
@@ -1048,23 +1122,52 @@ public sealed class BookmarkStyleEditorControl
 
         (_previewChipBox, _previewChipBar, _previewChipIcon, _previewChipText) = BuildInteractivePreviewChip(previewAppName);
         _previewChipBox.HorizontalAlignment = HorizontalAlignment.Right;
-        _previewChipBox.Margin = new Thickness(0, 16, 2, 16);
+        _previewChipBox.VerticalAlignment = VerticalAlignment.Top;
+        _previewChipBox.Margin = new Thickness(0, 48, 2, 0);
         _previewChipBox.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
         _previewChipBox.PointerEntered += (_, _) => { _isPreviewHovered = true; UpdatePreviewVisualsOnly(); };
         _previewChipBox.PointerExited += (_, _) => { _isPreviewHovered = false; UpdatePreviewVisualsOnly(); };
 
         (_previewMiniDockBorder, _previewMiniDockSlotsPanel, _previewMiniDockSlots) = BuildMiniDockPreviewControl(previewAppName, sampleAppColor);
         _previewMiniDockBorder.HorizontalAlignment = HorizontalAlignment.Right;
-        _previewMiniDockBorder.Margin = new Thickness(0, 16, 2, 16);
+        _previewMiniDockBorder.VerticalAlignment = VerticalAlignment.Top;
+        _previewMiniDockBorder.Margin = new Thickness(0, 48, 2, 0);
         _previewMiniDockBorder.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
         _previewMiniDockBorder.PointerEntered += (_, _) => { _isPreviewHovered = true; UpdatePreviewVisualsOnly(); };
         _previewMiniDockBorder.PointerExited += (_, _) => { _isPreviewHovered = false; UpdatePreviewVisualsOnly(); };
+
+        (_previewExpandedListPanel, _previewExpandedTags) = BuildExpandedListPreviewControl(previewAppName, sampleAppColor);
+        _previewExpandedListPanel.HorizontalAlignment = HorizontalAlignment.Right;
+        _previewExpandedListPanel.VerticalAlignment = VerticalAlignment.Top;
+        _previewExpandedListPanel.Margin = new Thickness(0, 48, 2, 0);
+        for (int i = 0; i < _previewExpandedTags.Count; i++)
+        {
+            int tagIdx = i;
+            var tagBorder = _previewExpandedTags[i].Tag;
+            tagBorder.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) };
+            tagBorder.PointerEntered += (_, _) =>
+            {
+                _hoveredExpandedTagIndex = tagIdx;
+                _isPreviewHovered = true;
+                UpdatePreviewVisualsOnly();
+            };
+            tagBorder.PointerExited += (_, _) =>
+            {
+                if (_hoveredExpandedTagIndex == tagIdx)
+                {
+                    _hoveredExpandedTagIndex = -1;
+                    _isPreviewHovered = false;
+                    UpdatePreviewVisualsOnly();
+                }
+            };
+        }
 
         stageCanvas.Children.Add(wallpaperDots);
         stageCanvas.Children.Add(edgeGuide);
         stageCanvas.Children.Add(_mockWindowBox);
         stageCanvas.Children.Add(_previewChipBox);
         stageCanvas.Children.Add(_previewMiniDockBorder);
+        stageCanvas.Children.Add(_previewExpandedListPanel);
 
         var pillSize = SettingsUiKit.CreateMetaPill("胶囊底座", out _pillSizeText);
         var pillState = SettingsUiKit.CreateMetaPill("静默 75%", out _pillStateText);
@@ -1085,29 +1188,79 @@ public sealed class BookmarkStyleEditorControl
 
         // 事件绑定
         _segAccentMode.SelectionChanged += _ => UpdatePreview();
+        _segLuminousMode.SelectionChanged += idx =>
+        {
+            SelectedLuminousDisplayMode = idx == 1 ? LuminousDisplayMode.EdgeSliver : LuminousDisplayMode.ExpandedList;
+            UpdatePreview();
+        };
         _segContent.SelectionChanged += _ => UpdatePreview();
+        _segAnchorMode.SelectionChanged += idx =>
+        {
+            SelectedAnchorMode = idx switch
+            {
+                1 => BookmarkAnchorMode.Start,
+                2 => BookmarkAnchorMode.Center,
+                3 => BookmarkAnchorMode.End,
+                _ => BookmarkAnchorMode.FreeFollow
+            };
+            UpdatePreview();
+        };
         _segAlignment.SelectionChanged += _ => UpdatePreview();
         _sldIdleOpacity.ValueChanged += (_, _) => UpdatePreview();
 
         UpdateShapeCardStates();
+        UpdateVisualModeVisibility();
         UpdatePreview();
     }
 
-    public void ApplyStyle(BookmarkStyleSettings style)
+    public void ApplyStyle(BookmarkStyleSettings style, LuminousDisplayMode? luminousDisplayMode = null, BookmarkAnchorMode? anchorMode = null)
     {
         var s = style.Clone();
         s.Normalize();
         _draft.ShapeStyle = s.ShapeStyle;
+        if (luminousDisplayMode.HasValue)
+        {
+            SelectedLuminousDisplayMode = Enum.IsDefined(typeof(LuminousDisplayMode), luminousDisplayMode.Value)
+                ? luminousDisplayMode.Value
+                : LuminousDisplayMode.ExpandedList;
+        }
+        if (anchorMode.HasValue)
+        {
+            SelectedAnchorMode = Enum.IsDefined(typeof(BookmarkAnchorMode), anchorMode.Value)
+                ? anchorMode.Value
+                : BookmarkAnchorMode.FreeFollow;
+        }
         _segAccentMode.SetSelectedIndex(s.ColorAccentMode == BookmarkColorAccentMode.SolidFill ? 1 : 0);
+        _segLuminousMode.SetSelectedIndex(SelectedLuminousDisplayMode == LuminousDisplayMode.EdgeSliver ? 1 : 0);
         _segContent.SetSelectedIndex((s.ShowIcon, s.ShowName) switch { (true, false) => 0, (true, true) => 1, _ => 2 });
+        _segAnchorMode.SetSelectedIndex(SelectedAnchorMode switch
+        {
+            BookmarkAnchorMode.Start => 1,
+            BookmarkAnchorMode.Center => 2,
+            BookmarkAnchorMode.End => 3,
+            _ => 0
+        });
         _segAlignment.SetSelectedIndex(s.Alignment switch { BookmarkAlignment.Center => 1, BookmarkAlignment.End => 2, _ => 0 });
         _sldIdleOpacity.Value = Math.Clamp(s.IdleOpacityPercent, 25, 100);
 
         _segAccentMode.RefreshTheme();
+        _segLuminousMode.RefreshTheme();
         _segContent.RefreshTheme();
+        _segAnchorMode.RefreshTheme();
         _segAlignment.RefreshTheme();
         UpdateShapeCardStates();
+        UpdateVisualModeVisibility();
         UpdatePreview();
+    }
+
+    private void UpdateVisualModeVisibility()
+    {
+        bool isLuminous = _isGlobalMode && _draft.ShapeStyle == BookmarkShapeStyle.LuminousThread;
+        _accentAndModeRow.ColumnSpacing = isLuminous ? 10 : 0;
+        _luminousModeCol.Width = isLuminous ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        _luminousModeGroup.Visibility = isLuminous ? Visibility.Visible : Visibility.Collapsed;
+        _accentHeader.Visibility = isLuminous ? Visibility.Collapsed : Visibility.Visible;
+        _accentHeaderCompact.Visibility = isLuminous ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void SetIsEditable(bool editable)
@@ -1126,9 +1279,12 @@ public sealed class BookmarkStyleEditorControl
     public void RefreshTheme()
     {
         _segAccentMode.RefreshTheme();
+        _segLuminousMode.RefreshTheme();
         _segContent.RefreshTheme();
+        _segAnchorMode.RefreshTheme();
         _segAlignment.RefreshTheme();
         UpdateShapeCardStates();
+        UpdateVisualModeVisibility();
         UpdatePreviewVisualsOnly();
     }
 
@@ -1224,21 +1380,46 @@ public sealed class BookmarkStyleEditorControl
             EdgeBookmarkManager.ResolveColors(style, mockVisual, isDark, themeAccent);
 
         bool showMiniDock = style.ShapeStyle != BookmarkShapeStyle.LuminousThread;
-        _previewChipBox.Visibility = showMiniDock ? Visibility.Collapsed : Visibility.Visible;
+        bool showExpandedList = !showMiniDock && SelectedLuminousDisplayMode == LuminousDisplayMode.ExpandedList;
         _previewMiniDockBorder.Visibility = showMiniDock ? Visibility.Visible : Visibility.Collapsed;
+        _previewExpandedListPanel.Visibility = showExpandedList ? Visibility.Visible : Visibility.Collapsed;
+        _previewChipBox.Visibility = (!showMiniDock && !showExpandedList) ? Visibility.Visible : Visibility.Collapsed;
 
         int activeOpacity = _isPreviewHovered ? style.HoverOpacityPercent : style.IdleOpacityPercent;
-        VerticalAlignment align = style.Alignment switch
+        const double stageH = 264.0;
+        const double topSafe = 32.0;
+        const double botSafe = 12.0;
+        const double availH = stageH - topSafe - botSafe;
+        const double mockH = 92.0;
+
+        bool iconOnlyPreview = style.ShowIcon && !style.ShowName;
+        double bmHeight = showMiniDock
+            ? 104.0
+            : (showExpandedList
+                ? (iconOnlyPreview ? 138.0 : 130.0)
+                : (_isPreviewHovered ? 36.0 : 40.0));
+
+        double bmTop = SelectedAnchorMode switch
         {
-            BookmarkAlignment.Center => VerticalAlignment.Center,
-            BookmarkAlignment.End => VerticalAlignment.Bottom,
-            _ => VerticalAlignment.Top
+            BookmarkAnchorMode.Start => topSafe,
+            BookmarkAnchorMode.Center => topSafe + Math.Max(0.0, (availH - bmHeight) * 0.5),
+            BookmarkAnchorMode.End => topSafe + Math.Max(0.0, availH - bmHeight),
+            _ => topSafe + 16.0 // FreeFollow: 偏上自由悬停点，不锁死在正中央
         };
+
+        double rawMockTop = style.Alignment switch
+        {
+            BookmarkAlignment.Start => bmTop,
+            BookmarkAlignment.End => bmTop + bmHeight - mockH,
+            _ => bmTop + (bmHeight - mockH) * 0.5
+        };
+        double mockTop = Math.Clamp(rawMockTop, topSafe, stageH - botSafe - mockH);
+        _mockWindowBox.Margin = new Thickness(12, mockTop, 24, 0);
 
         if (showMiniDock)
         {
             bool solid = style.ColorAccentMode == BookmarkColorAccentMode.SolidFill;
-            _previewMiniDockBorder.VerticalAlignment = align;
+            _previewMiniDockBorder.Margin = new Thickness(0, bmTop, 2, 0);
             _previewMiniDockBorder.Opacity = activeOpacity / 100.0;
             _previewMiniDockBorder.Width = (style.ShowIcon, style.ShowName) switch
             {
@@ -1266,6 +1447,58 @@ public sealed class BookmarkStyleEditorControl
             }
             Canvas.SetZIndex(_previewMiniDockBorder, _isTopmostPreview ? 2 : 0);
         }
+        else if (showExpandedList)
+        {
+            bool solid = style.ColorAccentMode == BookmarkColorAccentMode.SolidFill;
+            bool iconOnly = style.ShowIcon && !style.ShowName;
+            _previewExpandedListPanel.Margin = new Thickness(0, bmTop, 2, 0);
+            double baseTagW = iconOnly ? 38 : (style.ShowIcon ? 128 : 106);
+
+            for (int i = 0; i < _previewExpandedTags.Count; i++)
+            {
+                var (tag, bar, icon, label, appCol, _) = _previewExpandedTags[i];
+                bool itemHovered = _hoveredExpandedTagIndex == i;
+                tag.Width = itemHovered ? baseTagW + 4 : baseTagW;
+                tag.Height = iconOnly ? 30 : 28;
+                tag.Opacity = itemHovered ? 1.0 : style.IdleOpacityPercent / 100.0;
+
+                if (solid)
+                {
+                    var (bgR2, bgG2, bgB2, txR2, txG2, txB2) =
+                        AppIconColorExtractor.BuildVibrantBookmarkPalette(appCol.R, appCol.G, appCol.B);
+                    tag.Background = new SolidColorBrush(Color.FromArgb(248, bgR2, bgG2, bgB2));
+                    tag.BorderBrush = new SolidColorBrush(itemHovered
+                        ? Color.FromArgb(220, 255, 255, 255)
+                        : Color.FromArgb(72, 255, 255, 255));
+                    bar.Visibility = Visibility.Collapsed;
+                    icon.Background = new SolidColorBrush(Color.FromArgb(56, txR2, txG2, txB2));
+                    icon.BorderBrush = new SolidColorBrush(Color.FromArgb(150, txR2, txG2, txB2));
+                    icon.BorderThickness = new Thickness(1);
+                    label.Foreground = new SolidColorBrush(Color.FromArgb(255, txR2, txG2, txB2));
+                }
+                else
+                {
+                    tag.Background = new SolidColorBrush(isDark
+                        ? Color.FromArgb(228, 24, 28, 32)
+                        : Color.FromArgb(236, 249, 250, 252));
+                    tag.BorderBrush = new SolidColorBrush(itemHovered
+                        ? Color.FromArgb(215, appCol.R, appCol.G, appCol.B)
+                        : (isDark ? Color.FromArgb(88, 255, 255, 255) : Color.FromArgb(72, 15, 23, 42)));
+                    bar.Background = new SolidColorBrush(Color.FromArgb(255, appCol.R, appCol.G, appCol.B));
+                    bar.Visibility = Visibility.Visible;
+                    icon.Background = new SolidColorBrush(Color.FromArgb(255, appCol.R, appCol.G, appCol.B));
+                    icon.BorderBrush = null;
+                    icon.BorderThickness = new Thickness(0);
+                    label.Foreground = new SolidColorBrush(isDark
+                        ? Color.FromArgb(255, 244, 247, 250)
+                        : Color.FromArgb(255, 24, 28, 32));
+                }
+
+                icon.Visibility = style.ShowIcon ? Visibility.Visible : Visibility.Collapsed;
+                label.Visibility = style.ShowName ? Visibility.Visible : Visibility.Collapsed;
+            }
+            Canvas.SetZIndex(_previewExpandedListPanel, _isTopmostPreview ? 2 : 0);
+        }
         else
         {
             bool expanded = _isPreviewHovered;
@@ -1292,7 +1525,7 @@ public sealed class BookmarkStyleEditorControl
                 ? Color.FromArgb(220, barR, barG, barB)
                 : Color.FromArgb(80, 255, 255, 255));
             _previewChipBox.BorderThickness = new Thickness(1);
-            _previewChipBox.VerticalAlignment = align;
+            _previewChipBox.Margin = new Thickness(0, bmTop, 2, 0);
 
             _previewChipBar.Background = new SolidColorBrush(Color.FromArgb(255, barR, barG, barB));
             _previewChipBar.Visibility = !expanded ? Visibility.Collapsed : Visibility.Visible;
@@ -1307,10 +1540,93 @@ public sealed class BookmarkStyleEditorControl
 
         Canvas.SetZIndex(_mockWindowBox, _isTopmostPreview ? 0 : 2);
 
-        _pillSizeText.Text = style.ShapeStyle == BookmarkShapeStyle.LuminousThread ? "极简光丝" : "胶囊底座";
+        _pillSizeText.Text = style.ShapeStyle == BookmarkShapeStyle.LuminousThread
+            ? (SelectedLuminousDisplayMode == LuminousDisplayMode.ExpandedList ? "常驻罗列" : "贴边微露")
+            : "胶囊底座";
         _pillStateText.Text = _isPreviewHovered
-            ? $"悬停 {style.HoverOpacityPercent}%"
+            ? (showExpandedList ? "悬停 100%" : $"悬停 {style.HoverOpacityPercent}%")
             : $"静默 {style.IdleOpacityPercent}%";
+    }
+
+    private static (
+        StackPanel Panel,
+        List<(Border Tag, Border Bar, Border Icon, TextBlock Label, Color AppColor, string AppName)> Tags)
+        BuildExpandedListPreviewControl(string firstAppName, (byte R, byte G, byte B) firstColor)
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        var list = new List<(Border, Border, Border, TextBlock, Color, string)>();
+
+        string shortFirst = firstAppName.Split(' ', '(')[0];
+        if (string.IsNullOrWhiteSpace(shortFirst)) shortFirst = "微信";
+
+        var samples = new (Color Col, string Name)[]
+        {
+            (Color.FromArgb(255, firstColor.R, firstColor.G, firstColor.B), shortFirst),
+            (Color.FromArgb(255, 37, 99, 235), "Edge 浏览器"),
+            (Color.FromArgb(255, 220, 38, 38), "网易云音乐"),
+            (Color.FromArgb(255, 245, 158, 11), "备忘录与日程清单")
+        };
+
+        foreach (var (col, name) in samples)
+        {
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Margin = new Thickness(9, 0, 7, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var icon = new Border
+            {
+                Width = 15,
+                Height = 15,
+                CornerRadius = new CornerRadius(4),
+                Background = new SolidColorBrush(col),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var label = new TextBlock
+            {
+                Text = name,
+                FontFamily = SettingsUiKit.EditorialFont,
+                Language = "zh-CN",
+                FontSize = 11.5,
+                FontWeight = FontWeights.Bold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 86,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            content.Children.Add(icon);
+            content.Children.Add(label);
+            Grid.SetColumn(content, 0);
+            grid.Children.Add(content);
+
+            var bar = new Border
+            {
+                Width = 3,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Stretch
+            };
+            Grid.SetColumn(bar, 1);
+            grid.Children.Add(bar);
+
+            var tag = new Border
+            {
+                Width = 128,
+                Height = 28,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                CornerRadius = new CornerRadius(8, 0, 0, 8),
+                BorderThickness = new Thickness(1),
+                Child = grid
+            };
+            panel.Children.Add(tag);
+            list.Add((tag, bar, icon, label, col, name));
+        }
+
+        return (panel, list);
     }
 
     private static (

@@ -115,7 +115,16 @@ internal static class NativeMethods
     public const uint EVENT_SYSTEM_MENUPOPUPSTART = 0x0006;
     public const uint EVENT_SYSTEM_MENUPOPUPEND = 0x0007;
     public const uint EVENT_OBJECT_SHOW = 0x8002;
+    public const uint EVENT_OBJECT_FOCUS = 0x8005;
     public const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
+    public const uint RDW_INVALIDATE = 0x0001;
+    public const uint RDW_ALLCHILDREN = 0x0080;
+    public const uint RDW_UPDATENOW = 0x0100;
+    public const uint RDW_FRAME = 0x0400;
+    public const int SM_XVIRTUALSCREEN = 76;
+    public const int SM_YVIRTUALSCREEN = 77;
+    public const int SM_CXVIRTUALSCREEN = 78;
+    public const int SM_CYVIRTUALSCREEN = 79;
     public const int OBJID_WINDOW = 0;
     public const int CHILDID_SELF = 0;
     public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
@@ -606,6 +615,12 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsHungAppWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
 
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();

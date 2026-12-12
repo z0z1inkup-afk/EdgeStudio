@@ -738,7 +738,7 @@ public sealed partial class MainWindow : Window
             var inkSubtle = ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170));
 
             TxtEdgeBookmarkStatus.Text = cfg.Bookmark.DefaultStyle.ShapeStyle == BookmarkShapeStyle.LuminousThread
-                ? "极简光丝"
+                ? (cfg.Bookmark.LuminousDisplayMode == LuminousDisplayMode.ExpandedList ? "常驻罗列" : "极简光丝")
                 : "紧凑底座";
 
             bool dblOn = cfg.DesktopDoubleClick.Enabled;

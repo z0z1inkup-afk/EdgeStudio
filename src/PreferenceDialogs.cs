@@ -445,6 +445,10 @@ public static class PreferenceDialogs
         // 卡片 1：监听来源与隐私（2x2 紧凑开关 + 免打扰特例 + 屏蔽列表管理）
         var (wxRow, tglWx, _) = SettingsUiKit.CreateToggleRow("监听微信消息", "支持 Weixin 4.0 / WeChat", nh.EnableWeChat);
         var (qqRow, tglQq, _) = SettingsUiKit.CreateToggleRow("监听 QQ 消息", "支持 QQNT / QQ", nh.EnableQQ);
+        var (wxTransRow, tglWxTrans, _) = SettingsUiKit.CreateToggleRow(
+            "微信原地透明隐藏（防后台漏收消息）",
+            "若特定显卡出现画面卡顿或点击无响应，可关闭此项切回常规隐藏",
+            nh.UseTransparentUiaHideForWeChat);
         var (privRow, tglPrivacy, _) = SettingsUiKit.CreateToggleRow("隐私保护模式", "隐藏发信人与正文，仅提示收到新消息", nh.PrivacyMode);
         var (fsRow, tglFullscreen, _) = SettingsUiKit.CreateToggleRow("全屏自动免打扰", "全屏游戏或视频期间静默隐藏通知", nh.PauseInFullscreen);
         var (mentionRow, tglAllowMention, _) = SettingsUiKit.CreateToggleRow("免打扰群 @我 仍提醒", "命中 [有人@我] / [@所有人] 时破例弹窗", nh.AllowAtMentionInMutedGroup);
@@ -512,6 +516,7 @@ public static class PreferenceDialogs
         sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         Grid.SetRow(wxRow, 0); Grid.SetColumn(wxRow, 0);
         Grid.SetRow(qqRow, 0); Grid.SetColumn(qqRow, 1);
@@ -519,12 +524,14 @@ public static class PreferenceDialogs
         Grid.SetRow(fsRow, 1); Grid.SetColumn(fsRow, 1);
         Grid.SetRow(mentionRow, 2); Grid.SetColumn(mentionRow, 0);
         Grid.SetRow(mutedRow, 2); Grid.SetColumn(mutedRow, 1);
+        Grid.SetRow(wxTransRow, 3); Grid.SetColumn(wxTransRow, 0); Grid.SetColumnSpan(wxTransRow, 2);
         sourceGrid.Children.Add(wxRow);
         sourceGrid.Children.Add(qqRow);
         sourceGrid.Children.Add(privRow);
         sourceGrid.Children.Add(fsRow);
         sourceGrid.Children.Add(mentionRow);
         sourceGrid.Children.Add(mutedRow);
+        sourceGrid.Children.Add(wxTransRow);
 
         var sourceCard = SettingsUiKit.CreateCard("监听来源与隐私", sourceGrid, new Thickness(14, 10, 14, 10));
         bodyStack.Children.Add(sourceCard);
@@ -681,6 +688,7 @@ public static class PreferenceDialogs
             {
                 Enabled = tglEnabled.IsOn,
                 EnableWeChat = tglWx.IsOn,
+                UseTransparentUiaHideForWeChat = tglWxTrans.IsOn,
                 EnableQQ = tglQq.IsOn,
                 PrivacyMode = tglPrivacy.IsOn,
                 PauseInFullscreen = tglFullscreen.IsOn,
@@ -705,8 +713,12 @@ public static class PreferenceDialogs
             sourceCard.Opacity = on ? 1.0 : 0.48;
             posCard.IsHitTestVisible = on;
             posCard.Opacity = on ? 1.0 : 0.48;
+            bool wxOn = on && tglWx.IsOn;
+            wxTransRow.IsHitTestVisible = wxOn;
+            wxTransRow.Opacity = wxOn ? 1.0 : 0.5;
         }
         tglEnabled.Toggled += (_, _) => SyncEnabledUi();
+        tglWx.Toggled += (_, _) => SyncEnabledUi();
         SyncEnabledUi();
 
         dlg.Content = outerGrid;
@@ -718,6 +730,7 @@ public static class PreferenceDialogs
         var finalCfg = CollectDraft();
         nh.Enabled = finalCfg.Enabled;
         nh.EnableWeChat = finalCfg.EnableWeChat;
+        nh.UseTransparentUiaHideForWeChat = finalCfg.UseTransparentUiaHideForWeChat;
         nh.EnableQQ = finalCfg.EnableQQ;
         nh.PrivacyMode = finalCfg.PrivacyMode;
         nh.PauseInFullscreen = finalCfg.PauseInFullscreen;

@@ -39,6 +39,9 @@ namespace SteamEdgeHide
         private const int WS_EX_TRANSPARENT = 0x00000020;
         private const int WS_EX_LAYERED = 0x00080000;
         private const uint LWA_ALPHA = 0x00000002;
+        private const uint RDW_INVALIDATE = 0x0001;
+        private const uint RDW_UPDATENOW = 0x0100;
+        private const uint RDW_FRAME = 0x0400;
 
         private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
 
@@ -136,6 +139,12 @@ namespace SteamEdgeHide
 
         [DllImport("user32.dll")]
         private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsHungAppWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
@@ -529,6 +538,13 @@ namespace SteamEdgeHide
                     }
                 }
 
+                // 严格按顺序还原：先剥离点击穿透，再恢复不透明度，随后移除分层属性并触发帧重绘
+                if (hasTransparent)
+                {
+                    exStyle = exStyle & ~WS_EX_TRANSPARENT;
+                    SetWindowLong(hwnd, GWL_EXSTYLE, exStyle);
+                }
+
                 if (hasLayered && (lowAlpha || hasTransparent))
                 {
                     SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
@@ -537,7 +553,14 @@ namespace SteamEdgeHide
                 if (hasTransparent || lowAlpha)
                 {
                     int cleaned = exStyle & ~WS_EX_TRANSPARENT & ~WS_EX_LAYERED;
-                    SetWindowLong(hwnd, GWL_EXSTYLE, cleaned);
+                    if (cleaned != exStyle)
+                    {
+                        SetWindowLong(hwnd, GWL_EXSTYLE, cleaned);
+                    }
+                    if (!IsHungAppWindow(hwnd))
+                    {
+                        RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_UPDATENOW | RDW_FRAME);
+                    }
                 }
             }
             catch

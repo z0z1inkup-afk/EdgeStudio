@@ -4,6 +4,25 @@
 
 ---
 
+## [v3.5.2] - 2026-12-13
+
+### ✨ 核心特性与体验升级
+- **极简光丝磁针常驻罗列 & 书签悬停/展开正交解耦**（`src/AppConfig.cs`、`src/BookmarkRenderers.cs`、`src/AppIconColorExtractor.cs`、`src/EdgeBookmarkManager.cs`、`src/EdgeHideController.cs`、`src/MainWindow.xaml.cs`、`src/TrayFlyoutWindow.xaml.cs`、`src/PersonalizationDialogs.cs`、`src/RuleEditDialog.xaml(.cs)`）
+  - **新增 `LuminousDisplayMode` 常驻标签罗列**：默认启用 `ExpandedList` 贴边圆角索引标签（支持 WCAG 自动对比度配色、`6px` 堆叠间距、溢出防越界压缩及悬停微探），同时保留 `EdgeSliver` 贴边微露模式；
+  - **书签悬停位置与窗口展开对齐正交解耦**：新增 `BookmarkAnchorMode`（默认 `FreeFollow` 自由跟随，`Alignment` 默认 `Center`），支持 `ComputeSafeVisibleRect` 正交对齐展开及 `Ctrl+左键` 跨边拖放自动回退 `FreeFollow`；
+  - **单软件配置弹窗隔离与预览升级**：为 `BookmarkStyleEditorControl` 引入 `isGlobalMode` 隔离，单软件「书签外观」隐藏全局专属选项并微调顶部卡片间距，彻底解决底部裁切与语义串扰问题，同步升级 `260px` 实时预览舞台。
+
+### 🐛 问题修复与稳定性加固
+- **屏蔽微信 / QQ 消息宿主窗与防分身书签**（`src/EdgeHideController.cs`）
+  - 新增 `IsKnownMessageHostWindow`（拦截 `WxTrayIconMessageWindow`、`TrayIconMessageWindow`、`MessageWindow` 及无主窗特征 `Qt51514QWindowToolSaveBits`）、`ShouldSkipDuplicateRuleSession` 与 `PurgeMessageHostSessions`，全入口统一拦截，杜绝微信 4.0 等产生双书签分身。
+- **防透明点击穿透假死与跨进程防挂死**（`src/NativeMethods.cs`、`src/WindowRestoreHelper.cs`、`src/EdgeHideController.cs`、`src/AppConfig.cs`、`src/PreferenceDialogs.cs`）
+  - 重构 C# 5.0 共享 `RestoreTransparentPassThrough` 还原链路（先剥离 `WS_EX_TRANSPARENT` → 恢复 `Alpha=255` → 移除多余 `WS_EX_LAYERED` → `RedrawWindow` 唤醒重绘），修复 `OnTick` 冷却后透明隐藏态被误清标志的缺口并新增 `HealTransparentResidueIfNeeded` 自愈守卫；
+  - 在窗口置前/操作链路接入 `IsHungAppWindow` 与 `SWP_ASYNCWINDOWPOS` 防止跨进程挂死，并新增 `UseTransparentUiaHideForWeChat` 开关及通知区 UI 联动项。
+- **修复 QQ 等软件隐藏后全局热键（如 `Ctrl+Alt+A/Z`）失效**（`src/AppConfig.cs`、`src/RuleEditDialog.xaml(.cs)`、`src/EdgeHideController.cs`）
+  - 新增 `KeepAliveHideForHotkeys` 与高级区「兼容软件全局热键（隐藏时不休眠）」开关（`QQ.exe` 默认启用），采用屏外活跃沉底隐藏（保留 `WS_VISIBLE`）并挂载 `EVENT_OBJECT_FOCUS` 钩子与 `TryWakeHiddenSessionFromExternalSignal` 主动补全唤醒，避免热键唤起被冷却锁吞回。
+
+---
+
 ## [v3.5.1] - 2026-12-12
 
 ### ✨ 核心优化与架构重构

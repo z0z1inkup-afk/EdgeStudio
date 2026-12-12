@@ -95,6 +95,19 @@ public static class AppIconColorExtractor
         return (r, g, b);
     }
 
+    /// <summary>
+    /// 构建「常驻标签罗列 · 纯色醒目」模式的高饱和主色填充与 WCAG >= 4.5:1 自动深黑/纯白文字色。
+    /// </summary>
+    public static (byte BgR, byte BgG, byte BgB, byte TextR, byte TextG, byte TextB) BuildVibrantBookmarkPalette(
+        byte rawR,
+        byte rawG,
+        byte rawB)
+    {
+        var (r, g, b) = BuildAccentBarColor(rawR, rawG, rawB);
+        var (tr, tg, tb) = EnsureContrastWithAdjustment(ref r, ref g, ref b, minRatio: 4.5);
+        return (r, g, b, tr, tg, tb);
+    }
+
     private static (byte TextR, byte TextG, byte TextB) EnsureContrastWithAdjustment(
         ref byte bgR,
         ref byte bgG,

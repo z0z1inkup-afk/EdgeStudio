@@ -25,7 +25,7 @@ public sealed partial class RuleEditDialog : ContentDialog
         _target = rule;
         HideTrayIconSelected = isTrayIconHidden;
 
-        SettingsUiKit.ConfigureDialog(this, targetWidth: 760, minWidth: 720, maxWidth: 820, maxHeight: 620);
+        SettingsUiKit.ConfigureDialog(this, targetWidth: 760, minWidth: 720, maxWidth: 820, maxHeight: 690);
         if (App.Current?.Config?.Personalization != null)
             ThemeManager.ApplyToDialog(this, App.Current.Config.Personalization);
 
@@ -69,6 +69,7 @@ public sealed partial class RuleEditDialog : ContentDialog
         _initialSavedHeight = Math.Clamp(rule.SavedHeight, 0, 2160);
         TglRememberSize.IsOn = rule.RememberSize;
         TglMultiFormMemory.IsOn = rule.EnableMultiFormMemory;
+        TglKeepAliveHide.IsOn = rule.KeepAliveHideForHotkeys;
 
         NumSavedW.Value = _initialSavedWidth;
         NumSavedH.Value = _initialSavedHeight;
@@ -102,7 +103,10 @@ public sealed partial class RuleEditDialog : ContentDialog
             personalization,
             string.IsNullOrWhiteSpace(_target.DisplayName) ? _target.ProcessName : _target.DisplayName,
             sampleColor,
-            initialIsTopmost: isTopmost);
+            initialIsTopmost: isTopmost,
+            initialLuminousDisplayMode: cfg?.Bookmark.LuminousDisplayMode ?? LuminousDisplayMode.ExpandedList,
+            initialAnchorMode: cfg?.Bookmark.BookmarkAnchorMode ?? BookmarkAnchorMode.FreeFollow,
+            isGlobalMode: false);
         BookmarkStyleEditorHost.Children.Add(_bookmarkStyleEditor.RootElement);
     }
 
@@ -237,6 +241,7 @@ public sealed partial class RuleEditDialog : ContentDialog
         HideTrayIconSelected = TglHideTrayIcon.IsOn;
         _target.RememberSize = TglRememberSize.IsOn;
         _target.EnableMultiFormMemory = TglMultiFormMemory.IsOn;
+        _target.KeepAliveHideForHotkeys = TglKeepAliveHide.IsOn;
         _target.FormProfiles ??= [];
         if (_clearFormProfilesRequested)
         {
@@ -279,15 +284,11 @@ public sealed partial class RuleEditDialog : ContentDialog
         _target.ExactTitle = ChkExactTitle.IsChecked == true;
 
         _target.Bookmark ??= new BookmarkRuleOverride();
-        bool wasCustom = _target.Bookmark.UseCustomStyle;
-        var prevAlign = _target.Bookmark.Style.Alignment;
         _target.Bookmark.EnabledMode = BookmarkRuleEnabledMode.FollowGlobal;
         _target.Bookmark.UseCustomStyle = TglUseCustomBookmarkStyle.IsOn;
         if (_target.Bookmark.UseCustomStyle && _bookmarkStyleEditor != null)
         {
             _target.Bookmark.Style = _bookmarkStyleEditor.BuildStyle();
-            if (!wasCustom || _target.Bookmark.Style.Alignment != prevAlign)
-                _target.EdgeOffsetPercent = null;
         }
         _target.Bookmark.Normalize();
     }

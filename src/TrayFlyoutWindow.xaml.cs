@@ -325,7 +325,7 @@ public sealed partial class TrayFlyoutWindow : Window
 
             // 3 行单控件设置卡
             TxtTrayBookmarkSummary.Text = cfg.Bookmark.DefaultStyle.ShapeStyle == BookmarkShapeStyle.LuminousThread
-                ? "极简光丝"
+                ? (cfg.Bookmark.LuminousDisplayMode == LuminousDisplayMode.ExpandedList ? "常驻罗列" : "极简光丝")
                 : "紧凑底座";
 
             if (cfg.PinBorder.Enabled)

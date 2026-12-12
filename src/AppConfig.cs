@@ -332,6 +332,12 @@ public enum BookmarkShapeStyle
     ClassicCapsule = 4
 }
 
+public enum LuminousDisplayMode
+{
+    ExpandedList = 0,
+    EdgeSliver = 1
+}
+
 public enum BookmarkColorAccentMode
 {
     FrostedAccent = 0,
@@ -417,6 +423,14 @@ public enum BookmarkAlignment
     End
 }
 
+public enum BookmarkAnchorMode
+{
+    FreeFollow = 0, // 自由定位：默认跟随窗口贴边位置，且支持 Ctrl+左键拖至边缘任意点持久化
+    Start = 1,      // 快捷固定：左 / 顶端区域
+    Center = 2,     // 快捷固定：居中区域
+    End = 3         // 快捷固定：右 / 底端区域
+}
+
 public enum BookmarkRuleEnabledMode
 {
     FollowGlobal,
@@ -456,7 +470,7 @@ public sealed class BookmarkStyleSettings
     public BookmarkSideOrientation SideOrientation { get; set; } = BookmarkSideOrientation.Horizontal;
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
-    public BookmarkAlignment Alignment { get; set; } = BookmarkAlignment.Start;
+    public BookmarkAlignment Alignment { get; set; } = BookmarkAlignment.Center;
 
     public void Normalize()
     {
@@ -473,7 +487,7 @@ public sealed class BookmarkStyleSettings
         if (!Enum.IsDefined(typeof(BookmarkSideOrientation), SideOrientation))
             SideOrientation = BookmarkSideOrientation.Horizontal;
         if (!Enum.IsDefined(typeof(BookmarkAlignment), Alignment))
-            Alignment = BookmarkAlignment.Start;
+            Alignment = BookmarkAlignment.Center;
 
         CustomColorHex = PinBorderSettings.NormalizeHexColor(CustomColorHex, "#3B82F6");
         CustomWidth = Math.Clamp(CustomWidth, 36, 320);
@@ -555,6 +569,12 @@ public sealed class BookmarkGlobalSettings
     [JsonConverter(typeof(BookmarkTriggerModeJsonConverter))]
     public BookmarkTriggerMode TriggerMode { get; set; } = BookmarkTriggerMode.ClickAutoHide;
 
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public LuminousDisplayMode LuminousDisplayMode { get; set; } = LuminousDisplayMode.ExpandedList;
+
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public BookmarkAnchorMode BookmarkAnchorMode { get; set; } = BookmarkAnchorMode.FreeFollow;
+
     public int HoverDelayMs { get; set; } = 140;
     public bool HideWindowPeekWhenActive { get; set; } = true;
     public bool IsBookmarkTopmost { get; set; } = true;
@@ -579,6 +599,10 @@ public sealed class BookmarkGlobalSettings
         HideWindowPeekWhenActive = true;
         if (!Enum.IsDefined(typeof(BookmarkTriggerMode), TriggerMode))
             TriggerMode = BookmarkTriggerMode.ClickAutoHide;
+        if (!Enum.IsDefined(typeof(LuminousDisplayMode), LuminousDisplayMode))
+            LuminousDisplayMode = LuminousDisplayMode.ExpandedList;
+        if (!Enum.IsDefined(typeof(BookmarkAnchorMode), BookmarkAnchorMode))
+            BookmarkAnchorMode = BookmarkAnchorMode.FreeFollow;
         HoverDelayMs = Math.Clamp(HoverDelayMs, 0, 800);
         SlotHotkeyModifiers = HotkeyManager.NormalizeModifiersString(SlotHotkeyModifiers);
         FullscreenSlotHotkeyModifiers = HotkeyManager.NormalizeTwoModifiersString(FullscreenSlotHotkeyModifiers);
@@ -607,6 +631,8 @@ public sealed class BookmarkGlobalSettings
     {
         Enabled = true,
         TriggerMode = TriggerMode,
+        LuminousDisplayMode = LuminousDisplayMode,
+        BookmarkAnchorMode = BookmarkAnchorMode,
         HoverDelayMs = HoverDelayMs,
         HideWindowPeekWhenActive = true,
         IsBookmarkTopmost = IsBookmarkTopmost,
@@ -729,6 +755,7 @@ public sealed class BindTargetRule
     public List<WindowFormProfile> FormProfiles { get; set; } = [];
     public bool AutoRedock { get; set; } = true;
     public bool HideFromTaskbar { get; set; } = false;
+    public bool KeepAliveHideForHotkeys { get; set; } = false;
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public DockEdge LastEdge { get; set; } = DockEdge.None;
@@ -987,6 +1014,7 @@ public sealed class NotificationHubSettings
 {
     public bool Enabled { get; set; } = false;
     public bool EnableWeChat { get; set; } = true;
+    public bool UseTransparentUiaHideForWeChat { get; set; } = true;
     public bool EnableQQ { get; set; } = true;
     public bool PrivacyMode { get; set; } = false;
     public bool PauseInFullscreen { get; set; } = true;
@@ -1065,6 +1093,7 @@ public sealed class NotificationHubSettings
     {
         Enabled = Enabled,
         EnableWeChat = EnableWeChat,
+        UseTransparentUiaHideForWeChat = UseTransparentUiaHideForWeChat,
         EnableQQ = EnableQQ,
         PrivacyMode = PrivacyMode,
         PauseInFullscreen = PauseInFullscreen,
