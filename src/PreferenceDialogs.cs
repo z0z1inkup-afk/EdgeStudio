@@ -442,15 +442,74 @@ public static class PreferenceDialogs
             nh.Enabled);
         bodyStack.Children.Add(SettingsUiKit.CreateCard(null, enableRow, new Thickness(14, 9, 14, 9)));
 
-        // 卡片 1：监听来源与隐私（2x2 紧凑开关）
+        // 卡片 1：监听来源与隐私（2x2 紧凑开关 + 免打扰特例 + 屏蔽列表管理）
         var (wxRow, tglWx, _) = SettingsUiKit.CreateToggleRow("监听微信消息", "支持 Weixin 4.0 / WeChat", nh.EnableWeChat);
         var (qqRow, tglQq, _) = SettingsUiKit.CreateToggleRow("监听 QQ 消息", "支持 QQNT / QQ", nh.EnableQQ);
         var (privRow, tglPrivacy, _) = SettingsUiKit.CreateToggleRow("隐私保护模式", "隐藏发信人与正文，仅提示收到新消息", nh.PrivacyMode);
         var (fsRow, tglFullscreen, _) = SettingsUiKit.CreateToggleRow("全屏自动免打扰", "全屏游戏或视频期间静默隐藏通知", nh.PauseInFullscreen);
+        var (mentionRow, tglAllowMention, _) = SettingsUiKit.CreateToggleRow("免打扰群 @我 仍提醒", "命中 [有人@我] / [@所有人] 时破例弹窗", nh.AllowAtMentionInMutedGroup);
+
+        var draftMutedSenders = nh.MutedSenders?.ToList() ?? [];
+        var txtMutedCount = new TextBlock
+        {
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.ItemTitleFontSize,
+            FontWeight = FontWeights.Normal,
+            Foreground = s_inkPrimary
+        };
+        var txtMutedHint = new TextBlock
+        {
+            Text = "卡片上按 Shift+右键 或中键可快捷屏蔽",
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.SubtextFontSize,
+            FontWeight = FontWeights.Normal,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = s_inkMuted
+        };
+        var mutedTextStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        mutedTextStack.Children.Add(txtMutedCount);
+        mutedTextStack.Children.Add(txtMutedHint);
+
+        var btnClearMuted = new Button
+        {
+            Content = "清空已屏蔽",
+            Height = 28,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
+            FontFamily = SettingsUiKit.EditorialFont,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Language = "zh-CN"
+        };
+        if (Application.Current.Resources["SecondarySoftButtonStyle"] is Style secMuteStyle)
+            btnClearMuted.Style = secMuteStyle;
+
+        void RefreshMutedUi()
+        {
+            txtMutedCount.Text = $"已屏蔽会话（{draftMutedSenders.Count} 个）";
+            btnClearMuted.IsEnabled = draftMutedSenders.Count > 0;
+        }
+        RefreshMutedUi();
+        btnClearMuted.Click += (_, _) =>
+        {
+            draftMutedSenders.Clear();
+            RefreshMutedUi();
+        };
+
+        var mutedRow = new Grid { ColumnSpacing = 12, VerticalAlignment = VerticalAlignment.Center };
+        mutedRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        mutedRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(mutedTextStack, 0);
+        Grid.SetColumn(btnClearMuted, 1);
+        mutedRow.Children.Add(mutedTextStack);
+        mutedRow.Children.Add(btnClearMuted);
 
         var sourceGrid = new Grid { ColumnSpacing = 18, RowSpacing = 6 };
         sourceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         sourceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
@@ -458,10 +517,14 @@ public static class PreferenceDialogs
         Grid.SetRow(qqRow, 0); Grid.SetColumn(qqRow, 1);
         Grid.SetRow(privRow, 1); Grid.SetColumn(privRow, 0);
         Grid.SetRow(fsRow, 1); Grid.SetColumn(fsRow, 1);
+        Grid.SetRow(mentionRow, 2); Grid.SetColumn(mentionRow, 0);
+        Grid.SetRow(mutedRow, 2); Grid.SetColumn(mutedRow, 1);
         sourceGrid.Children.Add(wxRow);
         sourceGrid.Children.Add(qqRow);
         sourceGrid.Children.Add(privRow);
         sourceGrid.Children.Add(fsRow);
+        sourceGrid.Children.Add(mentionRow);
+        sourceGrid.Children.Add(mutedRow);
 
         var sourceCard = SettingsUiKit.CreateCard("监听来源与隐私", sourceGrid, new Thickness(14, 10, 14, 10));
         bodyStack.Children.Add(sourceCard);
@@ -621,6 +684,8 @@ public static class PreferenceDialogs
                 EnableQQ = tglQq.IsOn,
                 PrivacyMode = tglPrivacy.IsOn,
                 PauseInFullscreen = tglFullscreen.IsOn,
+                AllowAtMentionInMutedGroup = tglAllowMention.IsOn,
+                MutedSenders = [.. draftMutedSenders],
                 DisplayDurationSeconds = (int)Math.Round(sldDuration.Value),
                 MaxVisibleCards = (int)Math.Round(sldMaxCards.Value),
                 AnchorCorner = selectedCorner,
@@ -656,6 +721,8 @@ public static class PreferenceDialogs
         nh.EnableQQ = finalCfg.EnableQQ;
         nh.PrivacyMode = finalCfg.PrivacyMode;
         nh.PauseInFullscreen = finalCfg.PauseInFullscreen;
+        nh.AllowAtMentionInMutedGroup = finalCfg.AllowAtMentionInMutedGroup;
+        nh.MutedSenders = finalCfg.MutedSenders;
         nh.DisplayDurationSeconds = finalCfg.DisplayDurationSeconds;
         nh.MaxVisibleCards = finalCfg.MaxVisibleCards;
         nh.AnchorCorner = finalCfg.AnchorCorner;

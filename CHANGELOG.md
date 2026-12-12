@@ -4,6 +4,17 @@
 
 ---
 
+## [v3.5.1] - 2026-12-12
+
+### ✨ 核心优化与架构重构
+- **微信 / QQ 桌面消息通知区 (`NotificationHub`) v2 架构重构**（`src/AppConfig.cs`、`src/MessageNotificationWatcher.cs`、`src/NotificationToastOverlay.cs`、`src/EdgeHideController.cs`、`src/WindowRestoreHelper.cs`、`src/NativeMethods.cs`、`src/PreferenceDialogs.cs`、`src/App.xaml.cs`）
+  - **双源完全隔离监听**：将微信与 QQ 拆分为完全独立的 `AppWatcherContext`、独立后台线程（`WeChat` / `QQ`）、独立原生 COM VTable `IUIAutomation` 实例与独立指数退避边界（`1200ms → 3000ms → 5000ms`），彻底根治开启 QQ 后阻塞微信通知的问题。
+  - **三层漏斗免打扰精准过滤**：落地「总未读数门控（`1200ms` 缓存单节点）→ 前 8 条局部定向扫描 + 免打扰标识/QQ 灰点自动学习 + `[有人@我]`/`[@所有人]` 高优先级特例放行 → `MutedSenders` 本地黑名单兜底」，支持通知卡片 `Shift+右键` / 中键快捷屏蔽与设置页「清空已屏蔽」管理。
+  - **微信 4.0 原地透明穿透 UIA 友好隐藏 + 看门狗兜底**：针对微信 4.0（Qt 5.15）在 `SW_HIDE` 下 UIA 子树归零及移出屏外触发边界回弹的问题，改用原地叠加 `WS_EX_LAYERED | WS_EX_TRANSPARENT` + `Alpha=0` + `HWND_BOTTOM` 沉底 + 任务栏隐藏，并在 `WindowRestoreHelper.cs` 同步补充异常退出透明穿透样式还原。
+  - **60fps 丝滑动画与渲染引擎**：重构为预创建分层窗口对象池（7 槽位）+ 全局 DPI 预缩放图标缓存 + 单次离屏 `HBITMAP`/`MemoryDC` 烘焙 + 动画帧零 GDI+ 纯 `UpdateLayeredWindow` 硬件合成 + 统一 `Stopwatch` 三段缓动曲线（`220ms` Cubic Ease-Out 浮出 / 指数平滑 `Reflow` 补位 / `180ms` Quad Ease-In 消散）。
+
+---
+
 ## [v3.5.0] - 2026-12-12
 
 ### ✨ 核心新特性

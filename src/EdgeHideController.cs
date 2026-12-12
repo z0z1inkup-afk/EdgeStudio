@@ -109,12 +109,16 @@ public sealed class EdgeHideController : IDisposable
         public bool LastLoggedFormValid;
         public bool IsUsingTempPlacement;
         public bool IsFullscreenOverrideActive;
+        public bool IsTransparentUiaHidden;
+        public bool HasSavedPreHideExStyle;
+        public int SavedPreHideExStyle;
         public bool IsTempPinned => InteractionMode == BookmarkSessionMode.PinnedCompare;
     }
 
     private const int HideCooldownMs = 200;
     private const int BookmarkLaunchWindowMs = 5000;
     private const int LaunchAnchorDurationMs = 3000;
+    private static readonly IntPtr HwndBottom = new(1);
     // 展开/可见定位与 Z-Order 调整：严禁附带 SWP_NOSENDCHANGING，确保 150%/100% 异构 DPI 双屏正常触发 WM_WINDOWPOSCHANGING 重排
     private const uint SwpShowMoveFlags =
         NativeMethods.SWP_NOACTIVATE |
@@ -1333,10 +1337,17 @@ public sealed class EdgeHideController : IDisposable
             {
                 if (IsHwndOwnedBySession(s.Hwnd, s))
                 {
+                    RestoreTransparentUiaHide(s);
                     if (NativeMethods.IsIconic(s.Hwnd))
                         NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_RESTORE);
                     if (!NativeMethods.IsWindowVisible(s.Hwnd))
                         NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+                }
+                else
+                {
+                    s.IsTransparentUiaHidden = false;
+                    s.HasSavedPreHideExStyle = false;
+                    s.SavedPreHideExStyle = 0;
                 }
                 s.IsHiddenByEdgeStudio = false;
                 RestoreSession(s, GetRuleForSession(s), removeTopMost: false);
@@ -1361,17 +1372,25 @@ public sealed class EdgeHideController : IDisposable
         try
         {
             bool validHwnd = IsHwndOwnedBySession(s.Hwnd, s);
-            bool wasSwHidden = s.IsHiddenByEdgeStudio;
+            bool wasSwHidden = s.IsHiddenByEdgeStudio || s.IsTransparentUiaHidden;
             if (removeTopMost && validHwnd)
             {
                 RestoreDwmTransitionsIfNeeded(s);
             }
 
-            if (s.IsHiddenForFullscreen || s.IsHiddenByEdgeStudio)
+            if (s.IsHiddenForFullscreen || s.IsHiddenByEdgeStudio || s.IsTransparentUiaHidden)
             {
+                bool wasTransparent = s.IsTransparentUiaHidden;
                 if (validHwnd)
                 {
-                    NativeMethods.ShowWindow(s.Hwnd, s.IsHiddenByEdgeStudio ? NativeMethods.SW_SHOW : NativeMethods.SW_SHOWNOACTIVATE);
+                    RestoreTransparentUiaHide(s);
+                    NativeMethods.ShowWindow(s.Hwnd, (s.IsHiddenByEdgeStudio || wasTransparent) ? NativeMethods.SW_SHOW : NativeMethods.SW_SHOWNOACTIVATE);
+                }
+                else
+                {
+                    s.IsTransparentUiaHidden = false;
+                    s.HasSavedPreHideExStyle = false;
+                    s.SavedPreHideExStyle = 0;
                 }
                 s.IsHiddenForFullscreen = false;
                 s.IsHiddenByEdgeStudio = false;
@@ -1877,6 +1896,7 @@ public sealed class EdgeHideController : IDisposable
         }
 
         NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_HIDE);
+        RestoreTransparentUiaHide(s);
         s.State = DockState.Hidden;
         s.IsHiddenForFullscreen = true;
         s.IsFullscreenOverrideActive = false;
@@ -1909,6 +1929,14 @@ public sealed class EdgeHideController : IDisposable
         s.State = DockState.Hidden;
         s.SlotState = BookmarkSlotState.Hidden;
         s.MouseOutsideSinceTick = 0;
+        if (ShouldUseTransparentUiaHide(s))
+        {
+            ApplyTransparentUiaHide(s);
+        }
+        else
+        {
+            s.IsTransparentUiaHidden = false;
+        }
         SyncTaskbarVisibility(s, rule, forceReapply: true);
         SyncRuntimeSnapshot();
     }
@@ -2616,6 +2644,22 @@ public sealed class EdgeHideController : IDisposable
             }
             else if (s.State == DockState.Hidden)
             {
+                if (s.IsTransparentUiaHidden)
+                {
+                    IntPtr curFg = NativeMethods.GetForegroundWindow();
+                    if (curFg != s.Hwnd && IsWindowTransparentUiaHiddenNow(s.Hwnd))
+                    {
+                        continue;
+                    }
+
+                    RestoreTransparentUiaHide(s);
+                    s.State = DockState.Visible;
+                    s.SlotState = BookmarkSlotState.Visible;
+                    s.IsHiddenByEdgeStudio = false;
+                    SyncTaskbarVisibility(s, rule, forceReapply: true);
+                    stateChangedFlag = true;
+                    continue;
+                }
                 if (IsInHideCooldown(s, now))
                 {
                     continue;
@@ -3080,19 +3124,160 @@ public sealed class EdgeHideController : IDisposable
         return (IntPtr.Zero, IntPtr.Zero);
     }
 
+    private bool ShouldUseTransparentUiaHide(DockedSession s)
+    {
+        if (!_config.NotificationHub.Enabled || !_config.NotificationHub.EnableWeChat)
+            return false;
+        string pn = BindTargetRule.CleanProcessName(s.ProcessName);
+        return pn.Equals("Weixin", StringComparison.OrdinalIgnoreCase) ||
+               pn.Equals("WeChat", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsWindowTransparentUiaHiddenNow(IntPtr hwnd)
+    {
+        int ex = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
+        if ((ex & (NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TRANSPARENT)) !=
+            (NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TRANSPARENT))
+        {
+            return false;
+        }
+        if (NativeMethods.GetLayeredWindowAttributes(hwnd, out _, out byte alpha, out uint flags))
+        {
+            return (flags & NativeMethods.LWA_ALPHA) != 0 && alpha == 0;
+        }
+        return false;
+    }
+
+    private static void ApplyTransparentUiaHide(DockedSession s)
+    {
+        int curEx = NativeMethods.GetWindowLong(s.Hwnd, NativeMethods.GWL_EXSTYLE);
+        if (!s.HasSavedPreHideExStyle)
+        {
+            s.SavedPreHideExStyle = curEx;
+            s.HasSavedPreHideExStyle = true;
+        }
+
+        int targetEx = curEx | NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TRANSPARENT;
+        if (targetEx != curEx)
+        {
+            NativeMethods.SetWindowLong(s.Hwnd, NativeMethods.GWL_EXSTYLE, targetEx);
+        }
+
+        // 先设置 Alpha=0 全透明，再保持可见并原地沉底，避免 Qt 窗口边界钳位回弹或闪烁
+        NativeMethods.SetLayeredWindowAttributes(s.Hwnd, 0, 0, NativeMethods.LWA_ALPHA);
+        if (!NativeMethods.IsWindowVisible(s.Hwnd))
+        {
+            NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+        }
+
+        NativeMethods.SetWindowPos(
+            s.Hwnd,
+            HwndBottom,
+            0,
+            0,
+            0,
+            0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | SwpHideMoveFlags);
+
+        s.IsTransparentUiaHidden = true;
+        s.IsTopMostApplied = false;
+    }
+
+    private void RestoreTransparentUiaHide(DockedSession s)
+    {
+        if (!s.IsTransparentUiaHidden && !s.HasSavedPreHideExStyle)
+            return;
+
+        if (IsHwndOwnedBySession(s.Hwnd, s))
+        {
+            int curEx = NativeMethods.GetWindowLong(s.Hwnd, NativeMethods.GWL_EXSTYLE);
+            if ((curEx & NativeMethods.WS_EX_LAYERED) != 0)
+            {
+                NativeMethods.SetLayeredWindowAttributes(s.Hwnd, 0, 255, NativeMethods.LWA_ALPHA);
+            }
+
+            int restoredEx = curEx;
+            if (s.HasSavedPreHideExStyle)
+            {
+                if ((s.SavedPreHideExStyle & NativeMethods.WS_EX_TRANSPARENT) == 0)
+                    restoredEx &= ~NativeMethods.WS_EX_TRANSPARENT;
+                if ((s.SavedPreHideExStyle & NativeMethods.WS_EX_LAYERED) == 0)
+                    restoredEx &= ~NativeMethods.WS_EX_LAYERED;
+            }
+            else
+            {
+                restoredEx &= ~(NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_LAYERED);
+            }
+
+            if (restoredEx != curEx)
+            {
+                NativeMethods.SetWindowLong(s.Hwnd, NativeMethods.GWL_EXSTYLE, restoredEx);
+            }
+        }
+
+        s.IsTransparentUiaHidden = false;
+        s.HasSavedPreHideExStyle = false;
+        s.SavedPreHideExStyle = 0;
+    }
+
+    /// <summary>
+    /// 通知区开关变更时，热切换已贴边隐藏微信窗口的隐藏方式（SW_HIDE ↔ 原地透明穿透隐藏）。
+    /// </summary>
+    public void SyncWeChatOffscreenHideMode()
+    {
+        foreach (var s in _sessions.Values)
+        {
+            if (!s.HasValidHwnd || !IsHwndOwnedBySession(s.Hwnd, s))
+                continue;
+            if (s.State != DockState.Hidden || !s.IsHiddenByEdgeStudio || s.IsHiddenForFullscreen)
+                continue;
+
+            string pn = BindTargetRule.CleanProcessName(s.ProcessName);
+            if (!pn.Equals("Weixin", StringComparison.OrdinalIgnoreCase) &&
+                !pn.Equals("WeChat", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var rule = GetRuleForSession(s);
+            bool wantTransparent = ShouldUseTransparentUiaHide(s);
+            if (wantTransparent && (!s.IsTransparentUiaHidden || !IsWindowTransparentUiaHiddenNow(s.Hwnd)))
+            {
+                ApplyTransparentUiaHide(s);
+                SyncTaskbarVisibility(s, rule, forceReapply: true);
+            }
+            else if (!wantTransparent && s.IsTransparentUiaHidden)
+            {
+                NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_HIDE);
+                RestoreTransparentUiaHide(s);
+                SyncTaskbarVisibility(s, rule, forceReapply: true);
+            }
+        }
+    }
+
     private void CompleteHideWithSwHide(DockedSession s, BindTargetRule? rule, bool notifyStateChanged = true)
     {
         if (!IsHwndOwnedBySession(s.Hwnd, s))
             return;
-        if (s.State == DockState.Hidden && s.IsHiddenByEdgeStudio && !NativeMethods.IsWindowVisible(s.Hwnd))
+        bool alreadyHidden = s.IsTransparentUiaHidden
+            ? (NativeMethods.IsWindowVisible(s.Hwnd) && IsWindowTransparentUiaHiddenNow(s.Hwnd))
+            : !NativeMethods.IsWindowVisible(s.Hwnd);
+        if (s.State == DockState.Hidden && s.IsHiddenByEdgeStudio && alreadyHidden)
             return;
 
         long now = Environment.TickCount64;
         EnsureDwmTransitionsDisabled(s);
         s.LastHiddenTitle = NativeMethods.GetWindowTitle(s.Hwnd);
 
-        // 先执行隐藏，再同步任务栏与副窗属性，避免仍可见期间切换扩展属性引发二次闪烁
-        NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_HIDE);
+        if (ShouldUseTransparentUiaHide(s))
+        {
+            // 微信 4.0 (Qt 5.15) 在 SW_HIDE 下会清空 UIA 子树、移出屏幕外会触发边界回弹；改用原地全透明穿透隐藏
+            ApplyTransparentUiaHide(s);
+        }
+        else
+        {
+            // 先执行隐藏，再同步任务栏与副窗属性，避免仍可见期间切换扩展属性引发二次闪烁
+            NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_HIDE);
+            RestoreTransparentUiaHide(s);
+        }
 
         s.LastHideTick = now;
         s.IsHiddenByEdgeStudio = true;
@@ -3134,7 +3319,9 @@ public sealed class EdgeHideController : IDisposable
         if (toVisible)
         {
             BreakHideCooldown(s);
-            bool wasSwHidden = s.IsHiddenByEdgeStudio || !NativeMethods.IsWindowVisible(s.Hwnd);
+            bool wasTransparent = s.IsTransparentUiaHidden;
+            RestoreTransparentUiaHide(s);
+            bool wasSwHidden = s.IsHiddenByEdgeStudio || wasTransparent || !NativeMethods.IsWindowVisible(s.Hwnd);
             s.IsHiddenByEdgeStudio = false;
 
             if (!NativeMethods.GetWindowRect(s.Hwnd, out var rect))
@@ -3306,7 +3493,8 @@ public sealed class EdgeHideController : IDisposable
         {
             return;
         }
-        if (s.IsHiddenByEdgeStudio && !NativeMethods.IsWindowVisible(s.Hwnd))
+        if (s.IsHiddenByEdgeStudio &&
+            (!NativeMethods.IsWindowVisible(s.Hwnd) || (s.IsTransparentUiaHidden && IsWindowTransparentUiaHiddenNow(s.Hwnd))))
         {
             s.State = DockState.Hidden;
             s.SlotState = BookmarkSlotState.Hidden;
@@ -3342,7 +3530,7 @@ public sealed class EdgeHideController : IDisposable
         s.LaunchAnchoringUntil = 0;
         RefreshActiveLaunchAnchorsFlag(hideNow);
 
-        if (_config.AnimationDurationMs <= 0 || s.Edge == DockEdge.Top || isZoomed)
+        if (_config.AnimationDurationMs <= 0 || s.Edge == DockEdge.Top || isZoomed || ShouldUseTransparentUiaHide(s))
         {
             CompleteHideWithSwHide(s, rule, notifyStateChanged: true);
             return;
@@ -4098,6 +4286,27 @@ public sealed class EdgeHideController : IDisposable
         {
             var (fsMon, _) = _config.BlockOnFullscreen ? GetActiveFullscreenMonitor() : (IntPtr.Zero, IntPtr.Zero);
             _bookmarkManager.ReinforceTopmostZOrder(fsMon);
+        }
+
+        // 若透明穿透隐藏中的窗口被外部（如系统托盘/全局热键）唤起至前台，立即恢复 Alpha=255 与原扩展样式
+        bool transparentRestored = false;
+        foreach (var ts in _sessions.Values)
+        {
+            if (ts.IsTransparentUiaHidden &&
+                (ts.Hwnd == fgHwnd || NativeMethods.GetAncestor(fgHwnd, NativeMethods.GA_ROOT) == ts.Hwnd))
+            {
+                RestoreTransparentUiaHide(ts);
+                ts.State = DockState.Visible;
+                ts.SlotState = BookmarkSlotState.Visible;
+                ts.IsHiddenByEdgeStudio = false;
+                SyncTaskbarVisibility(ts, GetRuleForSession(ts), forceReapply: true);
+                transparentRestored = true;
+            }
+        }
+        if (transparentRestored)
+        {
+            SyncRuntimeSnapshot();
+            StateChanged?.Invoke();
         }
 
         bool allowNormalAutoHide = _config.Bookmark.TriggerMode is BookmarkTriggerMode.ClickAutoHide or BookmarkTriggerMode.EdgeBump;

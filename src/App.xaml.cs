@@ -394,6 +394,7 @@ public partial class App : Application
         _notificationOverlay?.ApplyTheme(_config.Personalization);
         _notificationOverlay?.UpdateSettings(_config.NotificationHub);
         _notificationWatcher?.UpdateSettings(_config.NotificationHub);
+        _controller.SyncWeChatOffscreenHideMode();
         _controller.UpdateConfig(_config);
         _desktopDblClickWatcher.SetEnabled(_config.DesktopDoubleClick.Enabled);
         _hotkeyManager.ApplyHotkeys(_config.Hotkeys, out _);
@@ -429,6 +430,7 @@ public partial class App : Application
         _desktopLyricOverlay?.ApplySettings(_config.Bookmark, _config.Personalization);
         _notificationOverlay?.UpdateSettings(_config.NotificationHub);
         _notificationWatcher?.UpdateSettings(_config.NotificationHub);
+        _controller?.SyncWeChatOffscreenHideMode();
         if (!_config.Bookmark.EnableHoverMediaWidget)
         {
             HideMediaMiniPlayer();
@@ -1201,6 +1203,16 @@ public partial class App : Application
             if (IsExiting) return;
             _controller.TryActivateNotificationTarget(msg.SourceHwnd, msg.ProcessName);
         });
+        _notificationOverlay.CardMuteRequested += msg => _dispatcher.TryEnqueue(() =>
+        {
+            if (IsExiting) return;
+            if (_config.NotificationHub.AddMutedSender(msg.AppKey, msg.SenderName))
+            {
+                _config.NotificationHub.Normalize();
+                SaveConfigInternal();
+                _notificationWatcher?.UpdateSettings(_config.NotificationHub);
+            }
+        });
 
         RefreshNotificationTargetsSnapshot();
 
@@ -1211,6 +1223,7 @@ public partial class App : Application
             _notificationOverlay?.PushNotification(msg);
         });
         _notificationWatcher.Start(_config.NotificationHub);
+        _controller.SyncWeChatOffscreenHideMode();
     }
 
     public void SendTestNotification(NotificationHubSettings previewSettings)

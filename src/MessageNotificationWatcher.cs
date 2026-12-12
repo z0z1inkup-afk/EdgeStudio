@@ -26,17 +26,23 @@ internal readonly record struct NotificationTargetWindow(
 
 /// <summary>
 /// 微信 / QQ 桌面消息监听引擎（零注入、零内存读取、原生 COM VTable IUIAutomation）。
-/// 仅在目标窗口处于非前台时低频增量轮询（1300ms），通过会话快照 Diff 去重派发新消息通知。
+/// - 双源彻底隔离：微信与 QQ 拥有独立的 AppWatcherContext、独立后台线程、独立 COM 实例与异常退避边界；
+/// - 三层漏斗过滤：总未读数门控（1200ms 单节点）→ 前 8 条局部定向扫描 + 免打扰识别 + @我放行 → MutedSenders 黑名单兜底。
 /// </summary>
 internal sealed class MessageNotificationWatcher : IDisposable
 {
-    private const int PollIntervalMs = 1300;
+    private const int NormalPollIntervalMs = 1200;
+    private const int BackoffTier1Ms = 3000;
+    private const int BackoffTier2Ms = 5000;
+    private const int MaxSessionScanCount = 8;
+
     private const int CoInitMultiThreaded = 0x0;
     private const int CoENotInitialized = unchecked((int)0x800401F0);
     private const int RpcEChangedMode = unchecked((int)0x80010106);
 
     private const int TreeScopeChildren = 2;
     private const int TreeScopeDescendants = 4;
+    private const int UiaButtonControlTypeId = 50000;
     private const int UiaListControlTypeId = 50008;
     private const int UiaListItemControlTypeId = 50007;
     private const int UiaTextControlTypeId = 50020;
@@ -47,6 +53,10 @@ internal sealed class MessageNotificationWatcher : IDisposable
         @"^(?:\[)?(?<cnt>\d+)\+?(?:条未读|条新消息|条消息|条|未读)(?:\])?$",
         RegexOptions.Compiled);
 
+    private static readonly Regex s_navUnreadRegex = new(
+        @"(?<cnt>\d+)\+?\s*(?:条未读|条新消息|条消息|未读)?",
+        RegexOptions.Compiled);
+
     private static readonly Regex s_pureTimeRegex = new(
         @"^(?:刚刚|\d+\s*分钟前|昨天(?:\s*(?:上午|下午|凌晨|中午|晚上)?\s*\d{1,2}:\d{2}(?::\d{2})?)?|前天(?:\s*(?:上午|下午|凌晨|中午|晚上)?\s*\d{1,2}:\d{2}(?::\d{2})?)?|(?:上午|下午|凌晨|中午|晚上)?\s*\d{1,2}:\d{2}(?::\d{2})?|星期[一二三四五六日天]|周[一二三四五六日天]|\d{1,2}/\d{1,2}|\d{2,4}/\d{1,2}/\d{1,2}|\d{4}-\d{1,2}-\d{1,2}|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日)$",
         RegexOptions.Compiled);
@@ -55,17 +65,20 @@ internal sealed class MessageNotificationWatcher : IDisposable
         @"(?:\s+(?:刚刚|\d+\s*分钟前|(?:昨天|前天)?\s*(?:上午|下午|凌晨|中午|晚上)?\s*\d{1,2}:\d{2}(?::\d{2})?|星期[一二三四五六日天]|周[一二三四五六日天]|\d{1,2}/\d{1,2}|\d{2,4}/\d{1,2}/\d{1,2}|\d{4}-\d{1,2}-\d{1,2}))+$",
         RegexOptions.Compiled);
 
+    private static readonly string[] s_atMentionMarkers =
+    [
+        "[有人@我]",
+        "[有人@你]",
+        "[全体成员]",
+        "[@所有人]"
+    ];
+
     private readonly Func<IReadOnlyList<NotificationTargetWindow>> _getManagedTargets;
-    private readonly ManualResetEventSlim _wakeSignal = new(false);
     private readonly object _settingsLock = new();
-    private readonly Dictionary<string, ChatSessionSnapshot> _baselineSnapshots = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, NotifiedSnapshot> _lastNotifiedSnapshots = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, int> _zeroUnreadStreak = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _initializedApps = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, bool> _wasForegroundByApp = new(StringComparer.Ordinal);
+    private readonly AppWatcherContext _wechatContext;
+    private readonly AppWatcherContext _qqContext;
 
     private NotificationHubSettings _settings = new();
-    private Thread? _workerThread;
     private volatile bool _disposed;
 
     public event Action<IncomingMessageNotification>? MessageReceived;
@@ -81,11 +94,74 @@ internal sealed class MessageNotificationWatcher : IDisposable
         int LastUnreadCount);
 
     private sealed record ParsedSessionItem(
-        string ConversationKey,
         string SenderName,
         string MessagePreview,
         int UnreadCount,
         bool IsMuted);
+
+    /// <summary>
+    /// 单个应用监听源的完全隔离运行时上下文。
+    /// </summary>
+    private sealed class AppWatcherContext(string appKey, string threadName)
+    {
+        public string AppKey { get; } = appKey;
+        public string ThreadName { get; } = threadName;
+        public ManualResetEventSlim WakeSignal { get; } = new(false);
+        public Thread? WorkerThread { get; set; }
+
+        // 独立 COM 缓存（仅在本上下文所属工作线程内读写）
+        public IntPtr CachedHwnd { get; set; }
+        public IntPtr CachedNavTabElement { get; set; }
+        public IntPtr CachedNavBadgeElement { get; set; }
+        public IntPtr CachedSessionListElement { get; set; }
+
+        // 独立门控与去重状态机
+        public int LastTotalUnread { get; set; } = -1;
+        public bool TotalUnreadGateConfirmed { get; set; }
+        public bool BaselineInitialized { get; set; }
+        public bool WasForeground { get; set; }
+        public int ConsecutiveFailureCount { get; set; }
+        public int ResetVersion { get; set; }
+
+        public Dictionary<string, ChatSessionSnapshot> BaselineSnapshots { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, NotifiedSnapshot> LastNotifiedSnapshots { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, int> ZeroUnreadStreak { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> InferredMutedSenders { get; } = new(StringComparer.Ordinal);
+
+        public void ReleaseCachedElements()
+        {
+            if (CachedNavTabElement != IntPtr.Zero)
+            {
+                ReleaseCom(CachedNavTabElement);
+                CachedNavTabElement = IntPtr.Zero;
+            }
+            if (CachedNavBadgeElement != IntPtr.Zero)
+            {
+                ReleaseCom(CachedNavBadgeElement);
+                CachedNavBadgeElement = IntPtr.Zero;
+            }
+            if (CachedSessionListElement != IntPtr.Zero)
+            {
+                ReleaseCom(CachedSessionListElement);
+                CachedSessionListElement = IntPtr.Zero;
+            }
+        }
+
+        public void ResetAllStateOnWorkerThread()
+        {
+            ReleaseCachedElements();
+            CachedHwnd = IntPtr.Zero;
+            LastTotalUnread = -1;
+            TotalUnreadGateConfirmed = false;
+            BaselineInitialized = false;
+            WasForeground = false;
+            ConsecutiveFailureCount = 0;
+            BaselineSnapshots.Clear();
+            LastNotifiedSnapshots.Clear();
+            ZeroUnreadStreak.Clear();
+            InferredMutedSenders.Clear();
+        }
+    }
 
     private sealed class QqSessionDraft(bool isSelected)
     {
@@ -117,7 +193,6 @@ internal sealed class MessageNotificationWatcher : IDisposable
                 return null;
 
             return new ParsedSessionItem(
-                ConversationKey: SenderName,
                 SenderName: SenderName,
                 MessagePreview: preview,
                 UnreadCount: UnreadCount,
@@ -125,35 +200,31 @@ internal sealed class MessageNotificationWatcher : IDisposable
         }
     }
 
-    private static bool TryParseBadgeInt(string text, out int count)
-    {
-        count = 0;
-        if (string.IsNullOrWhiteSpace(text)) return false;
-        string t = text.Trim().TrimEnd('+');
-        if (int.TryParse(t, out int n) && n > 0 && n <= 9999)
-        {
-            count = n;
-            return true;
-        }
-        return TryParseUnreadNumber(text, out count);
-    }
-
     public MessageNotificationWatcher(Func<IReadOnlyList<NotificationTargetWindow>> getManagedTargets)
     {
         _getManagedTargets = getManagedTargets ?? throw new ArgumentNullException(nameof(getManagedTargets));
+        _wechatContext = new AppWatcherContext("wechat", "EdgeStudio.NotifyWatcher.WeChat");
+        _qqContext = new AppWatcherContext("qq", "EdgeStudio.NotifyWatcher.QQ");
     }
 
     public void Start(NotificationHubSettings initialSettings)
     {
         UpdateSettings(initialSettings);
-        if (_workerThread != null) return;
 
-        _workerThread = new Thread(WorkerLoop)
+        EnsureWorkerStarted(_wechatContext);
+        EnsureWorkerStarted(_qqContext);
+    }
+
+    private void EnsureWorkerStarted(AppWatcherContext ctx)
+    {
+        if (ctx.WorkerThread != null) return;
+
+        ctx.WorkerThread = new Thread(() => AppWorkerLoop(ctx))
         {
             IsBackground = true,
-            Name = "EdgeStudio.NotificationWatcher"
+            Name = ctx.ThreadName
         };
-        _workerThread.Start();
+        ctx.WorkerThread.Start();
     }
 
     public void UpdateSettings(NotificationHubSettings settings)
@@ -167,41 +238,18 @@ internal sealed class MessageNotificationWatcher : IDisposable
             _settings = settings.Clone();
             _settings.Normalize();
 
-            if (!wasEnabled && _settings.Enabled)
+            if ((!wasEnabled && _settings.Enabled) || (!wasWeChat && _settings.EnableWeChat))
             {
-                _baselineSnapshots.Clear();
-                _lastNotifiedSnapshots.Clear();
-                _zeroUnreadStreak.Clear();
-                _initializedApps.Clear();
-                _wasForegroundByApp.Clear();
+                _wechatContext.ResetVersion++;
             }
-            else
+            if ((!wasEnabled && _settings.Enabled) || (!wasQq && _settings.EnableQQ))
             {
-                if (!wasWeChat && _settings.EnableWeChat)
-                {
-                    ClearAppSnapshots("wechat");
-                }
-                if (!wasQq && _settings.EnableQQ)
-                {
-                    ClearAppSnapshots("qq");
-                }
+                _qqContext.ResetVersion++;
             }
         }
-        _wakeSignal.Set();
-    }
 
-    private void ClearAppSnapshots(string appKey)
-    {
-        string prefix = appKey + "::";
-        foreach (string k in _baselineSnapshots.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
-            _baselineSnapshots.Remove(k);
-        foreach (string k in _lastNotifiedSnapshots.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
-            _lastNotifiedSnapshots.Remove(k);
-        foreach (string k in _zeroUnreadStreak.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
-            _zeroUnreadStreak.Remove(k);
-
-        _initializedApps.Remove(appKey);
-        _wasForegroundByApp.Remove(appKey);
+        _wechatContext.WakeSignal.Set();
+        _qqContext.WakeSignal.Set();
     }
 
     private NotificationHubSettings GetSettingsSnapshot()
@@ -212,11 +260,15 @@ internal sealed class MessageNotificationWatcher : IDisposable
         }
     }
 
-    private void WorkerLoop()
+    private bool IsAppEnabled(NotificationHubSettings cfg, string appKey) =>
+        cfg.Enabled && (appKey == "wechat" ? cfg.EnableWeChat : cfg.EnableQQ);
+
+    private void AppWorkerLoop(AppWatcherContext ctx)
     {
         bool comInitializedHere = false;
         IntPtr pUia = IntPtr.Zero;
         IntPtr pTrueCond = IntPtr.Zero;
+        int observedResetVersion = -1;
 
         try
         {
@@ -229,11 +281,21 @@ internal sealed class MessageNotificationWatcher : IDisposable
             while (!_disposed)
             {
                 var cfg = GetSettingsSnapshot();
-                if (!cfg.Enabled || (!cfg.EnableWeChat && !cfg.EnableQQ))
+                if (!IsAppEnabled(cfg, ctx.AppKey))
                 {
-                    _wakeSignal.Wait(PollIntervalMs);
-                    _wakeSignal.Reset();
+                    if (ctx.CachedHwnd != IntPtr.Zero || ctx.BaselineInitialized)
+                    {
+                        ctx.ResetAllStateOnWorkerThread();
+                    }
+                    ctx.WakeSignal.Wait(NormalPollIntervalMs);
+                    ctx.WakeSignal.Reset();
                     continue;
+                }
+
+                if (observedResetVersion != ctx.ResetVersion)
+                {
+                    observedResetVersion = ctx.ResetVersion;
+                    ctx.ResetAllStateOnWorkerThread();
                 }
 
                 if (pUia == IntPtr.Zero || pTrueCond == IntPtr.Zero)
@@ -241,24 +303,35 @@ internal sealed class MessageNotificationWatcher : IDisposable
                     EnsureUiaReady(ref pUia, ref pTrueCond);
                 }
 
+                int waitMs = NormalPollIntervalMs;
                 if (pUia != IntPtr.Zero && pTrueCond != IntPtr.Zero)
                 {
                     try
                     {
-                        PollOnce(pUia, pTrueCond, cfg);
+                        PollContextOnce(ctx, pUia, pTrueCond, cfg);
+                        ctx.ConsecutiveFailureCount = 0;
                     }
                     catch
                     {
-                        // 忽略单次目标窗口瞬时销毁或跨进程超时异常
+                        ctx.ConsecutiveFailureCount++;
+                        ctx.ReleaseCachedElements();
+                        waitMs = ctx.ConsecutiveFailureCount >= 6
+                            ? BackoffTier2Ms
+                            : (ctx.ConsecutiveFailureCount >= 3 ? BackoffTier1Ms : NormalPollIntervalMs);
                     }
                 }
+                else
+                {
+                    waitMs = BackoffTier1Ms;
+                }
 
-                _wakeSignal.Wait(PollIntervalMs);
-                _wakeSignal.Reset();
+                ctx.WakeSignal.Wait(waitMs);
+                ctx.WakeSignal.Reset();
             }
         }
         finally
         {
+            ctx.ReleaseCachedElements();
             ReleaseCom(pTrueCond);
             ReleaseCom(pUia);
             if (comInitializedHere)
@@ -268,219 +341,244 @@ internal sealed class MessageNotificationWatcher : IDisposable
         }
     }
 
-    private static void EnsureUiaReady(ref IntPtr pUia, ref IntPtr pTrueCond)
+    private void PollContextOnce(
+        AppWatcherContext ctx,
+        IntPtr pUia,
+        IntPtr pTrueCond,
+        NotificationHubSettings cfg)
     {
-        if (pUia == IntPtr.Zero)
+        var target = ResolveSingleTarget(ctx.AppKey);
+        if (target == null)
         {
-            Guid clsidUia = new("ff48dba4-60ef-4201-aa87-54103eef594e"); // CLSID_CUIAutomation
-            Guid iidUia = new("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee");   // IID_IUIAutomation
-            int hr = Win32.CoCreateInstance(ref clsidUia, IntPtr.Zero, 1, ref iidUia, out pUia);
-            if (hr == CoENotInitialized)
+            if (ctx.CachedHwnd != IntPtr.Zero)
             {
-                int initHr = Win32.CoInitializeEx(IntPtr.Zero, CoInitMultiThreaded);
-                if (initHr != RpcEChangedMode)
-                {
-                    Win32.CoCreateInstance(ref clsidUia, IntPtr.Zero, 1, ref iidUia, out pUia);
-                }
+                ctx.ResetAllStateOnWorkerThread();
             }
-        }
-
-        if (pUia != IntPtr.Zero && pTrueCond == IntPtr.Zero)
-        {
-            IntPtr uiaVtbl = Marshal.ReadIntPtr(pUia);
-            var createTrueCond = Marshal.GetDelegateForFunctionPointer<UiaCreateTrueConditionDelegate>(
-                Marshal.ReadIntPtr(uiaVtbl, 21 * IntPtr.Size)); // Slot 21: CreateTrueCondition
-            if (createTrueCond(pUia, out pTrueCond) != 0)
-            {
-                pTrueCond = IntPtr.Zero;
-            }
-        }
-    }
-
-    private void PollOnce(IntPtr pUia, IntPtr pTrueCond, NotificationHubSettings cfg)
-    {
-        var targets = ResolveTargets(cfg);
-        if (targets.Count == 0)
             return;
+        }
 
+        // 前台激活态仅暂停当前应用自身
         IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
         uint fgPid = 0;
         if (fgHwnd != IntPtr.Zero)
         {
             NativeMethods.GetWindowThreadProcessId(fgHwnd, out fgPid);
         }
-
-        IntPtr uiaVtbl = Marshal.ReadIntPtr(pUia);
-        var elementFromHandle = Marshal.GetDelegateForFunctionPointer<UiaElementFromHandleDelegate>(
-            Marshal.ReadIntPtr(uiaVtbl, 6 * IntPtr.Size)); // Slot 6: ElementFromHandle
-
-        foreach (var target in targets)
+        if (target.Value.Hwnd == fgHwnd || (fgPid != 0 && fgPid == target.Value.Pid))
         {
-            if (_disposed) return;
+            ctx.WasForeground = true;
+            return;
+        }
 
-            bool isForeground = target.Hwnd == fgHwnd || (fgPid != 0 && fgPid == target.Pid);
-            if (isForeground)
+        bool returnedFromForeground = ctx.WasForeground;
+        if (returnedFromForeground)
+        {
+            ctx.WasForeground = false;
+            ctx.InferredMutedSenders.Clear();
+        }
+
+        if (ctx.CachedHwnd != target.Value.Hwnd)
+        {
+            ctx.ResetAllStateOnWorkerThread();
+            ctx.CachedHwnd = target.Value.Hwnd;
+        }
+
+        if (ctx.CachedSessionListElement == IntPtr.Zero)
+        {
+            LocateAndCacheAppElements(ctx, pUia, pTrueCond, target.Value);
+        }
+
+        if (ctx.CachedSessionListElement == IntPtr.Zero)
+        {
+            ctx.ConsecutiveFailureCount++;
+            return;
+        }
+
+        // 第一层：总未读数门控（常态 1200ms 仅读 1 个导航节点）
+        int totalUnread = ReadTotalUnreadCount(ctx);
+        bool gatePassed = true;
+        bool syncReadOnly = false;
+
+        if (ctx.AppKey == "qq")
+        {
+            if (totalUnread >= 0 && ctx.BaselineInitialized && !returnedFromForeground)
             {
-                _wasForegroundByApp[target.AppKey] = true;
-                continue;
-            }
-
-            bool returnedFromForeground = _wasForegroundByApp.TryGetValue(target.AppKey, out bool wasFg) && wasFg;
-            if (returnedFromForeground)
-            {
-                _wasForegroundByApp[target.AppKey] = false;
-            }
-
-            var items = ReadTargetSessionItems(pUia, elementFromHandle, pTrueCond, target, out string currentChatName, out int activeUnreadBarCount);
-            if (items == null)
-                continue;
-
-            bool baselineReady = _initializedApps.Contains(target.AppKey) && !returnedFromForeground;
-
-            // 同轮按 (AppKey, SenderName) 聚合去重，避免微信置顶与非置顶同名会话相互覆盖
-            var aggregated = new Dictionary<string, ParsedSessionItem>(StringComparer.Ordinal);
-            foreach (var rawItem in items)
-            {
-                string senderKey = $"{target.AppKey}::{rawItem.SenderName}";
-                if (!aggregated.TryGetValue(senderKey, out var existing))
+                if (totalUnread <= ctx.LastTotalUnread)
                 {
-                    aggregated[senderKey] = rawItem;
-                }
-                else if (rawItem.UnreadCount > 0 && existing.UnreadCount <= 0)
-                {
-                    aggregated[senderKey] = rawItem;
-                }
-            }
-
-            foreach (var kv in aggregated)
-            {
-                string fullKey = kv.Key;
-                var item = kv.Value;
-
-                string normPreview = NormalizePreviewForDiff(item.MessagePreview);
-                int effectiveUnread = item.UnreadCount;
-                bool isCurrentActiveChat = !string.IsNullOrWhiteSpace(currentChatName) &&
-                    string.Equals(item.SenderName, currentChatName, StringComparison.Ordinal);
-
-                _baselineSnapshots.TryGetValue(fullKey, out var prevBaseline);
-
-                if (isCurrentActiveChat && activeUnreadBarCount > 0)
-                {
-                    effectiveUnread = Math.Max(effectiveUnread, activeUnreadBarCount);
-                }
-                else if ((isCurrentActiveChat || target.AppKey == "qq") && baselineReady && !item.IsMuted &&
-                         !string.IsNullOrWhiteSpace(normPreview) &&
-                         prevBaseline != null &&
-                         !string.Equals(prevBaseline.Preview, normPreview, StringComparison.Ordinal))
-                {
-                    effectiveUnread = Math.Max(effectiveUnread, 1);
-                }
-
-                _baselineSnapshots[fullKey] = new ChatSessionSnapshot(item.SenderName, normPreview, effectiveUnread, item.IsMuted);
-
-                if (!baselineReady)
-                {
-                    // 首轮初始化或刚从前台切回后台首轮：同步写入已播报基线，绝不补发历史未读
-                    if (effectiveUnread > 0 && !item.IsMuted)
+                    if (totalUnread == 0 && ctx.LastTotalUnread > 0)
                     {
-                        _lastNotifiedSnapshots[fullKey] = new NotifiedSnapshot(normPreview, effectiveUnread);
-                        _zeroUnreadStreak[fullKey] = 0;
+                        // 从有未读变为 0 时做一次已读同步清理，绝不弹窗
+                        syncReadOnly = true;
                     }
                     else
                     {
-                        _lastNotifiedSnapshots.Remove(fullKey);
-                        _zeroUnreadStreak.Remove(fullKey);
+                        gatePassed = false;
                     }
-                    continue;
                 }
-
-                if (effectiveUnread <= 0)
-                {
-                    // 仅当会话在 UIA 中明确已读归零（连续 2 轮为 0）后才清除播报快照
-                    int streak = _zeroUnreadStreak.TryGetValue(fullKey, out int s) ? s + 1 : 1;
-                    _zeroUnreadStreak[fullKey] = streak;
-                    if (streak >= 2)
-                    {
-                        _lastNotifiedSnapshots.Remove(fullKey);
-                    }
-                    continue;
-                }
-
-                _zeroUnreadStreak[fullKey] = 0;
-
-                if (item.IsMuted)
-                    continue;
-
-                bool shouldNotify = !_lastNotifiedSnapshots.TryGetValue(fullKey, out var prevNotified) ||
-                                    !string.Equals(normPreview, prevNotified.LastPreview, StringComparison.Ordinal) ||
-                                    effectiveUnread > prevNotified.LastUnreadCount;
-
-                if (!shouldNotify)
-                    continue;
-
-                _lastNotifiedSnapshots[fullKey] = new NotifiedSnapshot(normPreview, effectiveUnread);
-
-                MessageReceived?.Invoke(new IncomingMessageNotification
-                {
-                    AppKey = target.AppKey,
-                    ProcessName = target.ProcessName,
-                    ExePath = target.ExePath,
-                    ProcessId = target.Pid,
-                    SourceHwnd = target.Hwnd,
-                    SenderName = item.SenderName,
-                    MessagePreview = string.IsNullOrWhiteSpace(normPreview) ? "发来一条新消息" : normPreview,
-                    UnreadCount = effectiveUnread,
-                    ReceivedAt = DateTime.Now
-                });
+                ctx.LastTotalUnread = totalUnread;
             }
-
-            if (!_initializedApps.Contains(target.AppKey))
+            else if (totalUnread >= 0)
             {
-                _initializedApps.Add(target.AppKey);
+                ctx.LastTotalUnread = totalUnread;
             }
+        }
+        else if (ctx.AppKey == "wechat")
+        {
+            if (totalUnread > 0)
+            {
+                ctx.TotalUnreadGateConfirmed = true;
+            }
+            if (ctx.TotalUnreadGateConfirmed && totalUnread >= 0 && ctx.BaselineInitialized && !returnedFromForeground)
+            {
+                if (totalUnread <= ctx.LastTotalUnread)
+                {
+                    if (totalUnread == 0 && ctx.LastTotalUnread > 0)
+                        syncReadOnly = true;
+                    else
+                        gatePassed = false;
+                }
+                ctx.LastTotalUnread = totalUnread;
+            }
+            else if (totalUnread >= 0)
+            {
+                ctx.LastTotalUnread = totalUnread;
+            }
+        }
+
+        if (!gatePassed)
+            return;
+
+        // 第二层：仅扫描会话列表前 8 条直接子项
+        var items = ReadTopSessionItems(ctx, pTrueCond, out bool listCallFailed);
+        if (listCallFailed)
+        {
+            ctx.ReleaseCachedElements();
+            throw new InvalidOperationException("Session list UIA element invalidated.");
+        }
+
+        bool baselineReady = ctx.BaselineInitialized && !returnedFromForeground;
+
+        // 同轮按 SenderName 聚合去重（避免置顶与非置顶同名项相互覆盖）
+        var aggregated = new Dictionary<string, ParsedSessionItem>(StringComparer.Ordinal);
+        foreach (var rawItem in items)
+        {
+            if (!aggregated.TryGetValue(rawItem.SenderName, out var existing))
+            {
+                aggregated[rawItem.SenderName] = rawItem;
+            }
+            else if (rawItem.UnreadCount > 0 && existing.UnreadCount <= 0)
+            {
+                aggregated[rawItem.SenderName] = rawItem;
+            }
+        }
+
+        foreach (var kv in aggregated)
+        {
+            var item = kv.Value;
+            string normPreview = NormalizePreviewForDiff(item.MessagePreview);
+            int effectiveUnread = item.UnreadCount;
+            bool isMuted = item.IsMuted;
+
+            // QQ 灰点免打扰自动学习：当总未读数为 0 或首次建基线时，仍带未读数字的会话必为免打扰群
+            if (ctx.AppKey == "qq")
+            {
+                if (!isMuted && effectiveUnread > 0 && (!baselineReady || totalUnread == 0))
+                {
+                    ctx.InferredMutedSenders.Add(item.SenderName);
+                }
+                if (ctx.InferredMutedSenders.Contains(item.SenderName))
+                {
+                    isMuted = true;
+                }
+            }
+
+            ctx.BaselineSnapshots.TryGetValue(item.SenderName, out var prevBaseline);
+            ctx.BaselineSnapshots[item.SenderName] = new ChatSessionSnapshot(item.SenderName, normPreview, effectiveUnread, isMuted);
+
+            if (!baselineReady)
+            {
+                // 首轮初始化或从前台切回后台首轮：同步写入基线，绝不补发历史未读
+                if (effectiveUnread > 0 && (!isMuted || (cfg.AllowAtMentionInMutedGroup && HasAtMentionMarker(normPreview))))
+                {
+                    ctx.LastNotifiedSnapshots[item.SenderName] = new NotifiedSnapshot(normPreview, effectiveUnread);
+                    ctx.ZeroUnreadStreak[item.SenderName] = 0;
+                }
+                else
+                {
+                    ctx.LastNotifiedSnapshots.Remove(item.SenderName);
+                    ctx.ZeroUnreadStreak.Remove(item.SenderName);
+                }
+                continue;
+            }
+
+            if (effectiveUnread <= 0 || syncReadOnly)
+            {
+                int streak = ctx.ZeroUnreadStreak.TryGetValue(item.SenderName, out int s) ? s + 1 : 1;
+                ctx.ZeroUnreadStreak[item.SenderName] = streak;
+                if (streak >= 2 || syncReadOnly)
+                {
+                    ctx.LastNotifiedSnapshots.Remove(item.SenderName);
+                }
+                continue;
+            }
+
+            ctx.ZeroUnreadStreak[item.SenderName] = 0;
+
+            // 免打扰过滤 + @我高优先级特例放行
+            if (isMuted)
+            {
+                bool allowMention = cfg.AllowAtMentionInMutedGroup && HasAtMentionMarker(normPreview);
+                if (!allowMention)
+                    continue;
+            }
+
+            // 第三层：本地黑名单兜底
+            if (cfg.IsSenderMuted(ctx.AppKey, item.SenderName))
+                continue;
+
+            bool shouldNotify = !ctx.LastNotifiedSnapshots.TryGetValue(item.SenderName, out var prevNotified) ||
+                                !string.Equals(normPreview, prevNotified.LastPreview, StringComparison.Ordinal) ||
+                                effectiveUnread > prevNotified.LastUnreadCount;
+
+            if (!shouldNotify)
+                continue;
+
+            ctx.LastNotifiedSnapshots[item.SenderName] = new NotifiedSnapshot(normPreview, effectiveUnread);
+
+            MessageReceived?.Invoke(new IncomingMessageNotification
+            {
+                AppKey = target.Value.AppKey,
+                ProcessName = target.Value.ProcessName,
+                ExePath = target.Value.ExePath,
+                ProcessId = target.Value.Pid,
+                SourceHwnd = target.Value.Hwnd,
+                SenderName = item.SenderName,
+                MessagePreview = string.IsNullOrWhiteSpace(normPreview) ? "发来一条新消息" : normPreview,
+                UnreadCount = effectiveUnread,
+                ReceivedAt = DateTime.Now
+            });
+        }
+
+        if (!ctx.BaselineInitialized)
+        {
+            ctx.BaselineInitialized = true;
         }
     }
 
-    private static string NormalizePreviewForDiff(string raw)
+    private NotificationTargetWindow? ResolveSingleTarget(string appKey)
     {
-        if (string.IsNullOrWhiteSpace(raw))
-            return string.Empty;
-
-        string collapsed = Regex.Replace(raw.Trim(), @"\s+", " ");
-        string stripped = s_trailingTimeRegex.Replace(collapsed, "").Trim();
-        return s_pureTimeRegex.IsMatch(stripped) ? string.Empty : stripped;
-    }
-
-    private List<NotificationTargetWindow> ResolveTargets(NotificationHubSettings cfg)
-    {
-        var result = new List<NotificationTargetWindow>(2);
-        var coveredApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
         try
         {
             var managed = _getManagedTargets();
             foreach (var t in managed)
             {
-                if (t.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(t.Hwnd)) continue;
-                if (t.AppKey == "wechat" && !cfg.EnableWeChat) continue;
-                if (t.AppKey == "qq" && !cfg.EnableQQ) continue;
-
-                if (coveredApps.Add(t.AppKey))
-                {
-                    result.Add(t);
-                }
+                if (t.AppKey == appKey && t.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(t.Hwnd))
+                    return t;
             }
         }
         catch { }
 
-        bool needWeChat = cfg.EnableWeChat && !coveredApps.Contains("wechat");
-        bool needQq = cfg.EnableQQ && !coveredApps.Contains("qq");
-        if (!needWeChat && !needQq)
-            return result;
-
-        var fallbackByApp = new Dictionary<string, (NotificationTargetWindow Win, long Area)>(StringComparer.OrdinalIgnoreCase);
-        var pidMap = new Dictionary<uint, (string ProcName, string AppKey)>();
-
+        var pidMap = new Dictionary<uint, string>();
         try
         {
             foreach (var p in System.Diagnostics.Process.GetProcesses())
@@ -488,14 +586,14 @@ internal sealed class MessageNotificationWatcher : IDisposable
                 try
                 {
                     string pn = p.ProcessName;
-                    if (needWeChat && (pn.Equals("Weixin", StringComparison.OrdinalIgnoreCase) ||
-                                       pn.Equals("WeChat", StringComparison.OrdinalIgnoreCase)))
+                    if (appKey == "wechat" && (pn.Equals("Weixin", StringComparison.OrdinalIgnoreCase) ||
+                                               pn.Equals("WeChat", StringComparison.OrdinalIgnoreCase)))
                     {
-                        pidMap[(uint)p.Id] = (pn, "wechat");
+                        pidMap[(uint)p.Id] = pn;
                     }
-                    else if (needQq && pn.Equals("QQ", StringComparison.OrdinalIgnoreCase))
+                    else if (appKey == "qq" && pn.Equals("QQ", StringComparison.OrdinalIgnoreCase))
                     {
-                        pidMap[(uint)p.Id] = (pn, "qq");
+                        pidMap[(uint)p.Id] = pn;
                     }
                 }
                 catch { }
@@ -508,17 +606,20 @@ internal sealed class MessageNotificationWatcher : IDisposable
         catch { }
 
         if (pidMap.Count == 0)
-            return result;
+            return null;
+
+        NotificationTargetWindow? best = null;
+        long bestScore = long.MinValue;
 
         NativeMethods.EnumWindows((h, _) =>
         {
             NativeMethods.GetWindowThreadProcessId(h, out uint pid);
-            if (!pidMap.TryGetValue(pid, out var info))
+            if (!pidMap.TryGetValue(pid, out string? procName))
                 return true;
 
             if (!NativeMethods.GetWindowRect(h, out var rect))
                 return true;
-            if (rect.Width < 300 || rect.Height < 240)
+            if (rect.Width < 360 || rect.Height < 280)
                 return true;
 
             var clsSb = new System.Text.StringBuilder(128);
@@ -533,50 +634,54 @@ internal sealed class MessageNotificationWatcher : IDisposable
                 return true;
             }
 
+            string title = NativeMethods.GetWindowTitle(h);
+            if (appKey == "qq" && title.Equals("资料卡", StringComparison.Ordinal))
+                return true;
+
             long area = (long)rect.Width * rect.Height;
             bool isVisible = NativeMethods.IsWindowVisible(h);
-            long score = (isVisible ? 1_000_000_000L : 0L) + area;
-            if (!fallbackByApp.TryGetValue(info.AppKey, out var cur) || score > cur.Area)
+            long titleBonus = (appKey == "qq" && title.Equals("QQ", StringComparison.Ordinal)) ||
+                              (appKey == "wechat" && title.Equals("微信", StringComparison.Ordinal))
+                ? 500_000_000L
+                : 0L;
+            long score = (isVisible ? 1_000_000_000L : 0L) + titleBonus + area;
+            if (score > bestScore)
             {
+                bestScore = score;
                 string exe = NativeMethods.GetProcessFullPath(pid) ?? "";
-                fallbackByApp[info.AppKey] = (new NotificationTargetWindow(h, pid, info.ProcName, exe, info.AppKey), score);
+                best = new NotificationTargetWindow(h, pid, procName, exe, appKey);
             }
             return true;
         }, IntPtr.Zero);
 
-        foreach (var kv in fallbackByApp)
-        {
-            result.Add(kv.Value.Win);
-        }
-
-        return result;
+        return best;
     }
 
-    private static List<ParsedSessionItem>? ReadTargetSessionItems(
+    private static void LocateAndCacheAppElements(
+        AppWatcherContext ctx,
         IntPtr pUia,
-        UiaElementFromHandleDelegate elementFromHandle,
         IntPtr pTrueCond,
-        NotificationTargetWindow target,
-        out string currentChatName,
-        out int activeUnreadBarCount)
+        NotificationTargetWindow target)
     {
-        currentChatName = "";
-        activeUnreadBarCount = 0;
+        ctx.ReleaseCachedElements();
 
         IntPtr pRoot = IntPtr.Zero;
         IntPtr pAll = IntPtr.Zero;
-
         try
         {
+            IntPtr uiaVtbl = Marshal.ReadIntPtr(pUia);
+            var elementFromHandle = Marshal.GetDelegateForFunctionPointer<UiaElementFromHandleDelegate>(
+                Marshal.ReadIntPtr(uiaVtbl, 6 * IntPtr.Size));
+
             if (elementFromHandle(pUia, target.Hwnd, out pRoot) != 0 || pRoot == IntPtr.Zero)
-                return null;
+                return;
 
             IntPtr rootVtbl = Marshal.ReadIntPtr(pRoot);
             var findAll = Marshal.GetDelegateForFunctionPointer<UiaFindAllDelegate>(
-                Marshal.ReadIntPtr(rootVtbl, 6 * IntPtr.Size)); // Slot 6: FindAll
+                Marshal.ReadIntPtr(rootVtbl, 6 * IntPtr.Size));
 
             if (findAll(pRoot, TreeScopeDescendants, pTrueCond, out pAll) != 0 || pAll == IntPtr.Zero)
-                return null;
+                return;
 
             IntPtr arrVtbl = Marshal.ReadIntPtr(pAll);
             var getLen = Marshal.GetDelegateForFunctionPointer<UiaArrayLengthDelegate>(
@@ -585,24 +690,10 @@ internal sealed class MessageNotificationWatcher : IDisposable
                 Marshal.ReadIntPtr(arrVtbl, 4 * IntPtr.Size));
 
             if (getLen(pAll, out int totalLen) != 0 || totalLen <= 0)
-                return null;
+                return;
 
-            int cap = Math.Min(totalLen, 750);
-            var wechat4Items = new List<ParsedSessionItem>();
-            var qqNtItems = new List<ParsedSessionItem>();
-            var genericListItems = new List<ParsedSessionItem>();
-            bool insideWeChatSessionList = false;
-            bool insideQqSessionList = false;
-            QqSessionDraft? currentQqDraft = null;
-
-            void FlushCurrentQqDraft()
-            {
-                if (currentQqDraft == null) return;
-                var built = currentQqDraft.Build();
-                if (built != null)
-                    qqNtItems.Add(built);
-                currentQqDraft = null;
-            }
+            int cap = Math.Min(totalLen, 500);
+            bool expectingWeChatBadge = false;
 
             for (int i = 0; i < cap; i++)
             {
@@ -621,174 +712,73 @@ internal sealed class MessageNotificationWatcher : IDisposable
                     string autoId = ReadBstrProperty(pEl, elVtbl, 29);
                     string cls = ReadBstrProperty(pEl, elVtbl, 30);
 
-                    if (target.AppKey == "qq")
+                    if (ctx.AppKey == "qq")
                     {
-                        if (!insideQqSessionList &&
+                        if (ctx.CachedNavTabElement == IntPtr.Zero &&
+                            ctrlType == UiaButtonControlTypeId &&
+                            cls.Contains("nav-item", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string nm = ReadBstrProperty(pEl, elVtbl, 23).Trim();
+                            if (nm.StartsWith("消息", StringComparison.Ordinal))
+                            {
+                                AddRefCom(pEl);
+                                ctx.CachedNavTabElement = pEl;
+                            }
+                        }
+
+                        if (ctx.CachedSessionListElement == IntPtr.Zero &&
                             (cls.Contains("recent-contact-list", StringComparison.OrdinalIgnoreCase) ||
                              (ctrlType == UiaPaneControlTypeId &&
                               ReadBstrProperty(pEl, elVtbl, 23).Trim().Equals("会话列表", StringComparison.Ordinal))))
                         {
-                            insideQqSessionList = true;
-                            continue;
-                        }
-
-                        if (cls.Contains("chat-header__contact-name", StringComparison.OrdinalIgnoreCase))
-                        {
-                            FlushCurrentQqDraft();
-                            insideQqSessionList = false;
-                            string cur = ReadBstrProperty(pEl, elVtbl, 23).Trim();
-                            if (!string.IsNullOrWhiteSpace(cur))
-                                currentChatName = cur;
-                            continue;
-                        }
-
-                        if (autoId.Equals("ml-root", StringComparison.OrdinalIgnoreCase))
-                        {
-                            FlushCurrentQqDraft();
-                            insideQqSessionList = false;
-                            continue;
-                        }
-
-                        if (insideQqSessionList)
-                        {
-                            if (ctrlType == UiaGroupControlTypeId &&
-                                cls.Contains("recent-contact-item", StringComparison.OrdinalIgnoreCase))
-                            {
-                                FlushCurrentQqDraft();
-                                bool isSel = cls.Contains("recent-contact-item--selected", StringComparison.OrdinalIgnoreCase);
-                                currentQqDraft = new QqSessionDraft(isSel);
-                                string itemNm = ReadBstrProperty(pEl, elVtbl, 23).Trim();
-                                if (TryParseUnreadNumber(itemNm, out int itemCnt))
-                                    currentQqDraft.UnreadCount = Math.Max(currentQqDraft.UnreadCount, itemCnt);
-                                continue;
-                            }
-
-                            if (currentQqDraft != null)
-                            {
-                                if (cls.Contains("no-disturb-icon", StringComparison.OrdinalIgnoreCase) ||
-                                    cls.Contains("q-badge__grey", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    currentQqDraft.IsMuted = true;
-                                    continue;
-                                }
-
-                                if (cls.Contains("q-badge", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    currentQqDraft.ExpectingBadgeText = true;
-                                    currentQqDraft.UnreadCount = Math.Max(currentQqDraft.UnreadCount, 1);
-                                    string bNm = ReadBstrProperty(pEl, elVtbl, 23).Trim();
-                                    if (TryParseBadgeInt(bNm, out int bCnt))
-                                        currentQqDraft.UnreadCount = Math.Max(currentQqDraft.UnreadCount, bCnt);
-                                    continue;
-                                }
-
-                                if (ctrlType == UiaGroupControlTypeId)
-                                {
-                                    string gNm = ReadBstrProperty(pEl, elVtbl, 23).Trim();
-                                    if (gNm.Equals("免打扰", StringComparison.Ordinal))
-                                    {
-                                        currentQqDraft.IsMuted = true;
-                                    }
-                                    continue;
-                                }
-
-                                if (ctrlType == UiaTextControlTypeId)
-                                {
-                                    string txt = ReadBstrProperty(pEl, elVtbl, 23).Trim();
-                                    if (string.IsNullOrWhiteSpace(txt))
-                                        continue;
-
-                                    if (currentQqDraft.ExpectingBadgeText)
-                                    {
-                                        currentQqDraft.ExpectingBadgeText = false;
-                                        if (TryParseBadgeInt(txt, out int bCnt))
-                                        {
-                                            currentQqDraft.UnreadCount = Math.Max(currentQqDraft.UnreadCount, bCnt);
-                                            continue;
-                                        }
-                                    }
-
-                                    if (string.IsNullOrEmpty(currentQqDraft.SenderName))
-                                    {
-                                        currentQqDraft.SenderName = txt;
-                                        if (currentQqDraft.IsSelected && string.IsNullOrWhiteSpace(currentChatName))
-                                            currentChatName = txt;
-                                        continue;
-                                    }
-
-                                    if (s_pureTimeRegex.IsMatch(txt))
-                                        continue;
-
-                                    if (TryParseUnreadNumber(txt, out int uCnt))
-                                    {
-                                        currentQqDraft.UnreadCount = Math.Max(currentQqDraft.UnreadCount, uCnt);
-                                        continue;
-                                    }
-
-                                    currentQqDraft.AddPreviewPart(txt);
-                                    continue;
-                                }
-                            }
+                            AddRefCom(pEl);
+                            ctx.CachedSessionListElement = pEl;
                         }
                     }
-
-                    if (target.AppKey == "wechat")
+                    else
                     {
-                        if (ctrlType == UiaTextControlTypeId &&
-                            autoId.EndsWith("current_chat_name_label", StringComparison.OrdinalIgnoreCase))
+                        if (ctx.CachedNavTabElement == IntPtr.Zero &&
+                            ctrlType == UiaButtonControlTypeId &&
+                            cls.Equals("mmui::XTabBarItem", StringComparison.OrdinalIgnoreCase))
                         {
-                            string cur = ReadBstrProperty(pEl, elVtbl, 23).Trim();
-                            if (!string.IsNullOrWhiteSpace(cur))
-                                currentChatName = cur;
-                            continue;
+                            string nm = ReadBstrProperty(pEl, elVtbl, 23).Trim();
+                            if (nm.StartsWith("微信", StringComparison.Ordinal) ||
+                                nm.StartsWith("聊天", StringComparison.Ordinal))
+                            {
+                                AddRefCom(pEl);
+                                ctx.CachedNavTabElement = pEl;
+                                expectingWeChatBadge = true;
+                            }
+                        }
+                        else if (expectingWeChatBadge &&
+                                 ctx.CachedNavBadgeElement == IntPtr.Zero &&
+                                 cls.Equals("mmui::XBadge", StringComparison.OrdinalIgnoreCase))
+                        {
+                            AddRefCom(pEl);
+                            ctx.CachedNavBadgeElement = pEl;
+                            expectingWeChatBadge = false;
+                        }
+                        else if (expectingWeChatBadge &&
+                                 cls.Equals("mmui::XTabBarItem", StringComparison.OrdinalIgnoreCase))
+                        {
+                            expectingWeChatBadge = false;
                         }
 
-                        if (cls.Equals("mmui::UnreadBarView", StringComparison.OrdinalIgnoreCase))
-                        {
-                            string barTxt = ReadBstrProperty(pEl, elVtbl, 23).Trim();
-                            if (TryParseUnreadNumber(barTxt, out int cnt))
-                                activeUnreadBarCount = Math.Max(activeUnreadBarCount, cnt);
-                            else if (!string.IsNullOrWhiteSpace(barTxt))
-                                activeUnreadBarCount = Math.Max(activeUnreadBarCount, 1);
-                            continue;
-                        }
-
-                        if (ctrlType == UiaListControlTypeId &&
+                        if (ctx.CachedSessionListElement == IntPtr.Zero &&
+                            ctrlType == UiaListControlTypeId &&
                             (autoId.Equals("session_list", StringComparison.OrdinalIgnoreCase) ||
                              cls.Equals("mmui::XTableView", StringComparison.OrdinalIgnoreCase)))
                         {
-                            insideWeChatSessionList = true;
-                            continue;
-                        }
-
-                        if (ctrlType == UiaListItemControlTypeId &&
-                            (cls.Equals("mmui::ChatSessionCell", StringComparison.OrdinalIgnoreCase) ||
-                             autoId.StartsWith("session_item_", StringComparison.OrdinalIgnoreCase)))
-                        {
-                            string rawName = ReadBstrProperty(pEl, elVtbl, 23);
-                            var parsed = ParseWeChat4SessionCell(autoId, rawName);
-                            if (parsed != null)
-                                wechat4Items.Add(parsed);
-                            continue;
-                        }
-
-                        if (insideWeChatSessionList && ctrlType != UiaListItemControlTypeId &&
-                            cls.StartsWith("Q", StringComparison.OrdinalIgnoreCase))
-                        {
-                            insideWeChatSessionList = false;
+                            AddRefCom(pEl);
+                            ctx.CachedSessionListElement = pEl;
                         }
                     }
 
-                    // 通用解析（兼容微信 3.x 与经典 ListItem）
-                    if (ctrlType == UiaListItemControlTypeId)
+                    if (ctx.CachedNavTabElement != IntPtr.Zero &&
+                        ctx.CachedSessionListElement != IntPtr.Zero &&
+                        (ctx.AppKey == "qq" || ctx.CachedNavBadgeElement != IntPtr.Zero))
                     {
-                        string rawName = ReadBstrProperty(pEl, elVtbl, 23);
-                        if (!string.IsNullOrWhiteSpace(rawName))
-                        {
-                            var parsed = ParseGenericSessionItem(rawName, target.AppKey, pEl, elVtbl, pTrueCond);
-                            if (parsed != null)
-                                genericListItems.Add(parsed);
-                        }
+                        break;
                     }
                 }
                 finally
@@ -796,17 +786,6 @@ internal sealed class MessageNotificationWatcher : IDisposable
                     ReleaseCom(pEl);
                 }
             }
-
-            FlushCurrentQqDraft();
-
-            if (wechat4Items.Count > 0)
-                return wechat4Items;
-            if (qqNtItems.Count > 0)
-                return qqNtItems;
-            if (genericListItems.Count > 0)
-                return genericListItems;
-
-            return [];
         }
         finally
         {
@@ -815,7 +794,291 @@ internal sealed class MessageNotificationWatcher : IDisposable
         }
     }
 
-    private static ParsedSessionItem? ParseWeChat4SessionCell(string autoId, string rawName)
+    private static int ReadTotalUnreadCount(AppWatcherContext ctx)
+    {
+        if (ctx.CachedNavTabElement == IntPtr.Zero)
+            return -1;
+
+        try
+        {
+            IntPtr tabVtbl = Marshal.ReadIntPtr(ctx.CachedNavTabElement);
+            string tabName = ReadBstrProperty(ctx.CachedNavTabElement, tabVtbl, 23).Trim();
+            if (string.IsNullOrEmpty(tabName))
+                return -1;
+
+            if (ctx.AppKey == "qq")
+            {
+                if (tabName.Equals("消息", StringComparison.Ordinal))
+                    return 0;
+                var m = s_navUnreadRegex.Match(tabName);
+                if (m.Success && int.TryParse(m.Groups["cnt"].Value, out int cnt))
+                    return Math.Max(0, cnt);
+                return tabName.Contains("未读", StringComparison.Ordinal) ? 1 : -1;
+            }
+            else
+            {
+                var m = s_navUnreadRegex.Match(tabName);
+                if (m.Success && int.TryParse(m.Groups["cnt"].Value, out int tabCnt))
+                    return Math.Max(0, tabCnt);
+
+                if (ctx.CachedNavBadgeElement != IntPtr.Zero)
+                {
+                    IntPtr badgeVtbl = Marshal.ReadIntPtr(ctx.CachedNavBadgeElement);
+                    string badgeText = ReadBstrProperty(ctx.CachedNavBadgeElement, badgeVtbl, 23).Trim();
+                    if (!string.IsNullOrEmpty(badgeText))
+                    {
+                        if (TryParseBadgeInt(badgeText, out int badgeCnt))
+                            return badgeCnt;
+                    }
+                }
+
+                // 微信 4.0 XBadge 无未读时 Name 为空，无法区分“0未读”还是“数字不暴露在Name中”
+                return ctx.TotalUnreadGateConfirmed ? 0 : -1;
+            }
+        }
+        catch
+        {
+            ctx.ReleaseCachedElements();
+            return -1;
+        }
+    }
+
+    private static List<ParsedSessionItem> ReadTopSessionItems(
+        AppWatcherContext ctx,
+        IntPtr pTrueCond,
+        out bool listCallFailed)
+    {
+        listCallFailed = false;
+        var results = new List<ParsedSessionItem>(MaxSessionScanCount);
+        IntPtr pChildren = IntPtr.Zero;
+
+        try
+        {
+            IntPtr listVtbl = Marshal.ReadIntPtr(ctx.CachedSessionListElement);
+            var findAll = Marshal.GetDelegateForFunctionPointer<UiaFindAllDelegate>(
+                Marshal.ReadIntPtr(listVtbl, 6 * IntPtr.Size));
+
+            if (findAll(ctx.CachedSessionListElement, TreeScopeChildren, pTrueCond, out pChildren) != 0 ||
+                pChildren == IntPtr.Zero)
+            {
+                listCallFailed = true;
+                return results;
+            }
+
+            IntPtr arrVtbl = Marshal.ReadIntPtr(pChildren);
+            var getLen = Marshal.GetDelegateForFunctionPointer<UiaArrayLengthDelegate>(
+                Marshal.ReadIntPtr(arrVtbl, 3 * IntPtr.Size));
+            var getEl = Marshal.GetDelegateForFunctionPointer<UiaArrayGetElementDelegate>(
+                Marshal.ReadIntPtr(arrVtbl, 4 * IntPtr.Size));
+
+            if (getLen(pChildren, out int totalLen) != 0)
+            {
+                listCallFailed = true;
+                return results;
+            }
+
+            if (totalLen <= 0)
+                return results;
+
+            int cap = Math.Min(totalLen, MaxSessionScanCount);
+            for (int i = 0; i < cap; i++)
+            {
+                IntPtr pItem = IntPtr.Zero;
+                try
+                {
+                    if (getEl(pChildren, i, out pItem) != 0 || pItem == IntPtr.Zero)
+                        continue;
+
+                    IntPtr itemVtbl = Marshal.ReadIntPtr(pItem);
+                    var getCtrlType = Marshal.GetDelegateForFunctionPointer<UiaGetIntDelegate>(
+                        Marshal.ReadIntPtr(itemVtbl, 21 * IntPtr.Size));
+                    if (getCtrlType(pItem, out int ctrlType) != 0)
+                        continue;
+
+                    string autoId = ReadBstrProperty(pItem, itemVtbl, 29);
+                    string cls = ReadBstrProperty(pItem, itemVtbl, 30);
+
+                    if (ctx.AppKey == "qq")
+                    {
+                        if (ctrlType == UiaGroupControlTypeId &&
+                            cls.Contains("recent-contact-item", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var parsed = ParseQqSessionItem(pItem, itemVtbl, cls, pTrueCond);
+                            if (parsed != null)
+                                results.Add(parsed);
+                        }
+                    }
+                    else
+                    {
+                        if (ctrlType == UiaListItemControlTypeId)
+                        {
+                            string rawName = ReadBstrProperty(pItem, itemVtbl, 23);
+                            string helpText = ReadBstrProperty(pItem, itemVtbl, 31);
+                            if (cls.Equals("mmui::ChatSessionCell", StringComparison.OrdinalIgnoreCase) ||
+                                autoId.StartsWith("session_item_", StringComparison.OrdinalIgnoreCase))
+                            {
+                                var parsed = ParseWeChat4SessionCell(autoId, rawName, helpText);
+                                if (parsed != null)
+                                    results.Add(parsed);
+                            }
+                            else if (!string.IsNullOrWhiteSpace(rawName))
+                            {
+                                var parsed = ParseGenericSessionItem(rawName, helpText, pItem, itemVtbl, pTrueCond);
+                                if (parsed != null)
+                                    results.Add(parsed);
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    ReleaseCom(pItem);
+                }
+            }
+        }
+        finally
+        {
+            ReleaseCom(pChildren);
+        }
+
+        return results;
+    }
+
+    private static ParsedSessionItem? ParseQqSessionItem(
+        IntPtr pItem,
+        IntPtr itemVtbl,
+        string itemClass,
+        IntPtr pTrueCond)
+    {
+        bool isSelected = itemClass.Contains("recent-contact-item--selected", StringComparison.OrdinalIgnoreCase);
+        var draft = new QqSessionDraft(isSelected);
+
+        string itemName = ReadBstrProperty(pItem, itemVtbl, 23).Trim();
+        string itemHelp = ReadBstrProperty(pItem, itemVtbl, 31).Trim();
+        if (itemName.Contains("免打扰", StringComparison.Ordinal) ||
+            itemName.Contains("已静音", StringComparison.Ordinal) ||
+            itemHelp.Contains("免打扰", StringComparison.Ordinal) ||
+            itemHelp.Contains("已静音", StringComparison.Ordinal))
+        {
+            draft.IsMuted = true;
+        }
+        if (TryParseUnreadNumber(itemName, out int itemCnt))
+            draft.UnreadCount = Math.Max(draft.UnreadCount, itemCnt);
+
+        IntPtr pKids = IntPtr.Zero;
+        try
+        {
+            var findAll = Marshal.GetDelegateForFunctionPointer<UiaFindAllDelegate>(
+                Marshal.ReadIntPtr(itemVtbl, 6 * IntPtr.Size));
+            if (findAll(pItem, TreeScopeDescendants, pTrueCond, out pKids) != 0 || pKids == IntPtr.Zero)
+                return draft.Build();
+
+            IntPtr arrVtbl = Marshal.ReadIntPtr(pKids);
+            var getLen = Marshal.GetDelegateForFunctionPointer<UiaArrayLengthDelegate>(
+                Marshal.ReadIntPtr(arrVtbl, 3 * IntPtr.Size));
+            var getEl = Marshal.GetDelegateForFunctionPointer<UiaArrayGetElementDelegate>(
+                Marshal.ReadIntPtr(arrVtbl, 4 * IntPtr.Size));
+
+            if (getLen(pKids, out int len) != 0 || len <= 0)
+                return draft.Build();
+
+            int cap = Math.Min(len, 24);
+            for (int i = 0; i < cap; i++)
+            {
+                IntPtr pKid = IntPtr.Zero;
+                try
+                {
+                    if (getEl(pKids, i, out pKid) != 0 || pKid == IntPtr.Zero)
+                        continue;
+
+                    IntPtr kidVtbl = Marshal.ReadIntPtr(pKid);
+                    var getCtrlType = Marshal.GetDelegateForFunctionPointer<UiaGetIntDelegate>(
+                        Marshal.ReadIntPtr(kidVtbl, 21 * IntPtr.Size));
+                    if (getCtrlType(pKid, out int ctrlType) != 0)
+                        continue;
+
+                    string cls = ReadBstrProperty(pKid, kidVtbl, 30);
+                    string txt = ReadBstrProperty(pKid, kidVtbl, 23).Trim();
+                    string help = ReadBstrProperty(pKid, kidVtbl, 31).Trim();
+
+                    if (cls.Contains("no-disturb-icon", StringComparison.OrdinalIgnoreCase) ||
+                        cls.Contains("q-badge__grey", StringComparison.OrdinalIgnoreCase) ||
+                        txt.Contains("免打扰", StringComparison.Ordinal) ||
+                        txt.Contains("已静音", StringComparison.Ordinal) ||
+                        help.Contains("免打扰", StringComparison.Ordinal) ||
+                        help.Contains("已静音", StringComparison.Ordinal))
+                    {
+                        draft.IsMuted = true;
+                        continue;
+                    }
+
+                    if (cls.Contains("q-badge", StringComparison.OrdinalIgnoreCase))
+                    {
+                        draft.ExpectingBadgeText = true;
+                        draft.UnreadCount = Math.Max(draft.UnreadCount, 1);
+                        if (TryParseBadgeInt(txt, out int bCnt))
+                            draft.UnreadCount = Math.Max(draft.UnreadCount, bCnt);
+                        continue;
+                    }
+
+                    if (ctrlType == UiaGroupControlTypeId)
+                    {
+                        if (TryParseUnreadNumber(txt, out int gCnt))
+                        {
+                            draft.ExpectingBadgeText = true;
+                            draft.UnreadCount = Math.Max(draft.UnreadCount, gCnt);
+                        }
+                        continue;
+                    }
+
+                    if (ctrlType == UiaTextControlTypeId)
+                    {
+                        if (string.IsNullOrWhiteSpace(txt))
+                            continue;
+
+                        if (draft.ExpectingBadgeText)
+                        {
+                            draft.ExpectingBadgeText = false;
+                            if (TryParseBadgeInt(txt, out int bCnt))
+                            {
+                                draft.UnreadCount = Math.Max(draft.UnreadCount, bCnt);
+                                continue;
+                            }
+                        }
+
+                        if (string.IsNullOrEmpty(draft.SenderName))
+                        {
+                            draft.SenderName = txt;
+                            continue;
+                        }
+
+                        if (s_pureTimeRegex.IsMatch(txt))
+                            continue;
+
+                        if (TryParseUnreadNumber(txt, out int uCnt))
+                        {
+                            draft.UnreadCount = Math.Max(draft.UnreadCount, uCnt);
+                            continue;
+                        }
+
+                        draft.AddPreviewPart(txt);
+                    }
+                }
+                finally
+                {
+                    ReleaseCom(pKid);
+                }
+            }
+        }
+        finally
+        {
+            ReleaseCom(pKids);
+        }
+
+        return draft.Build();
+    }
+
+    private static ParsedSessionItem? ParseWeChat4SessionCell(string autoId, string rawName, string helpText)
     {
         if (string.IsNullOrWhiteSpace(rawName) && string.IsNullOrWhiteSpace(autoId))
             return null;
@@ -833,7 +1096,8 @@ internal sealed class MessageNotificationWatcher : IDisposable
         if (string.IsNullOrWhiteSpace(sender))
             return null;
 
-        bool isMuted = false;
+        bool isMuted = helpText.Contains("免打扰", StringComparison.Ordinal) ||
+                       helpText.Contains("已静音", StringComparison.Ordinal);
         int unreadCount = 0;
         var contentLines = new List<string>();
 
@@ -846,7 +1110,9 @@ internal sealed class MessageNotificationWatcher : IDisposable
             if (line.Equals("已置顶", StringComparison.Ordinal))
                 continue;
 
-            if (line.Equals("消息免打扰", StringComparison.Ordinal) || line.Equals("免打扰", StringComparison.Ordinal))
+            if (line.Equals("消息免打扰", StringComparison.Ordinal) ||
+                line.Equals("免打扰", StringComparison.Ordinal) ||
+                line.Equals("已静音", StringComparison.Ordinal))
             {
                 isMuted = true;
                 continue;
@@ -869,7 +1135,6 @@ internal sealed class MessageNotificationWatcher : IDisposable
             return null;
 
         return new ParsedSessionItem(
-            ConversationKey: sender,
             SenderName: sender,
             MessagePreview: preview,
             UnreadCount: unreadCount,
@@ -878,7 +1143,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
 
     private static ParsedSessionItem? ParseGenericSessionItem(
         string rawName,
-        string appKey,
+        string helpText,
         IntPtr pItem,
         IntPtr itemVtbl,
         IntPtr pTrueCond)
@@ -889,7 +1154,6 @@ internal sealed class MessageNotificationWatcher : IDisposable
             .Split(['\n', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(t => !string.IsNullOrWhiteSpace(t)));
 
-        // 若单条 Name 字段过少，补充读取直接子 Text 控件
         if (tokens.Count <= 1)
         {
             IntPtr pKids = IntPtr.Zero;
@@ -939,7 +1203,8 @@ internal sealed class MessageNotificationWatcher : IDisposable
         if (sender.Length > 80 || s_pureTimeRegex.IsMatch(sender))
             return null;
 
-        bool isMuted = false;
+        bool isMuted = helpText.Contains("免打扰", StringComparison.Ordinal) ||
+                       helpText.Contains("已静音", StringComparison.Ordinal);
         int unread = 0;
         var previewParts = new List<string>();
 
@@ -948,7 +1213,9 @@ internal sealed class MessageNotificationWatcher : IDisposable
             string t = tokens[i];
             if (t.Equals("已置顶", StringComparison.Ordinal) || t.Equals("置顶", StringComparison.Ordinal))
                 continue;
-            if (t.Contains("免打扰", StringComparison.Ordinal) || t.Contains("屏蔽", StringComparison.Ordinal))
+            if (t.Contains("免打扰", StringComparison.Ordinal) ||
+                t.Contains("已静音", StringComparison.Ordinal) ||
+                t.Contains("屏蔽", StringComparison.Ordinal))
             {
                 isMuted = true;
                 continue;
@@ -973,11 +1240,45 @@ internal sealed class MessageNotificationWatcher : IDisposable
 
         string preview = string.Join(" ", previewParts).Trim();
         return new ParsedSessionItem(
-            ConversationKey: $"{appKey}:{sender}",
             SenderName: sender,
             MessagePreview: preview,
             UnreadCount: unread,
             IsMuted: isMuted);
+    }
+
+    private static bool HasAtMentionMarker(string preview)
+    {
+        if (string.IsNullOrWhiteSpace(preview))
+            return false;
+        for (int i = 0; i < s_atMentionMarkers.Length; i++)
+        {
+            if (preview.Contains(s_atMentionMarkers[i], StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    private static string NormalizePreviewForDiff(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return string.Empty;
+
+        string collapsed = Regex.Replace(raw.Trim(), @"\s+", " ");
+        string stripped = s_trailingTimeRegex.Replace(collapsed, "").Trim();
+        return s_pureTimeRegex.IsMatch(stripped) ? string.Empty : stripped;
+    }
+
+    private static bool TryParseBadgeInt(string text, out int count)
+    {
+        count = 0;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        string t = text.Trim().TrimEnd('+');
+        if (int.TryParse(t, out int n) && n > 0 && n <= 9999)
+        {
+            count = n;
+            return true;
+        }
+        return TryParseUnreadNumber(text, out count);
     }
 
     private static bool TryParseUnreadNumber(string text, out int count)
@@ -1007,6 +1308,35 @@ internal sealed class MessageNotificationWatcher : IDisposable
         return false;
     }
 
+    private static void EnsureUiaReady(ref IntPtr pUia, ref IntPtr pTrueCond)
+    {
+        if (pUia == IntPtr.Zero)
+        {
+            Guid clsidUia = new("ff48dba4-60ef-4201-aa87-54103eef594e"); // CLSID_CUIAutomation
+            Guid iidUia = new("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee");   // IID_IUIAutomation
+            int hr = Win32.CoCreateInstance(ref clsidUia, IntPtr.Zero, 1, ref iidUia, out pUia);
+            if (hr == CoENotInitialized)
+            {
+                int initHr = Win32.CoInitializeEx(IntPtr.Zero, CoInitMultiThreaded);
+                if (initHr != RpcEChangedMode)
+                {
+                    Win32.CoCreateInstance(ref clsidUia, IntPtr.Zero, 1, ref iidUia, out pUia);
+                }
+            }
+        }
+
+        if (pUia != IntPtr.Zero && pTrueCond == IntPtr.Zero)
+        {
+            IntPtr uiaVtbl = Marshal.ReadIntPtr(pUia);
+            var createTrueCond = Marshal.GetDelegateForFunctionPointer<UiaCreateTrueConditionDelegate>(
+                Marshal.ReadIntPtr(uiaVtbl, 21 * IntPtr.Size)); // Slot 21: CreateTrueCondition
+            if (createTrueCond(pUia, out pTrueCond) != 0)
+            {
+                pTrueCond = IntPtr.Zero;
+            }
+        }
+    }
+
     private static string ReadBstrProperty(IntPtr pElement, IntPtr vtbl, int slot)
     {
         IntPtr bstr = IntPtr.Zero;
@@ -1030,6 +1360,19 @@ internal sealed class MessageNotificationWatcher : IDisposable
         return string.Empty;
     }
 
+    private static void AddRefCom(IntPtr pUnk)
+    {
+        if (pUnk == IntPtr.Zero) return;
+        try
+        {
+            IntPtr vtbl = Marshal.ReadIntPtr(pUnk);
+            var addRef = Marshal.GetDelegateForFunctionPointer<ComAddRefDelegate>(
+                Marshal.ReadIntPtr(vtbl, 1 * IntPtr.Size));
+            addRef(pUnk);
+        }
+        catch { }
+    }
+
     private static void ReleaseCom(IntPtr pUnk)
     {
         if (pUnk == IntPtr.Zero) return;
@@ -1047,17 +1390,23 @@ internal sealed class MessageNotificationWatcher : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _wakeSignal.Set();
-        try
-        {
-            _workerThread?.Join(600);
-        }
-        catch { }
-        _workerThread = null;
-        _wakeSignal.Dispose();
+
+        _wechatContext.WakeSignal.Set();
+        _qqContext.WakeSignal.Set();
+
+        try { _wechatContext.WorkerThread?.Join(500); } catch { }
+        try { _qqContext.WorkerThread?.Join(500); } catch { }
+
+        _wechatContext.WorkerThread = null;
+        _qqContext.WorkerThread = null;
+        _wechatContext.WakeSignal.Dispose();
+        _qqContext.WakeSignal.Dispose();
     }
 
     // ───────────────────────── 原生 COM VTable 委托与 Win32 ─────────────────────────
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint ComAddRefDelegate(IntPtr pThis);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate uint ComReleaseDelegate(IntPtr pThis);

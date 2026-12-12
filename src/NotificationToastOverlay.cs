@@ -1,17 +1,19 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 
 namespace SteamEdgeHide;
 
 /// <summary>
-/// 右上角（支持四角锚定）纯 GDI+ 32bpp 预乘 ARGB 玻璃态桌面消息通知区。
-/// - 全程 WS_EX_NOACTIVATE + MA_NOACTIVATE 零焦点抢占；
-/// - 物理像素全量绘制（Microsoft YaHei UnitPixel + AntiAliasGridFit + TextureBrush 圆角抗锯齿）；
-/// - 支持多卡片平滑堆叠、悬停暂停全卡倒计时、左键唤窗、右键秒关与浅/深色主题实时同步。
+/// 桌面四角锚定 32bpp 预乘 ARGB 玻璃态消息通知区。
+/// - 独立分层窗口对象池（Pre-created HWND Pool）：消除多条消息并发时的 CreateWindowEx 首帧卡顿；
+/// - 全局 DPI 图标缓存 + 单次离屏 HBITMAP/MemoryDC 烘焙：动画帧零 GDI+ 重绘，纯 UpdateLayeredWindow 硬件合成；
+/// - 统一 Stopwatch 时间轴：220ms Cubic Ease-Out 浮出 + 指数平滑 Reflow 补位 + 180ms Quad Ease-In 消散；
+/// - 全程 WS_EX_NOACTIVATE + MA_NOACTIVATE 零焦点抢占，支持 Shift+右键 / 中键快捷屏蔽会话。
 /// </summary>
 internal sealed class NotificationToastOverlay : IDisposable
 {
-    private const string OverlayClassName = "EdgeStudio_NotificationToast_Wnd";
+    private const string OverlayClassName = "EdgeStudio_NotificationToast_CardWnd";
     private const int PixelFormat32bppPARGB = 0xE200B;
     private const int PixelFormat32bppARGB = 0x26200A;
 
@@ -19,13 +21,19 @@ internal sealed class NotificationToastOverlay : IDisposable
     private const float CardDipH = 74f;
     private const float CardGapDip = 10f;
     private const float PadX = 12f;
-    private const float PadTop = 10f;
+    private const float PadTop = 8f;
     private const float PadBottom = 14f;
-    private const float CanvasDipW = PadX + CardDipW + PadX; // 332
+    private const float CanvasDipW = PadX + CardDipW + PadX;      // 332
+    private const float CanvasDipH = PadTop + CardDipH + PadBottom; // 96
+
+    private const float EnterDurationSec = 0.220f;
+    private const float ExitDurationSec = 0.180f;
+    private const float ReflowExpRate = 14f;
+    private const int InitialPoolCapacity = 7;
 
     private static bool s_classRegistered;
     private static NativeMethods.WndProcDelegate? s_wndProcDelegate;
-    private static readonly Dictionary<IntPtr, NotificationToastOverlay> s_hwndMap = [];
+    private static readonly Dictionary<IntPtr, (NotificationToastOverlay Owner, CardWindowSlot Slot)> s_hwndMap = [];
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BITMAPINFOHEADER
@@ -104,53 +112,77 @@ internal sealed class NotificationToastOverlay : IDisposable
     [DllImport("gdiplus.dll")]
     private static extern int GdipGetStringFormatFlags(IntPtr format, out int flags);
 
+    private enum ToastPhase
+    {
+        Entering,
+        Holding,
+        Exiting
+    }
+
+    private sealed class CardWindowSlot
+    {
+        public IntPtr Hwnd;
+        public IntPtr MemDc;
+        public IntPtr HDib;
+        public IntPtr OldBmp;
+        public IntPtr DibBits;
+        public int DibW;
+        public int DibH;
+        public bool IsVisible;
+        public bool TrackingLeave;
+        public ToastCardState? BoundCard;
+    }
+
     private sealed class ToastCardState
     {
         public required IncomingMessageNotification Notification { get; init; }
         public required bool IsTestCard { get; init; }
-        public float CurrentYDip;
-        public float TargetYDip;
-        public float CurrentSlideXDip;
+        public required CardWindowSlot Slot { get; set; }
+
+        public ToastPhase Phase = ToastPhase.Entering;
+        public float PhaseElapsedSec;
+        public double RemainingSec;
+
+        public float BaseX;
+        public float CurrentX;
+        public float CurrentY;
+        public float TargetY;
         public float Alpha;
-        public bool IsClosing;
-        public double RemainingMs;
+        public float EnterStartOffsetX;
+        public float ExitEndOffsetX;
+
+        public int LastPresentedX = int.MinValue;
+        public int LastPresentedY = int.MinValue;
+        public byte LastPresentedAlpha = 255;
+        public bool SurfaceDirty = true;
+
+        public bool IsHovered;
+        public bool IsCloseHovered;
+        public bool IsPressed;
+        public bool IsClosePressed;
         public RectFBox CardHitBox;
         public RectFBox CloseHitBox;
     }
 
     private readonly DispatcherQueue _dispatcher;
     private readonly DispatcherQueueTimer _animTimer;
+    private readonly Stopwatch _frameClock = new();
     private readonly List<ToastCardState> _cards = [];
+    private readonly Stack<CardWindowSlot> _slotPool = new();
+    private readonly List<CardWindowSlot> _allSlots = [];
+    private readonly Dictionary<string, IntPtr> _scaledIconCache = new(StringComparer.OrdinalIgnoreCase);
 
     private NotificationHubSettings _settings = new();
     private bool _isDarkTheme;
     private bool _fullscreenSuppressed;
     private bool _disposed;
-
-    private IntPtr _hwnd;
-    private bool _isWindowVisible;
-    private bool _trackingLeave;
-    private bool _isPointerInside;
-    private string? _hoveredCardId;
-    private bool _hoveredCloseBtn;
-    private string? _pressedCardId;
-    private bool _pressedCloseBtn;
-
-    private long _lastTickMs;
     private double _scale = 1.0;
-    private int _winX;
-    private int _winY;
-    private int _winW;
-    private int _winH;
-
-    private IntPtr _memDc;
-    private IntPtr _hDib;
-    private IntPtr _oldBmp;
-    private IntPtr _dibBits;
-    private int _dibW;
-    private int _dibH;
+    private double _cachedIconScale = -1.0;
+    private long _lastFrameTicks;
+    private int _testSequence;
 
     public event Action<IncomingMessageNotification>? CardActivated;
+    public event Action<IncomingMessageNotification>? CardMuteRequested;
 
     public NotificationToastOverlay(DispatcherQueue dispatcher)
     {
@@ -158,17 +190,24 @@ internal sealed class NotificationToastOverlay : IDisposable
         EnsureClassRegistered();
 
         _animTimer = _dispatcher.CreateTimer();
-        _animTimer.Interval = TimeSpan.FromMilliseconds(16);
+        _animTimer.Interval = TimeSpan.FromMilliseconds(15);
         _animTimer.Tick += (_, _) => OnAnimTick();
+
+        WarmupSlotPool(InitialPoolCapacity);
     }
 
     public void ApplyTheme(PersonalizationSettings personalization)
     {
-        _isDarkTheme = ThemeManager.ResolveIsDark(personalization);
-        if (_cards.Count > 0 && _isWindowVisible)
+        bool nextDark = ThemeManager.ResolveIsDark(personalization);
+        if (_isDarkTheme == nextDark)
+            return;
+
+        _isDarkTheme = nextDark;
+        for (int i = 0; i < _cards.Count; i++)
         {
-            RenderAndPresent();
+            _cards[i].SurfaceDirty = true;
         }
+        PresentAllDirtyOrMoved(forcePresent: true);
     }
 
     public void UpdateSettings(NotificationHubSettings settings)
@@ -178,15 +217,22 @@ internal sealed class NotificationToastOverlay : IDisposable
 
         if (!_settings.Enabled)
         {
-            var realCards = _cards.Where(c => !c.IsTestCard).ToList();
-            foreach (var c in realCards)
+            for (int i = _cards.Count - 1; i >= 0; i--)
             {
-                _cards.Remove(c);
+                if (!_cards[i].IsTestCard)
+                {
+                    RemoveAndReturnCardAt(i);
+                }
             }
         }
 
         EnforceMaxCardLimit();
         RelayoutCards(immediate: false);
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            _cards[i].SurfaceDirty = true;
+        }
+        PresentAllDirtyOrMoved(forcePresent: true);
     }
 
     public void SetFullscreenSuppressed(bool isFullscreenActive)
@@ -198,36 +244,24 @@ internal sealed class NotificationToastOverlay : IDisposable
         _fullscreenSuppressed = suppress;
         if (suppress)
         {
-            // 全屏期间立即隐藏真实消息卡片，测试预览卡除外
-            if (_cards.Any(c => !c.IsTestCard) && _cards.All(c => !c.IsTestCard))
+            for (int i = _cards.Count - 1; i >= 0; i--)
             {
-                HideWindowImmediate();
+                if (!_cards[i].IsTestCard)
+                {
+                    RemoveAndReturnCardAt(i);
+                }
             }
-            else if (_cards.Count == 0)
-            {
-                HideWindowImmediate();
-            }
-            else
-            {
-                _cards.RemoveAll(c => !c.IsTestCard);
-                RelayoutCards(immediate: true);
-            }
-        }
-        else if (_cards.Count > 0)
-        {
-            RenderAndPresent();
+            RelayoutCards(immediate: true);
+            PresentAllDirtyOrMoved(forcePresent: true);
         }
     }
 
     public void PushNotification(IncomingMessageNotification notification)
     {
-        if (_disposed || !_settings.Enabled)
+        if (_disposed || !_settings.Enabled || _fullscreenSuppressed)
             return;
 
-        if (_fullscreenSuppressed)
-            return;
-
-        EnqueueCard(notification, isTest: false, _settings);
+        EnqueueCard(notification, isTest: false, _settings, customDurationSec: null);
     }
 
     public void ShowTestNotifications(NotificationHubSettings previewSettings)
@@ -238,103 +272,206 @@ internal sealed class NotificationToastOverlay : IDisposable
         preview.Normalize();
         _settings = preview;
 
-        // 清除旧测试卡并推入两张示例卡片方便预览堆叠与对齐
-        _cards.RemoveAll(c => c.IsTestCard);
+        _testSequence++;
+        bool useQq = (_testSequence % 2) == 1;
 
-        EnqueueCard(new IncomingMessageNotification
-        {
-            AppKey = "qq",
-            ProcessName = "QQ",
-            SenderName = "技术交流群",
-            MessagePreview = "下午三点准时同步最新桌面端 UI 设计规范。",
-            UnreadCount = 3,
-            ReceivedAt = DateTime.Now
-        }, isTest: true, preview);
+        var sample = useQq
+            ? new IncomingMessageNotification
+            {
+                AppKey = "qq",
+                ProcessName = "QQ",
+                SenderName = $"技术交流群 #{_testSequence}",
+                MessagePreview = "60fps 离屏缓存与平滑补位预览：同时测试连续浮出与堆叠顺滑度。",
+                UnreadCount = (_testSequence % 5) + 1,
+                ReceivedAt = DateTime.Now
+            }
+            : new IncomingMessageNotification
+            {
+                AppKey = "wechat",
+                ProcessName = "Weixin",
+                SenderName = $"文件传输助手 #{_testSequence}",
+                MessagePreview = "EdgeStudio 桌面消息通知区：支持 Shift+右键 快捷屏蔽此会话。",
+                UnreadCount = 1,
+                ReceivedAt = DateTime.Now
+            };
 
-        EnqueueCard(new IncomingMessageNotification
-        {
-            AppKey = "wechat",
-            ProcessName = "Weixin",
-            SenderName = "文件传输助手",
-            MessagePreview = "EdgeStudio 桌面消息通知区测试消息：位置与清晰度预览。",
-            UnreadCount = 1,
-            ReceivedAt = DateTime.Now
-        }, isTest: true, preview);
+        EnqueueCard(sample, isTest: true, preview, customDurationSec: null);
     }
 
-    private void EnqueueCard(IncomingMessageNotification notification, bool isTest, NotificationHubSettings activeSettings)
+    private void EnqueueCard(
+        IncomingMessageNotification notification,
+        bool isTest,
+        NotificationHubSettings activeSettings,
+        double? customDurationSec)
     {
         int maxCards = Math.Clamp(activeSettings.MaxVisibleCards, 1, 5);
-        while (_cards.Count(c => !c.IsClosing) >= maxCards)
+        int activeCount = 0;
+        for (int i = 0; i < _cards.Count; i++)
         {
-            var oldest = _cards.LastOrDefault(c => !c.IsClosing);
-            if (oldest != null)
-                oldest.IsClosing = true;
-            else
-                break;
+            if (_cards[i].Phase != ToastPhase.Exiting)
+                activeCount++;
         }
 
-        float slideStart = IsLeftAnchored(activeSettings.AnchorCorner) ? -18f : 18f;
+        while (activeCount >= maxCards)
+        {
+            ToastCardState? oldest = null;
+            for (int i = _cards.Count - 1; i >= 0; i--)
+            {
+                if (_cards[i].Phase != ToastPhase.Exiting)
+                {
+                    oldest = _cards[i];
+                    break;
+                }
+            }
+            if (oldest == null) break;
+            BeginExit(oldest);
+            activeCount--;
+        }
+
+        var slot = RentSlot();
+        if (slot == null)
+            return;
+
+        var layout = ComputeLayoutMetrics(activeSettings);
+        float enterOffset = layout.IsLeft
+            ? -18f * (float)layout.Scale
+            : 18f * (float)layout.Scale;
+        float exitOffset = layout.IsLeft
+            ? -8f * (float)layout.Scale
+            : 8f * (float)layout.Scale;
+
         var card = new ToastCardState
         {
             Notification = notification,
             IsTestCard = isTest,
-            CurrentYDip = PadTop,
-            TargetYDip = PadTop,
-            CurrentSlideXDip = slideStart,
-            Alpha = 0.05f,
-            IsClosing = false,
-            RemainingMs = activeSettings.DisplayDurationSeconds * 1000.0
+            Slot = slot,
+            Phase = ToastPhase.Entering,
+            PhaseElapsedSec = 0f,
+            RemainingSec = customDurationSec ?? activeSettings.DisplayDurationSeconds,
+            BaseX = layout.BaseX,
+            EnterStartOffsetX = enterOffset,
+            ExitEndOffsetX = exitOffset,
+            CurrentX = layout.BaseX + enterOffset,
+            Alpha = 0f,
+            SurfaceDirty = true
         };
+        slot.BoundCard = card;
 
         _cards.Insert(0, card);
         RelayoutCards(immediate: false);
-        EnsureWindowVisible();
-        _lastTickMs = Environment.TickCount64;
+
+        // 新卡片首帧直接置于其目标 Y 位置，旧卡片平滑补位让路
+        card.CurrentY = card.TargetY;
+
+        BakeCardSurface(card, layout.Scale, layout.SlotW, layout.SlotH);
+        PresentCard(card, layout.SlotW, layout.SlotH, forceShow: true);
+
+        if (!_frameClock.IsRunning)
+        {
+            _frameClock.Restart();
+            _lastFrameTicks = 0;
+        }
         if (!_animTimer.IsRunning)
+        {
             _animTimer.Start();
-        RenderAndPresent();
+        }
     }
 
     private void EnforceMaxCardLimit()
     {
         int maxCards = Math.Clamp(_settings.MaxVisibleCards, 1, 5);
         int activeCount = 0;
-        foreach (var card in _cards)
-        {
-            if (card.IsClosing) continue;
-            activeCount++;
-            if (activeCount > maxCards)
-                card.IsClosing = true;
-        }
-    }
-
-    private static bool IsLeftAnchored(NotificationAnchorCorner corner) =>
-        corner is NotificationAnchorCorner.TopLeft or NotificationAnchorCorner.BottomLeft;
-
-    private static bool IsBottomAnchored(NotificationAnchorCorner corner) =>
-        corner is NotificationAnchorCorner.BottomLeft or NotificationAnchorCorner.BottomRight;
-
-    private void RelayoutCards(bool immediate)
-    {
-        int slotCount = Math.Max(1, _cards.Count);
-        float totalCardsH = slotCount * CardDipH + Math.Max(0, slotCount - 1) * CardGapDip;
-        bool bottom = IsBottomAnchored(_settings.AnchorCorner);
-
-        int idx = 0;
         for (int i = 0; i < _cards.Count; i++)
         {
             var card = _cards[i];
-            float yDip = bottom
-                ? PadTop + totalCardsH - (idx + 1) * CardDipH - idx * CardGapDip
-                : PadTop + idx * (CardDipH + CardGapDip);
-
-            card.TargetYDip = yDip;
-            if (immediate || (_cards.Count == 1 && i == 0))
+            if (card.Phase == ToastPhase.Exiting) continue;
+            activeCount++;
+            if (activeCount > maxCards)
             {
-                card.CurrentYDip = yDip;
+                BeginExit(card);
             }
-            idx++;
+        }
+    }
+
+    private void BeginExit(ToastCardState card)
+    {
+        if (card.Phase == ToastPhase.Exiting) return;
+        card.Phase = ToastPhase.Exiting;
+        card.PhaseElapsedSec = 0f;
+        card.IsHovered = false;
+        card.IsCloseHovered = false;
+        card.IsPressed = false;
+        card.IsClosePressed = false;
+    }
+
+    private readonly record struct LayoutMetrics(
+        double Scale,
+        int SlotW,
+        int SlotH,
+        float BaseX,
+        float AnchorTopY,
+        float AnchorBottomY,
+        bool IsLeft,
+        bool IsBottom);
+
+    private LayoutMetrics ComputeLayoutMetrics(NotificationHubSettings cfg)
+    {
+        IntPtr hMon = NativeMethods.MonitorFromPoint(new NativeMethods.POINT { X = 0, Y = 0 }, 1 /* MONITOR_DEFAULTTOPRIMARY */);
+        var areas = NativeMethods.GetMonitorAreas(hMon);
+        var work = areas?.WorkArea ?? new NativeMethods.RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
+        double scale = NativeMethods.GetMonitorDpi(hMon) / 96.0;
+        _scale = scale;
+
+        int slotW = Math.Max(1, (int)Math.Ceiling(CanvasDipW * scale));
+        int slotH = Math.Max(1, (int)Math.Ceiling(CanvasDipH * scale));
+        int mx = (int)Math.Round(cfg.MarginRight * scale);
+        int my = (int)Math.Round(cfg.MarginTop * scale);
+        int padX = (int)Math.Round(PadX * scale);
+        int padT = (int)Math.Round(PadTop * scale);
+        int padB = (int)Math.Round(PadBottom * scale);
+
+        bool isLeft = IsLeftAnchored(cfg.AnchorCorner);
+        bool isBottom = IsBottomAnchored(cfg.AnchorCorner);
+
+        float baseX = isLeft
+            ? work.Left + mx - padX
+            : work.Right - mx - slotW + padX;
+
+        float anchorTopY = work.Top + my - padT;
+        float anchorBottomY = work.Bottom - my - slotH + padB;
+
+        return new LayoutMetrics(scale, slotW, slotH, baseX, anchorTopY, anchorBottomY, isLeft, isBottom);
+    }
+
+    private void RelayoutCards(bool immediate)
+    {
+        if (_cards.Count == 0) return;
+
+        var layout = ComputeLayoutMetrics(_settings);
+        float stepY = (CardDipH + CardGapDip) * (float)layout.Scale;
+        float enterOffset = layout.IsLeft
+            ? -18f * (float)layout.Scale
+            : 18f * (float)layout.Scale;
+        float exitOffset = layout.IsLeft
+            ? -8f * (float)layout.Scale
+            : 8f * (float)layout.Scale;
+
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            var card = _cards[i];
+            card.BaseX = layout.BaseX;
+            card.EnterStartOffsetX = enterOffset;
+            card.ExitEndOffsetX = exitOffset;
+
+            float targetY = layout.IsBottom
+                ? layout.AnchorBottomY - i * stepY
+                : layout.AnchorTopY + i * stepY;
+
+            card.TargetY = targetY;
+            if (immediate)
+            {
+                card.CurrentY = targetY;
+            }
         }
     }
 
@@ -346,361 +483,189 @@ internal sealed class NotificationToastOverlay : IDisposable
             return;
         }
 
-        long now = Environment.TickCount64;
-        double dt = _lastTickMs == 0 ? 16.0 : Math.Clamp(now - _lastTickMs, 1.0, 80.0);
-        _lastTickMs = now;
+        if (_cards.Count == 0)
+        {
+            _animTimer.Stop();
+            _frameClock.Reset();
+            _lastFrameTicks = 0;
+            return;
+        }
 
-        bool anyChanged = false;
-        float posLerp = 1f - MathF.Pow(0.0015f, (float)(dt / 1000.0));
-        float slideLerp = 1f - MathF.Pow(0.0004f, (float)(dt / 1000.0));
+        long nowTicks = _frameClock.ElapsedTicks;
+        float dt = _lastFrameTicks == 0
+            ? 0.016f
+            : (float)(nowTicks - _lastFrameTicks) / Stopwatch.Frequency;
+        _lastFrameTicks = nowTicks;
+        dt = Math.Clamp(dt, 0.001f, 0.05f);
+
+        bool anyHovered = false;
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            if (_cards[i].IsHovered)
+            {
+                anyHovered = true;
+                break;
+            }
+        }
+
+        float reflowFactor = 1f - MathF.Exp(-ReflowExpRate * dt);
+        bool removedAny = false;
 
         for (int i = _cards.Count - 1; i >= 0; i--)
         {
             var c = _cards[i];
 
-            if (MathF.Abs(c.CurrentYDip - c.TargetYDip) > 0.25f)
+            if (MathF.Abs(c.TargetY - c.CurrentY) >= 0.5f)
             {
-                c.CurrentYDip += (c.TargetYDip - c.CurrentYDip) * posLerp;
-                anyChanged = true;
-            }
-            else if (c.CurrentYDip != c.TargetYDip)
-            {
-                c.CurrentYDip = c.TargetYDip;
-                anyChanged = true;
-            }
-
-            if (MathF.Abs(c.CurrentSlideXDip) > 0.25f)
-            {
-                c.CurrentSlideXDip *= (1f - slideLerp);
-                anyChanged = true;
-            }
-            else if (c.CurrentSlideXDip != 0f)
-            {
-                c.CurrentSlideXDip = 0f;
-                anyChanged = true;
-            }
-
-            if (!c.IsClosing)
-            {
-                if (!_isPointerInside)
-                {
-                    c.RemainingMs -= dt;
-                    if (c.RemainingMs <= 0)
-                    {
-                        c.IsClosing = true;
-                    }
-                }
-
-                if (c.Alpha < 1f)
-                {
-                    c.Alpha = MathF.Min(1f, c.Alpha + (float)(dt / 180.0));
-                    anyChanged = true;
-                }
+                c.CurrentY += (c.TargetY - c.CurrentY) * reflowFactor;
             }
             else
             {
-                c.Alpha = MathF.Max(0f, c.Alpha - (float)(dt / 200.0));
-                anyChanged = true;
-                if (c.Alpha <= 0.01f)
-                {
-                    _cards.RemoveAt(i);
-                    RelayoutCards(immediate: false);
-                }
+                c.CurrentY = c.TargetY;
             }
-        }
 
-        if (_cards.Count == 0)
-        {
-            _animTimer.Stop();
-            HideWindowImmediate();
-            return;
-        }
-
-        if (anyChanged || !_isWindowVisible)
-        {
-            RenderAndPresent();
-        }
-    }
-
-    private void EnsureWindowVisible()
-    {
-        EnsureWindowCreated();
-        if (_hwnd == IntPtr.Zero) return;
-
-        if (!_isWindowVisible)
-        {
-            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
-            _isWindowVisible = true;
-        }
-    }
-
-    private void HideWindowImmediate()
-    {
-        _trackingLeave = false;
-        _isPointerInside = false;
-        _hoveredCardId = null;
-        _hoveredCloseBtn = false;
-        _pressedCardId = null;
-        _pressedCloseBtn = false;
-
-        if (_hwnd != IntPtr.Zero && NativeMethods.IsWindow(_hwnd) && _isWindowVisible)
-        {
-            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
-        }
-        _isWindowVisible = false;
-    }
-
-    private static void EnsureClassRegistered()
-    {
-        if (s_classRegistered) return;
-        s_wndProcDelegate = StaticWndProc;
-        IntPtr hInst = NativeMethods.GetModuleHandleW(null);
-        var wc = new NativeMethods.WNDCLASSEXW
-        {
-            cbSize = (uint)Marshal.SizeOf<NativeMethods.WNDCLASSEXW>(),
-            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(s_wndProcDelegate),
-            hInstance = hInst,
-            lpszClassName = OverlayClassName
-        };
-        NativeMethods.RegisterClassExW(ref wc);
-        s_classRegistered = true;
-    }
-
-    private static IntPtr StaticWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
-    {
-        if (s_hwndMap.TryGetValue(hWnd, out var owner))
-        {
-            return owner.HandleWndProc(hWnd, msg, wParam, lParam);
-        }
-        return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
-    }
-
-    private IntPtr HandleWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
-    {
-        switch (msg)
-        {
-            case NativeMethods.WM_MOUSEACTIVATE:
-                return (IntPtr)NativeMethods.MA_NOACTIVATE;
-
-            case NativeMethods.WM_SETCURSOR:
-                SetCursor(LoadCursorW(IntPtr.Zero, (IntPtr)(_hoveredCardId != null ? NativeMethods.IDC_HAND : NativeMethods.IDC_ARROW)));
-                return (IntPtr)1;
-
-            case NativeMethods.WM_MOUSEMOVE:
+            switch (c.Phase)
             {
-                if (!_trackingLeave)
+                case ToastPhase.Entering:
                 {
-                    var tme = new TRACKMOUSEEVENT
+                    c.PhaseElapsedSec += dt;
+                    float t = Math.Clamp(c.PhaseElapsedSec / EnterDurationSec, 0f, 1f);
+                    float inv = 1f - t;
+                    float ease = 1f - inv * inv * inv; // Cubic Ease-Out
+                    c.CurrentX = c.BaseX + c.EnterStartOffsetX * (1f - ease);
+                    c.Alpha = ease;
+                    if (t >= 1f)
                     {
-                        cbSize = (uint)Marshal.SizeOf<TRACKMOUSEEVENT>(),
-                        dwFlags = NativeMethods.TME_LEAVE,
-                        hwndTrack = hWnd,
-                        dwHoverTime = 0
-                    };
-                    TrackMouseEvent(ref tme);
-                    _trackingLeave = true;
+                        c.Phase = ToastPhase.Holding;
+                        c.PhaseElapsedSec = 0f;
+                        c.CurrentX = c.BaseX;
+                        c.Alpha = 1f;
+                    }
+                    break;
                 }
-
-                _isPointerInside = true;
-                int lx = (short)(lParam.ToInt64() & 0xFFFF);
-                int ly = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
-                var (cardId, onClose) = HitTest(lx, ly);
-                if (cardId != _hoveredCardId || onClose != _hoveredCloseBtn)
+                case ToastPhase.Holding:
                 {
-                    _hoveredCardId = cardId;
-                    _hoveredCloseBtn = onClose;
-                    RenderAndPresent();
-                }
-                return IntPtr.Zero;
-            }
-
-            case NativeMethods.WM_MOUSELEAVE:
-                _trackingLeave = false;
-                _isPointerInside = false;
-                if (_hoveredCardId != null || _hoveredCloseBtn || _pressedCardId != null)
-                {
-                    _hoveredCardId = null;
-                    _hoveredCloseBtn = false;
-                    _pressedCardId = null;
-                    _pressedCloseBtn = false;
-                    RenderAndPresent();
-                }
-                return IntPtr.Zero;
-
-            case NativeMethods.WM_LBUTTONDOWN:
-            {
-                int lx = (short)(lParam.ToInt64() & 0xFFFF);
-                int ly = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
-                var (cardId, onClose) = HitTest(lx, ly);
-                _pressedCardId = cardId;
-                _pressedCloseBtn = onClose;
-                return IntPtr.Zero;
-            }
-
-            case NativeMethods.WM_LBUTTONUP:
-            {
-                int lx = (short)(lParam.ToInt64() & 0xFFFF);
-                int ly = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
-                var (cardId, onClose) = HitTest(lx, ly);
-                string? pressedId = _pressedCardId;
-                bool pressedClose = _pressedCloseBtn;
-                _pressedCardId = null;
-                _pressedCloseBtn = false;
-
-                if (cardId != null && cardId == pressedId)
-                {
-                    var target = _cards.FirstOrDefault(c => c.Notification.Id == cardId);
-                    if (target != null)
+                    c.CurrentX = c.BaseX;
+                    c.Alpha = 1f;
+                    if (!anyHovered)
                     {
-                        DismissCardImmediate(target);
-                        if (!(onClose && pressedClose))
+                        c.RemainingSec -= dt;
+                        if (c.RemainingSec <= 0)
                         {
-                            CardActivated?.Invoke(target.Notification);
+                            BeginExit(c);
                         }
                     }
+                    break;
                 }
-                return IntPtr.Zero;
-            }
-
-            case NativeMethods.WM_RBUTTONUP:
-            {
-                int lx = (short)(lParam.ToInt64() & 0xFFFF);
-                int ly = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
-                var (cardId, _) = HitTest(lx, ly);
-                if (cardId != null)
+                case ToastPhase.Exiting:
                 {
-                    var target = _cards.FirstOrDefault(c => c.Notification.Id == cardId);
-                    if (target != null)
+                    c.PhaseElapsedSec += dt;
+                    float t = Math.Clamp(c.PhaseElapsedSec / ExitDurationSec, 0f, 1f);
+                    float ease = t * t; // Quad Ease-In
+                    c.CurrentX = c.BaseX + c.ExitEndOffsetX * ease;
+                    c.Alpha = 1f - ease;
+                    if (t >= 1f)
                     {
-                        DismissCardImmediate(target);
+                        RemoveAndReturnCardAt(i);
+                        removedAny = true;
                     }
+                    break;
                 }
-                return IntPtr.Zero;
             }
         }
-        return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
-    }
 
-    private (string? CardId, bool OnClose) HitTest(int lx, int ly)
-    {
-        for (int i = 0; i < _cards.Count; i++)
+        if (removedAny)
         {
-            var c = _cards[i];
-            if (c.IsClosing) continue;
-            if (c.CloseHitBox.Contains(lx, ly))
-                return (c.Notification.Id, true);
-            if (c.CardHitBox.Contains(lx, ly))
-                return (c.Notification.Id, false);
+            RelayoutCards(immediate: false);
         }
-        return (null, false);
-    }
 
-    private void DismissCardImmediate(ToastCardState card)
-    {
-        _cards.Remove(card);
-        if (_hoveredCardId == card.Notification.Id)
-        {
-            _hoveredCardId = null;
-            _hoveredCloseBtn = false;
-        }
         if (_cards.Count == 0)
         {
             _animTimer.Stop();
-            HideWindowImmediate();
+            _frameClock.Reset();
+            _lastFrameTicks = 0;
             return;
         }
-        RelayoutCards(immediate: false);
-        RenderAndPresent();
+
+        PresentAllDirtyOrMoved(forcePresent: false);
     }
 
-    private void UpdateAnchorAndCanvasSize()
+    private void PresentAllDirtyOrMoved(bool forcePresent)
     {
-        IntPtr hMon = NativeMethods.MonitorFromPoint(new NativeMethods.POINT { X = 0, Y = 0 }, 1 /* MONITOR_DEFAULTTOPRIMARY */);
-        var areas = NativeMethods.GetMonitorAreas(hMon);
-        var work = areas?.WorkArea ?? new NativeMethods.RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
-        _scale = NativeMethods.GetMonitorDpi(hMon) / 96.0;
+        if (_cards.Count == 0) return;
 
-        int count = Math.Max(1, _cards.Count);
-        float canvasDipH = PadTop + count * CardDipH + Math.Max(0, count - 1) * CardGapDip + PadBottom;
+        int slotW = Math.Max(1, (int)Math.Ceiling(CanvasDipW * _scale));
+        int slotH = Math.Max(1, (int)Math.Ceiling(CanvasDipH * _scale));
 
-        _winW = Math.Max(1, (int)Math.Ceiling(CanvasDipW * _scale));
-        _winH = Math.Max(1, (int)Math.Ceiling(canvasDipH * _scale));
-
-        int mx = (int)Math.Round(_settings.MarginRight * _scale);
-        int my = (int)Math.Round(_settings.MarginTop * _scale);
-        int padX = (int)Math.Round(PadX * _scale);
-        int padT = (int)Math.Round(PadTop * _scale);
-        int padB = (int)Math.Round(PadBottom * _scale);
-
-        _winX = IsLeftAnchored(_settings.AnchorCorner)
-            ? work.Left + mx - padX
-            : work.Right - mx - _winW + padX;
-
-        _winY = IsBottomAnchored(_settings.AnchorCorner)
-            ? work.Bottom - my - _winH + padB
-            : work.Top + my - padT;
-    }
-
-    private void EnsureWindowCreated()
-    {
-        if (_hwnd != IntPtr.Zero && NativeMethods.IsWindow(_hwnd)) return;
-
-        IntPtr hInst = NativeMethods.GetModuleHandleW(null);
-        uint exStyle = (uint)(NativeMethods.WS_EX_LAYERED |
-                              NativeMethods.WS_EX_TOOLWINDOW |
-                              NativeMethods.WS_EX_NOACTIVATE |
-                              NativeMethods.WS_EX_TOPMOST);
-
-        _hwnd = NativeMethods.CreateWindowExW(
-            exStyle,
-            OverlayClassName,
-            "EdgeStudioNotificationHub",
-            NativeMethods.WS_POPUP,
-            0, 0, 1, 1,
-            IntPtr.Zero,
-            IntPtr.Zero,
-            hInst,
-            IntPtr.Zero);
-
-        if (_hwnd != IntPtr.Zero)
+        for (int i = 0; i < _cards.Count; i++)
         {
-            s_hwndMap[_hwnd] = this;
+            var card = _cards[i];
+            if (card.SurfaceDirty)
+            {
+                BakeCardSurface(card, _scale, slotW, slotH);
+            }
+            PresentCard(card, slotW, slotH, forcePresent);
         }
     }
 
-    private void EnsureDib(int w, int h)
+    private void PresentCard(ToastCardState card, int slotW, int slotH, bool forceShow)
     {
-        if (_memDc != IntPtr.Zero && _hDib != IntPtr.Zero && _dibW == w && _dibH == h)
-            return;
+        var slot = card.Slot;
+        if (slot.Hwnd == IntPtr.Zero || slot.MemDc == IntPtr.Zero) return;
 
-        ReleaseDib();
+        int px = (int)MathF.Round(card.CurrentX);
+        int py = (int)MathF.Round(card.CurrentY);
+        byte alphaByte = (byte)Math.Clamp(MathF.Round(card.Alpha * 255f), 0, 255);
+
+        if (!forceShow &&
+            slot.IsVisible &&
+            card.LastPresentedX == px &&
+            card.LastPresentedY == py &&
+            card.LastPresentedAlpha == alphaByte)
+        {
+            return;
+        }
+
         IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
         if (screenDc == IntPtr.Zero) return;
         try
         {
-            _memDc = NativeMethods.CreateCompatibleDC(screenDc);
-            if (_memDc == IntPtr.Zero) return;
-
-            var bih = new BITMAPINFOHEADER
+            var dstPt = new NativeMethods.POINT { X = px, Y = py };
+            var size = new NativeMethods.SIZE { cx = slotW, cy = slotH };
+            var srcPt = new NativeMethods.POINT { X = 0, Y = 0 };
+            var blend = new NativeMethods.BLENDFUNCTION
             {
-                biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
-                biWidth = w,
-                biHeight = -h,
-                biPlanes = 1,
-                biBitCount = 32,
-                biCompression = 0
+                BlendOp = NativeMethods.AC_SRC_OVER,
+                BlendFlags = 0,
+                SourceConstantAlpha = alphaByte,
+                AlphaFormat = NativeMethods.AC_SRC_ALPHA
             };
 
-            _hDib = CreateDIBSection(_memDc, ref bih, 0, out IntPtr bits, IntPtr.Zero, 0);
-            if (_hDib == IntPtr.Zero || bits == IntPtr.Zero)
+            NativeMethods.UpdateLayeredWindow(
+                slot.Hwnd,
+                screenDc,
+                ref dstPt,
+                ref size,
+                slot.MemDc,
+                ref srcPt,
+                0,
+                ref blend,
+                NativeMethods.ULW_ALPHA);
+
+            if (!slot.IsVisible)
             {
-                ReleaseDib();
-                return;
+                NativeMethods.ShowWindow(slot.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+                NativeMethods.SetWindowPos(
+                    slot.Hwnd,
+                    NativeMethods.HWND_TOPMOST,
+                    0, 0, 0, 0,
+                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+                slot.IsVisible = true;
             }
-            _oldBmp = NativeMethods.SelectObject(_memDc, _hDib);
-            _dibW = w;
-            _dibH = h;
-            _dibBits = bits;
+
+            card.LastPresentedX = px;
+            card.LastPresentedY = py;
+            card.LastPresentedAlpha = alphaByte;
         }
         finally
         {
@@ -708,129 +673,64 @@ internal sealed class NotificationToastOverlay : IDisposable
         }
     }
 
-    private void ReleaseDib()
+    private void BakeCardSurface(ToastCardState card, double scale, int slotW, int slotH)
     {
-        if (_memDc != IntPtr.Zero)
-        {
-            if (_oldBmp != IntPtr.Zero)
-            {
-                NativeMethods.SelectObject(_memDc, _oldBmp);
-                _oldBmp = IntPtr.Zero;
-            }
-            if (_hDib != IntPtr.Zero)
-            {
-                DeleteObject(_hDib);
-                _hDib = IntPtr.Zero;
-            }
-            NativeMethods.DeleteDC(_memDc);
-            _memDc = IntPtr.Zero;
-        }
-        _dibBits = IntPtr.Zero;
-        _dibW = 0;
-        _dibH = 0;
-    }
-
-    private void RenderAndPresent()
-    {
-        if (_cards.Count == 0)
-        {
-            HideWindowImmediate();
-            return;
-        }
-
-        UpdateAnchorAndCanvasSize();
-        if (_winW <= 0 || _winH <= 0) return;
-
-        EnsureWindowCreated();
-        if (_hwnd == IntPtr.Zero) return;
+        var slot = card.Slot;
+        EnsureSlotDib(slot, slotW, slotH);
+        if (slot.MemDc == IntPtr.Zero || slot.DibBits == IntPtr.Zero) return;
 
         BookmarkGdiPlus.EnsureInitialized();
         if (!BookmarkGdiPlus.IsInitialized) return;
 
-        EnsureDib(_winW, _winH);
-        if (_memDc == IntPtr.Zero || _dibBits == IntPtr.Zero) return;
+        if (Math.Abs(_cachedIconScale - scale) > 0.001)
+        {
+            ClearScaledIconCache();
+            _cachedIconScale = scale;
+        }
 
         IntPtr gdipBmp = IntPtr.Zero;
         IntPtr g = IntPtr.Zero;
         try
         {
-            if (GdipCreateBitmapFromScan0(_winW, _winH, _winW * 4, PixelFormat32bppPARGB, _dibBits, out gdipBmp) != 0 || gdipBmp == IntPtr.Zero)
+            if (GdipCreateBitmapFromScan0(slotW, slotH, slotW * 4, PixelFormat32bppPARGB, slot.DibBits, out gdipBmp) != 0 || gdipBmp == IntPtr.Zero)
                 return;
             if (GdipGetImageGraphicsContext(gdipBmp, out g) != 0 || g == IntPtr.Zero)
                 return;
 
             GdipGraphicsClear(g, 0x00000000);
-            BookmarkGdiPlus.GdipSetSmoothingMode(g, 2); // HighQuality
-            BookmarkGdiPlus.GdipSetInterpolationMode(g, 7); // HighQualityBicubic
-            GdipSetPixelOffsetMode(g, 2); // HighQuality
-            BookmarkGdiPlus.GdipSetTextRenderingHint(g, 3); // AntiAliasGridFit
+            BookmarkGdiPlus.GdipSetSmoothingMode(g, 2);      // HighQuality
+            BookmarkGdiPlus.GdipSetInterpolationMode(g, 7);  // HighQualityBicubic
+            GdipSetPixelOffsetMode(g, 2);                    // HighQuality
+            BookmarkGdiPlus.GdipSetTextRenderingHint(g, 3);  // AntiAliasGridFit
             GdipSetTextContrast(g, 0);
 
-            foreach (var card in _cards)
-            {
-                DrawCard(g, card);
-            }
+            DrawCardAtFullOpacity(g, card, (float)scale);
+            card.SurfaceDirty = false;
         }
         finally
         {
             if (g != IntPtr.Zero) BookmarkGdiPlus.GdipDeleteGraphics(g);
             if (gdipBmp != IntPtr.Zero) BookmarkGdiPlus.GdipDisposeImage(gdipBmp);
         }
-
-        IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
-        if (screenDc == IntPtr.Zero) return;
-        try
-        {
-            var dstPt = new NativeMethods.POINT { X = _winX, Y = _winY };
-            var size = new NativeMethods.SIZE { cx = _winW, cy = _winH };
-            var srcPt = new NativeMethods.POINT { X = 0, Y = 0 };
-            var blend = new NativeMethods.BLENDFUNCTION
-            {
-                BlendOp = NativeMethods.AC_SRC_OVER,
-                BlendFlags = 0,
-                SourceConstantAlpha = 255,
-                AlphaFormat = NativeMethods.AC_SRC_ALPHA
-            };
-
-            NativeMethods.UpdateLayeredWindow(_hwnd, screenDc, ref dstPt, ref size, _memDc, ref srcPt, 0, ref blend, NativeMethods.ULW_ALPHA);
-            if (!_isWindowVisible)
-            {
-                NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
-                _isWindowVisible = true;
-            }
-            NativeMethods.SetWindowPos(
-                _hwnd,
-                NativeMethods.HWND_TOPMOST,
-                0, 0, 0, 0,
-                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
-        }
-        finally
-        {
-            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
-        }
     }
 
-    private void DrawCard(IntPtr g, ToastCardState card)
+    private void DrawCardAtFullOpacity(IntPtr g, ToastCardState card, float s)
     {
-        float alpha = Math.Clamp(card.Alpha, 0f, 1f);
-        if (alpha <= 0.01f) return;
-
-        float s = (float)_scale;
-        float cx = MathF.Round((PadX + card.CurrentSlideXDip) * s);
-        float cy = MathF.Round(card.CurrentYDip * s);
+        float cx = MathF.Round(PadX * s);
+        float cy = MathF.Round(PadTop * s);
         float cw = MathF.Round(CardDipW * s);
         float ch = MathF.Round(CardDipH * s);
         float radius = 14f * s;
 
         card.CardHitBox = new RectFBox { Left = cx, Top = cy, Right = cx + cw, Bottom = cy + ch };
 
-        bool isHovered = _hoveredCardId == card.Notification.Id;
+        bool isHovered = card.IsHovered;
 
         // 1. 柔和羽化阴影
         for (int i = 4; i >= 1; i--)
         {
             float spread = i * 2.0f * s;
-            byte shA = (byte)Math.Clamp(Math.Round((_isDarkTheme ? (26 - i * 5) : (16 - i * 3)) * alpha), 0, 255);
+            byte shA = (byte)Math.Clamp(_isDarkTheme ? (26 - i * 5) : (16 - i * 3), 0, 255);
             if (shA == 0) continue;
 
             IntPtr shPath = CreateRoundedRectPath(
@@ -856,7 +756,7 @@ internal sealed class NotificationToastOverlay : IDisposable
 
         try
         {
-            byte bgAlpha = (byte)Math.Clamp(Math.Round((_isDarkTheme ? 224 : 235) * alpha), 0, 255);
+            byte bgAlpha = (byte)(_isDarkTheme ? 228 : 238);
             uint bgCol = _isDarkTheme
                 ? BookmarkGdiPlus.ToArgb(bgAlpha, 22, 25, 29)
                 : BookmarkGdiPlus.ToArgb(bgAlpha, 242, 245, 249);
@@ -869,7 +769,7 @@ internal sealed class NotificationToastOverlay : IDisposable
 
             if (!_isDarkTheme)
             {
-                byte outerA = (byte)Math.Clamp(Math.Round((isHovered ? 38 : 20) * alpha), 0, 255);
+                byte outerA = (byte)(isHovered ? 42 : 20);
                 IntPtr outerRim = CreateRoundedRectPath(cx - 0.5f, cy - 0.5f, cw + 1f, ch + 1f, radius + 0.5f);
                 if (outerRim != IntPtr.Zero)
                 {
@@ -882,7 +782,7 @@ internal sealed class NotificationToastOverlay : IDisposable
                 }
             }
 
-            byte innerA = (byte)Math.Clamp(Math.Round((_isDarkTheme ? (isHovered ? 68 : 36) : (isHovered ? 240 : 204)) * alpha), 0, 255);
+            byte innerA = (byte)(_isDarkTheme ? (isHovered ? 72 : 36) : (isHovered ? 242 : 204));
             IntPtr innerRim = CreateRoundedRectPath(cx + 0.5f, cy + 0.5f, cw - 1f, ch - 1f, radius - 0.5f);
             if (innerRim != IntPtr.Zero)
             {
@@ -899,11 +799,11 @@ internal sealed class NotificationToastOverlay : IDisposable
             BookmarkGdiPlus.GdipDeletePath(cardPath);
         }
 
-        // 3. 左侧 36×36 圆角应用图标 + 右上角未读红点徽章
+        // 3. 左侧 36×36 预缩放圆角应用图标 + 未读角标
         float iconSize = MathF.Round(36f * s);
         float iconX = MathF.Round(cx + 14f * s);
         float iconY = MathF.Round(cy + (ch - iconSize) * 0.5f);
-        DrawAppIconWithBadge(g, card.Notification, iconX, iconY, iconSize, 9f * s, alpha, s);
+        DrawAppIconWithBadge(g, card.Notification, iconX, iconY, iconSize, 9f * s, s);
 
         // 4. 右上角时间 / 悬停关闭按钮
         float rightPad = 14f * s;
@@ -914,15 +814,15 @@ internal sealed class NotificationToastOverlay : IDisposable
 
         if (isHovered)
         {
-            bool closeHov = _hoveredCloseBtn;
-            byte cBgA = (byte)Math.Clamp(Math.Round((closeHov ? (_isDarkTheme ? 48 : 28) : (_isDarkTheme ? 24 : 14)) * alpha), 0, 255);
+            bool closeHov = card.IsCloseHovered;
+            byte cBgA = (byte)(closeHov ? (_isDarkTheme ? 52 : 30) : (_isDarkTheme ? 24 : 14));
             if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(cBgA, _isDarkTheme ? (byte)255 : (byte)15, _isDarkTheme ? (byte)255 : (byte)23, _isDarkTheme ? (byte)255 : (byte)42), out IntPtr cBrush) == 0 && cBrush != IntPtr.Zero)
             {
                 BookmarkGdiPlus.GdipFillEllipse(g, cBrush, closeX, closeY, closeSize, closeSize);
                 BookmarkGdiPlus.GdipDeleteBrush(cBrush);
             }
 
-            byte xA = (byte)Math.Clamp(Math.Round((closeHov ? 240 : 175) * alpha), 0, 255);
+            byte xA = (byte)(closeHov ? 245 : 180);
             uint xCol = _isDarkTheme
                 ? BookmarkGdiPlus.ToArgb(xA, 244, 246, 248)
                 : BookmarkGdiPlus.ToArgb(xA, 24, 28, 34);
@@ -939,14 +839,13 @@ internal sealed class NotificationToastOverlay : IDisposable
         else
         {
             string timeText = card.Notification.ReceivedAt.ToString("HH:mm");
-            byte tA = alpha >= 0.99f ? (byte)255 : (byte)Math.Clamp(Math.Round(255f * alpha), 0, 255);
             uint tCol = _isDarkTheme
-                ? BookmarkGdiPlus.ToArgb(tA, 148, 163, 184)
-                : BookmarkGdiPlus.ToArgb(tA, 100, 116, 139);
+                ? BookmarkGdiPlus.ToArgb(255, 148, 163, 184)
+                : BookmarkGdiPlus.ToArgb(255, 100, 116, 139);
             DrawCrispText(g, timeText, cx + cw - rightPad - 40f * s, cy + 12f * s, 40f * s, 16f * s, MathF.Round(11f * s), tCol, bold: false, singleLine: true, rightAlign: true);
         }
 
-        // 5. 标题（发信人）与正文（消息预览）
+        // 5. 标题与正文（不透明 RGB 字色，消除半透明 PARGB 边缘锯齿）
         float textX = iconX + iconSize + MathF.Round(12f * s);
         float titleMaxW = Math.Max(40f, (cx + cw - rightPad - 44f * s) - textX);
         float bodyMaxW = Math.Max(40f, (cx + cw - rightPad) - textX);
@@ -958,23 +857,20 @@ internal sealed class NotificationToastOverlay : IDisposable
             ? (card.Notification.UnreadCount > 1 ? $"收到 {card.Notification.UnreadCount} 条新消息" : "收到一条新消息")
             : card.Notification.MessagePreview;
 
-        // 稳定展示态文字画刷必须为 A=255 不透明 RGB 分级，防止半透明 PARGB 混合锯齿
-        byte txtA = alpha >= 0.99f ? (byte)255 : (byte)Math.Clamp(Math.Round(255f * alpha), 0, 255);
-        uint priCol = _isDarkTheme ? BookmarkGdiPlus.ToArgb(txtA, 244, 246, 248) : BookmarkGdiPlus.ToArgb(txtA, 15, 23, 42);
-        uint secCol = _isDarkTheme ? BookmarkGdiPlus.ToArgb(txtA, 203, 213, 225) : BookmarkGdiPlus.ToArgb(txtA, 71, 85, 105);
+        uint priCol = _isDarkTheme ? BookmarkGdiPlus.ToArgb(255, 244, 246, 248) : BookmarkGdiPlus.ToArgb(255, 15, 23, 42);
+        uint secCol = _isDarkTheme ? BookmarkGdiPlus.ToArgb(255, 203, 213, 225) : BookmarkGdiPlus.ToArgb(255, 71, 85, 105);
 
         DrawCrispText(g, titleText, textX, cy + 11f * s, titleMaxW, 20f * s, MathF.Round(14f * s), priCol, bold: true, singleLine: true, rightAlign: false);
         DrawCrispText(g, bodyText, textX, cy + 33f * s, bodyMaxW, 33f * s, MathF.Round(12f * s), secCol, bold: false, singleLine: false, rightAlign: false);
     }
 
-    private static void DrawAppIconWithBadge(
+    private void DrawAppIconWithBadge(
         IntPtr g,
         IncomingMessageNotification item,
         float x,
         float y,
         float size,
         float radius,
-        float alpha,
         float s)
     {
         int ix = (int)MathF.Round(x);
@@ -986,21 +882,30 @@ internal sealed class NotificationToastOverlay : IDisposable
 
         try
         {
-            var visual = (item.SourceHwnd != IntPtr.Zero || !string.IsNullOrWhiteSpace(item.ExePath))
-                ? AppIconColorExtractor.GetVisual(item.SourceHwnd, item.ProcessId, item.ProcessName, item.ExePath)
-                : null;
-
-            if (visual is { IconBgraPixels.Length: > 0, IconWidth: > 0, IconHeight: > 0 })
+            IntPtr cachedIconBmp = GetOrCreateScaledIconBitmap(item, isz);
+            if (cachedIconBmp != IntPtr.Zero)
             {
-                DrawRoundedBgraWithTextureBrush(g, iconPath, visual.IconBgraPixels, visual.IconWidth, visual.IconHeight, ix, iy, isz);
+                if (GdipCreateTexture(cachedIconBmp, 4 /* WrapModeClamp */, out IntPtr texBrush) == 0 && texBrush != IntPtr.Zero)
+                {
+                    try
+                    {
+                        GdipTranslateTextureTransform(texBrush, ix, iy, 0);
+                        BookmarkGdiPlus.GdipSetSmoothingMode(g, 2);
+                        GdipSetPixelOffsetMode(g, 2);
+                        BookmarkGdiPlus.GdipFillPath(g, texBrush, iconPath);
+                    }
+                    finally
+                    {
+                        BookmarkGdiPlus.GdipDeleteBrush(texBrush);
+                    }
+                }
             }
             else
             {
                 bool isQq = item.AppKey.Equals("qq", StringComparison.OrdinalIgnoreCase);
-                byte ba = (byte)Math.Clamp(Math.Round(245 * alpha), 0, 255);
                 uint brandCol = isQq
-                    ? BookmarkGdiPlus.ToArgb(ba, 18, 183, 245)   // QQ Blue
-                    : BookmarkGdiPlus.ToArgb(ba, 7, 193, 96);    // WeChat Green
+                    ? BookmarkGdiPlus.ToArgb(245, 18, 183, 245)
+                    : BookmarkGdiPlus.ToArgb(245, 7, 193, 96);
                 if (BookmarkGdiPlus.GdipCreateSolidFill(brandCol, out IntPtr bBrush) == 0 && bBrush != IntPtr.Zero)
                 {
                     BookmarkGdiPlus.GdipFillPath(g, bBrush, iconPath);
@@ -1008,7 +913,7 @@ internal sealed class NotificationToastOverlay : IDisposable
                 }
 
                 string glyph = isQq ? "Q" : "微";
-                uint wCol = BookmarkGdiPlus.ToArgb((byte)Math.Clamp(Math.Round(255 * alpha), 0, 255), 255, 255, 255);
+                uint wCol = BookmarkGdiPlus.ToArgb(255, 255, 255, 255);
                 DrawCrispText(g, glyph, ix, iy, isz, isz, isz * 0.46f, wCol, bold: true, singleLine: true, rightAlign: false, centerAlign: true);
             }
         }
@@ -1017,7 +922,6 @@ internal sealed class NotificationToastOverlay : IDisposable
             BookmarkGdiPlus.GdipDeletePath(iconPath);
         }
 
-        // 右上角未读红点角标
         if (item.UnreadCount > 0)
         {
             string badgeText = item.UnreadCount > 99 ? "99+" : item.UnreadCount.ToString();
@@ -1029,13 +933,12 @@ internal sealed class NotificationToastOverlay : IDisposable
             IntPtr badgePath = CreateRoundedRectPath(bx, by, badgeW, badgeH, badgeH * 0.5f);
             if (badgePath != IntPtr.Zero)
             {
-                byte rA = (byte)Math.Clamp(Math.Round(250 * alpha), 0, 255);
-                if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(rA, 239, 68, 68), out IntPtr rBrush) == 0 && rBrush != IntPtr.Zero)
+                if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(252, 239, 68, 68), out IntPtr rBrush) == 0 && rBrush != IntPtr.Zero)
                 {
                     BookmarkGdiPlus.GdipFillPath(g, rBrush, badgePath);
                     BookmarkGdiPlus.GdipDeleteBrush(rBrush);
                 }
-                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(rA, 255, 255, 255), 1.2f * s, 2, out IntPtr rPen) == 0 && rPen != IntPtr.Zero)
+                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(255, 255, 255, 255), 1.2f * s, 2, out IntPtr rPen) == 0 && rPen != IntPtr.Zero)
                 {
                     BookmarkGdiPlus.GdipDrawPath(g, rPen, badgePath);
                     BookmarkGdiPlus.GdipDeletePen(rPen);
@@ -1043,65 +946,75 @@ internal sealed class NotificationToastOverlay : IDisposable
                 BookmarkGdiPlus.GdipDeletePath(badgePath);
             }
 
-            uint txtCol = BookmarkGdiPlus.ToArgb((byte)Math.Clamp(Math.Round(255 * alpha), 0, 255), 255, 255, 255);
+            uint txtCol = BookmarkGdiPlus.ToArgb(255, 255, 255, 255);
             DrawCrispText(g, badgeText, bx, by, badgeW, badgeH, MathF.Round(10f * s), txtCol, bold: true, singleLine: true, rightAlign: false, centerAlign: true);
         }
     }
 
-    private static void DrawRoundedBgraWithTextureBrush(
-        IntPtr g,
-        IntPtr roundedPath,
-        byte[] bgra,
-        int srcW,
-        int srcH,
-        int dstX,
-        int dstY,
-        int dstSize)
+    private IntPtr GetOrCreateScaledIconBitmap(IncomingMessageNotification item, int dstSize)
     {
-        GCHandle handle = GCHandle.Alloc(bgra, GCHandleType.Pinned);
+        string key = $"{item.AppKey}:{dstSize}";
+        if (_scaledIconCache.TryGetValue(key, out IntPtr existing) && existing != IntPtr.Zero)
+            return existing;
+
+        var visual = (item.SourceHwnd != IntPtr.Zero || !string.IsNullOrWhiteSpace(item.ExePath))
+            ? AppIconColorExtractor.GetVisual(item.SourceHwnd, item.ProcessId, item.ProcessName, item.ExePath)
+            : null;
+
+        if (visual is not { IconBgraPixels.Length: > 0, IconWidth: > 0, IconHeight: > 0 })
+            return IntPtr.Zero;
+
+        GCHandle handle = GCHandle.Alloc(visual.IconBgraPixels, GCHandleType.Pinned);
         IntPtr srcBmp = IntPtr.Zero;
         IntPtr scaledBmp = IntPtr.Zero;
         IntPtr sg = IntPtr.Zero;
-        IntPtr texBrush = IntPtr.Zero;
 
         try
         {
-            if (GdipCreateBitmapFromScan0(srcW, srcH, srcW * 4, PixelFormat32bppARGB, handle.AddrOfPinnedObject(), out srcBmp) != 0 ||
+            if (GdipCreateBitmapFromScan0(visual.IconWidth, visual.IconHeight, visual.IconWidth * 4, PixelFormat32bppARGB, handle.AddrOfPinnedObject(), out srcBmp) != 0 ||
                 srcBmp == IntPtr.Zero)
-                return;
+                return IntPtr.Zero;
 
             if (GdipCreateBitmapFromScan0(dstSize, dstSize, 0, PixelFormat32bppPARGB, IntPtr.Zero, out scaledBmp) != 0 ||
                 scaledBmp == IntPtr.Zero)
-                return;
+                return IntPtr.Zero;
 
             if (GdipGetImageGraphicsContext(scaledBmp, out sg) != 0 || sg == IntPtr.Zero)
-                return;
+            {
+                BookmarkGdiPlus.GdipDisposeImage(scaledBmp);
+                return IntPtr.Zero;
+            }
 
             GdipGraphicsClear(sg, 0x00000000);
             BookmarkGdiPlus.GdipSetInterpolationMode(sg, 7); // HighQualityBicubic
-            GdipSetPixelOffsetMode(sg, 2); // HighQuality
-            BookmarkGdiPlus.GdipSetSmoothingMode(sg, 2); // HighQuality
+            GdipSetPixelOffsetMode(sg, 2);                    // HighQuality
+            BookmarkGdiPlus.GdipSetSmoothingMode(sg, 2);      // HighQuality
             BookmarkGdiPlus.GdipDrawImageRectI(sg, srcBmp, 0, 0, dstSize, dstSize);
 
-            BookmarkGdiPlus.GdipDeleteGraphics(sg);
-            sg = IntPtr.Zero;
-
-            if (GdipCreateTexture(scaledBmp, 4 /* WrapModeClamp */, out texBrush) != 0 || texBrush == IntPtr.Zero)
-                return;
-
-            GdipTranslateTextureTransform(texBrush, dstX, dstY, 0);
-            BookmarkGdiPlus.GdipSetSmoothingMode(g, 2);
-            GdipSetPixelOffsetMode(g, 2);
-            BookmarkGdiPlus.GdipFillPath(g, texBrush, roundedPath);
+            _scaledIconCache[key] = scaledBmp;
+            IntPtr result = scaledBmp;
+            scaledBmp = IntPtr.Zero; // 移交缓存所有权
+            return result;
         }
         finally
         {
-            if (texBrush != IntPtr.Zero) BookmarkGdiPlus.GdipDeleteBrush(texBrush);
             if (sg != IntPtr.Zero) BookmarkGdiPlus.GdipDeleteGraphics(sg);
             if (scaledBmp != IntPtr.Zero) BookmarkGdiPlus.GdipDisposeImage(scaledBmp);
             if (srcBmp != IntPtr.Zero) BookmarkGdiPlus.GdipDisposeImage(srcBmp);
             handle.Free();
         }
+    }
+
+    private void ClearScaledIconCache()
+    {
+        foreach (IntPtr bmp in _scaledIconCache.Values)
+        {
+            if (bmp != IntPtr.Zero)
+            {
+                BookmarkGdiPlus.GdipDisposeImage(bmp);
+            }
+        }
+        _scaledIconCache.Clear();
     }
 
     private static void DrawCrispText(
@@ -1156,7 +1069,7 @@ internal sealed class NotificationToastOverlay : IDisposable
 
             if (BookmarkGdiPlus.GdipCreateSolidFill(argbColor, out brush) == 0 && brush != IntPtr.Zero)
             {
-                GdipSetPixelOffsetMode(g, 0 /* Default：文字必须对齐整像素网格，禁用 -0.5px 偏移 */);
+                GdipSetPixelOffsetMode(g, 0 /* Default：文字对齐整像素网格 */);
                 BookmarkGdiPlus.GdipSetTextRenderingHint(g, 3 /* AntiAliasGridFit */);
                 GdipSetTextContrast(g, 0);
                 var rect = new BookmarkGdiPlus.RectF
@@ -1167,7 +1080,7 @@ internal sealed class NotificationToastOverlay : IDisposable
                     Height = MathF.Round(h)
                 };
                 BookmarkGdiPlus.GdipDrawString(g, text, text.Length, font, ref rect, fmt, brush);
-                GdipSetPixelOffsetMode(g, 2 /* 恢复 HighQuality */);
+                GdipSetPixelOffsetMode(g, 2);
             }
         }
         finally
@@ -1203,22 +1116,388 @@ internal sealed class NotificationToastOverlay : IDisposable
         return path;
     }
 
+    // ───────────────────────── 分层窗口对象池与消息交互 ─────────────────────────
+
+    private void WarmupSlotPool(int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            var slot = CreateSlot();
+            if (slot != null)
+            {
+                _slotPool.Push(slot);
+            }
+        }
+    }
+
+    private CardWindowSlot? RentSlot()
+    {
+        while (_slotPool.Count > 0)
+        {
+            var slot = _slotPool.Pop();
+            if (slot.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(slot.Hwnd))
+            {
+                return slot;
+            }
+            DisposeSlot(slot);
+        }
+        return CreateSlot();
+    }
+
+    private void ReturnSlot(CardWindowSlot slot)
+    {
+        slot.BoundCard = null;
+        slot.TrackingLeave = false;
+        if (slot.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(slot.Hwnd))
+        {
+            if (slot.IsVisible)
+            {
+                NativeMethods.ShowWindow(slot.Hwnd, NativeMethods.SW_HIDE);
+                slot.IsVisible = false;
+            }
+            if (!_disposed)
+            {
+                _slotPool.Push(slot);
+                return;
+            }
+        }
+        DisposeSlot(slot);
+    }
+
+    private void RemoveAndReturnCardAt(int index)
+    {
+        var card = _cards[index];
+        _cards.RemoveAt(index);
+        ReturnSlot(card.Slot);
+    }
+
+    private CardWindowSlot? CreateSlot()
+    {
+        IntPtr hInst = NativeMethods.GetModuleHandleW(null);
+        uint exStyle = (uint)(NativeMethods.WS_EX_LAYERED |
+                              NativeMethods.WS_EX_TOOLWINDOW |
+                              NativeMethods.WS_EX_NOACTIVATE |
+                              NativeMethods.WS_EX_TOPMOST);
+
+        IntPtr hwnd = NativeMethods.CreateWindowExW(
+            exStyle,
+            OverlayClassName,
+            "EdgeStudioNotificationCard",
+            NativeMethods.WS_POPUP,
+            0, 0, 1, 1,
+            IntPtr.Zero,
+            IntPtr.Zero,
+            hInst,
+            IntPtr.Zero);
+
+        if (hwnd == IntPtr.Zero)
+            return null;
+
+        var slot = new CardWindowSlot { Hwnd = hwnd };
+        s_hwndMap[hwnd] = (this, slot);
+        _allSlots.Add(slot);
+        return slot;
+    }
+
+    private void DisposeSlot(CardWindowSlot slot)
+    {
+        ReleaseSlotDib(slot);
+        if (slot.Hwnd != IntPtr.Zero)
+        {
+            s_hwndMap.Remove(slot.Hwnd);
+            if (NativeMethods.IsWindow(slot.Hwnd))
+            {
+                NativeMethods.DestroyWindow(slot.Hwnd);
+            }
+            slot.Hwnd = IntPtr.Zero;
+        }
+        slot.IsVisible = false;
+        _allSlots.Remove(slot);
+    }
+
+    private static void EnsureSlotDib(CardWindowSlot slot, int w, int h)
+    {
+        if (slot.MemDc != IntPtr.Zero && slot.HDib != IntPtr.Zero && slot.DibW == w && slot.DibH == h)
+            return;
+
+        ReleaseSlotDib(slot);
+        IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
+        if (screenDc == IntPtr.Zero) return;
+        try
+        {
+            slot.MemDc = NativeMethods.CreateCompatibleDC(screenDc);
+            if (slot.MemDc == IntPtr.Zero) return;
+
+            var bih = new BITMAPINFOHEADER
+            {
+                biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                biWidth = w,
+                biHeight = -h,
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0
+            };
+
+            slot.HDib = CreateDIBSection(slot.MemDc, ref bih, 0, out IntPtr bits, IntPtr.Zero, 0);
+            if (slot.HDib == IntPtr.Zero || bits == IntPtr.Zero)
+            {
+                ReleaseSlotDib(slot);
+                return;
+            }
+            slot.OldBmp = NativeMethods.SelectObject(slot.MemDc, slot.HDib);
+            slot.DibW = w;
+            slot.DibH = h;
+            slot.DibBits = bits;
+        }
+        finally
+        {
+            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    private static void ReleaseSlotDib(CardWindowSlot slot)
+    {
+        if (slot.MemDc != IntPtr.Zero)
+        {
+            if (slot.OldBmp != IntPtr.Zero)
+            {
+                NativeMethods.SelectObject(slot.MemDc, slot.OldBmp);
+                slot.OldBmp = IntPtr.Zero;
+            }
+            if (slot.HDib != IntPtr.Zero)
+            {
+                DeleteObject(slot.HDib);
+                slot.HDib = IntPtr.Zero;
+            }
+            NativeMethods.DeleteDC(slot.MemDc);
+            slot.MemDc = IntPtr.Zero;
+        }
+        slot.DibBits = IntPtr.Zero;
+        slot.DibW = 0;
+        slot.DibH = 0;
+    }
+
+    private static bool IsLeftAnchored(NotificationAnchorCorner corner) =>
+        corner is NotificationAnchorCorner.TopLeft or NotificationAnchorCorner.BottomLeft;
+
+    private static bool IsBottomAnchored(NotificationAnchorCorner corner) =>
+        corner is NotificationAnchorCorner.BottomLeft or NotificationAnchorCorner.BottomRight;
+
+    private static void EnsureClassRegistered()
+    {
+        if (s_classRegistered) return;
+        s_wndProcDelegate = StaticWndProc;
+        IntPtr hInst = NativeMethods.GetModuleHandleW(null);
+        var wc = new NativeMethods.WNDCLASSEXW
+        {
+            cbSize = (uint)Marshal.SizeOf<NativeMethods.WNDCLASSEXW>(),
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(s_wndProcDelegate),
+            hInstance = hInst,
+            lpszClassName = OverlayClassName
+        };
+        NativeMethods.RegisterClassExW(ref wc);
+        s_classRegistered = true;
+    }
+
+    private static IntPtr StaticWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (s_hwndMap.TryGetValue(hWnd, out var entry))
+        {
+            return entry.Owner.HandleWndProc(entry.Slot, hWnd, msg, wParam, lParam);
+        }
+        return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    private IntPtr HandleWndProc(CardWindowSlot slot, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        var card = slot.BoundCard;
+        switch (msg)
+        {
+            case NativeMethods.WM_MOUSEACTIVATE:
+                return (IntPtr)NativeMethods.MA_NOACTIVATE;
+
+            case NativeMethods.WM_SETCURSOR:
+            {
+                bool onCard = card is { IsHovered: true };
+                SetCursor(LoadCursorW(IntPtr.Zero, (IntPtr)(onCard ? NativeMethods.IDC_HAND : NativeMethods.IDC_ARROW)));
+                return (IntPtr)1;
+            }
+
+            case NativeMethods.WM_MOUSEMOVE:
+            {
+                if (!slot.TrackingLeave)
+                {
+                    var tme = new TRACKMOUSEEVENT
+                    {
+                        cbSize = (uint)Marshal.SizeOf<TRACKMOUSEEVENT>(),
+                        dwFlags = NativeMethods.TME_LEAVE,
+                        hwndTrack = hWnd,
+                        dwHoverTime = 0
+                    };
+                    TrackMouseEvent(ref tme);
+                    slot.TrackingLeave = true;
+                }
+
+                if (card == null || card.Phase == ToastPhase.Exiting)
+                    return IntPtr.Zero;
+
+                int lx = (short)(lParam.ToInt64() & 0xFFFF);
+                int ly = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+                bool onClose = card.CloseHitBox.Contains(lx, ly);
+                bool onCard = onClose || card.CardHitBox.Contains(lx, ly);
+
+                if (card.IsHovered != onCard || card.IsCloseHovered != onClose)
+                {
+                    card.IsHovered = onCard;
+                    card.IsCloseHovered = onClose;
+                    card.SurfaceDirty = true;
+                    PresentAllDirtyOrMoved(forcePresent: true);
+                }
+                return IntPtr.Zero;
+            }
+
+            case NativeMethods.WM_MOUSELEAVE:
+                slot.TrackingLeave = false;
+                if (card != null && (card.IsHovered || card.IsCloseHovered || card.IsPressed))
+                {
+                    card.IsHovered = false;
+                    card.IsCloseHovered = false;
+                    card.IsPressed = false;
+                    card.IsClosePressed = false;
+                    card.SurfaceDirty = true;
+                    PresentAllDirtyOrMoved(forcePresent: true);
+                }
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_LBUTTONDOWN:
+            {
+                if (card == null || card.Phase == ToastPhase.Exiting) return IntPtr.Zero;
+                int lx = (short)(lParam.ToInt64() & 0xFFFF);
+                int ly = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+                bool onClose = card.CloseHitBox.Contains(lx, ly);
+                bool onCard = onClose || card.CardHitBox.Contains(lx, ly);
+                card.IsPressed = onCard;
+                card.IsClosePressed = onClose;
+                return IntPtr.Zero;
+            }
+
+            case NativeMethods.WM_LBUTTONUP:
+            {
+                if (card == null || card.Phase == ToastPhase.Exiting) return IntPtr.Zero;
+                int lx = (short)(lParam.ToInt64() & 0xFFFF);
+                int ly = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+                bool onClose = card.CloseHitBox.Contains(lx, ly);
+                bool onCard = onClose || card.CardHitBox.Contains(lx, ly);
+
+                bool wasPressed = card.IsPressed;
+                bool wasClosePressed = card.IsClosePressed;
+                card.IsPressed = false;
+                card.IsClosePressed = false;
+
+                if (wasPressed && onCard)
+                {
+                    var notif = card.Notification;
+                    DismissCardImmediate(card);
+                    if (!(onClose && wasClosePressed))
+                    {
+                        CardActivated?.Invoke(notif);
+                    }
+                }
+                return IntPtr.Zero;
+            }
+
+            case NativeMethods.WM_RBUTTONUP:
+            {
+                if (card == null || card.Phase == ToastPhase.Exiting) return IntPtr.Zero;
+                int lx = (short)(lParam.ToInt64() & 0xFFFF);
+                int ly = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+                if (!card.CardHitBox.Contains(lx, ly)) return IntPtr.Zero;
+
+                bool shiftDown = (NativeMethods.GetKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0;
+                if (shiftDown)
+                {
+                    HandleQuickMuteCard(card);
+                }
+                else
+                {
+                    BeginExit(card);
+                }
+                return IntPtr.Zero;
+            }
+
+            case NativeMethods.WM_MBUTTONUP:
+            {
+                if (card == null || card.Phase == ToastPhase.Exiting) return IntPtr.Zero;
+                int lx = (short)(lParam.ToInt64() & 0xFFFF);
+                int ly = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+                if (!card.CardHitBox.Contains(lx, ly)) return IntPtr.Zero;
+
+                HandleQuickMuteCard(card);
+                return IntPtr.Zero;
+            }
+        }
+        return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    private void HandleQuickMuteCard(ToastCardState card)
+    {
+        var notif = card.Notification;
+        bool isTest = card.IsTestCard;
+        DismissCardImmediate(card);
+
+        if (isTest || string.IsNullOrWhiteSpace(notif.SenderName))
+            return;
+
+        CardMuteRequested?.Invoke(notif);
+
+        // 极简 2 秒屏蔽反馈卡片
+        EnqueueCard(new IncomingMessageNotification
+        {
+            AppKey = notif.AppKey,
+            ProcessName = notif.ProcessName,
+            ExePath = notif.ExePath,
+            ProcessId = notif.ProcessId,
+            SourceHwnd = IntPtr.Zero,
+            SenderName = $"已屏蔽「{notif.SenderName}」",
+            MessagePreview = "该会话将不再弹出桌面通知，可在设置页「清空已屏蔽会话」恢复。",
+            UnreadCount = 0,
+            ReceivedAt = DateTime.Now
+        }, isTest: true, _settings, customDurationSec: 2.2);
+    }
+
+    private void DismissCardImmediate(ToastCardState card)
+    {
+        int idx = _cards.IndexOf(card);
+        if (idx >= 0)
+        {
+            RemoveAndReturnCardAt(idx);
+        }
+        if (_cards.Count == 0)
+        {
+            _animTimer.Stop();
+            _frameClock.Reset();
+            _lastFrameTicks = 0;
+            return;
+        }
+        RelayoutCards(immediate: false);
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         _animTimer.Stop();
-        _cards.Clear();
-        ReleaseDib();
-        if (_hwnd != IntPtr.Zero)
+        _frameClock.Reset();
+
+        for (int i = _cards.Count - 1; i >= 0; i--)
         {
-            s_hwndMap.Remove(_hwnd);
-            if (NativeMethods.IsWindow(_hwnd))
-            {
-                NativeMethods.DestroyWindow(_hwnd);
-            }
-            _hwnd = IntPtr.Zero;
+            RemoveAndReturnCardAt(i);
         }
-        _isWindowVisible = false;
+        foreach (var slot in _allSlots.ToList())
+        {
+            DisposeSlot(slot);
+        }
+        _slotPool.Clear();
+        ClearScaledIconCache();
     }
 }

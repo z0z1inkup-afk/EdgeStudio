@@ -35,6 +35,10 @@ namespace SteamEdgeHide
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint SWP_ASYNCWINDOWPOS = 0x4000;
         private const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
+        private const int GWL_EXSTYLE = -20;
+        private const int WS_EX_TRANSPARENT = 0x00000020;
+        private const int WS_EX_LAYERED = 0x00080000;
+        private const uint LWA_ALPHA = 0x00000002;
 
         private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
 
@@ -126,6 +130,18 @@ namespace SteamEdgeHide
 
         [DllImport("user32.dll")]
         private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint pcrKey, out byte pbAlpha, out uint pdwFlags);
 
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
@@ -486,6 +502,49 @@ namespace SteamEdgeHide
             }
         }
 
+        public static void RestoreTransparentPassThrough(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
+            {
+                return;
+            }
+            try
+            {
+                int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+                bool hasLayered = (exStyle & WS_EX_LAYERED) != 0;
+                bool hasTransparent = (exStyle & WS_EX_TRANSPARENT) != 0;
+                bool lowAlpha = false;
+
+                if (hasLayered)
+                {
+                    uint crKey;
+                    byte alpha;
+                    uint flags;
+                    if (GetLayeredWindowAttributes(hwnd, out crKey, out alpha, out flags))
+                    {
+                        if ((flags & LWA_ALPHA) != 0 && alpha < 255)
+                        {
+                            lowAlpha = true;
+                        }
+                    }
+                }
+
+                if (hasLayered && (lowAlpha || hasTransparent))
+                {
+                    SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                }
+
+                if (hasTransparent || lowAlpha)
+                {
+                    int cleaned = exStyle & ~WS_EX_TRANSPARENT & ~WS_EX_LAYERED;
+                    SetWindowLong(hwnd, GWL_EXSTYLE, cleaned);
+                }
+            }
+            catch
+            {
+            }
+        }
+
         public static bool RestoreSingleWindow(HiddenWindowRecord rec, bool forceAsync, out string note)
         {
             note = string.Empty;
@@ -504,6 +563,7 @@ namespace SteamEdgeHide
                 }
 
                 RestoreDwmTransitions(hwnd);
+                RestoreTransparentPassThrough(hwnd);
                 bool hung = forceAsync || IsWindowHung(hwnd, 300);
                 uint asyncBit = hung ? SWP_ASYNCWINDOWPOS : 0u;
 

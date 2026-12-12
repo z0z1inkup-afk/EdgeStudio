@@ -990,6 +990,8 @@ public sealed class NotificationHubSettings
     public bool EnableQQ { get; set; } = true;
     public bool PrivacyMode { get; set; } = false;
     public bool PauseInFullscreen { get; set; } = true;
+    public bool AllowAtMentionInMutedGroup { get; set; } = true;
+    public List<string> MutedSenders { get; set; } = [];
     public int DisplayDurationSeconds { get; set; } = 5;
     public int MaxVisibleCards { get; set; } = 3;
 
@@ -1007,6 +1009,56 @@ public sealed class NotificationHubSettings
         MarginTop = Math.Clamp(MarginTop, 0, 600);
         if (!Enum.IsDefined(typeof(NotificationAnchorCorner), AnchorCorner))
             AnchorCorner = NotificationAnchorCorner.TopRight;
+
+        MutedSenders ??= [];
+        var dedup = new List<string>(MutedSenders.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string raw in MutedSenders)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+            string trimmed = raw.Trim();
+            if (seen.Add(trimmed))
+                dedup.Add(trimmed);
+        }
+        MutedSenders = dedup;
+    }
+
+    public static string BuildMutedSenderKey(string appKey, string senderName)
+    {
+        string app = string.IsNullOrWhiteSpace(appKey) ? "" : appKey.Trim().ToLowerInvariant();
+        string sender = string.IsNullOrWhiteSpace(senderName) ? "" : senderName.Trim();
+        return app.Length == 0 || sender.Length == 0 ? "" : $"{app}::{sender}";
+    }
+
+    public bool IsSenderMuted(string appKey, string senderName)
+    {
+        if (MutedSenders == null || MutedSenders.Count == 0)
+            return false;
+        string key = BuildMutedSenderKey(appKey, senderName);
+        if (key.Length == 0)
+            return false;
+        for (int i = 0; i < MutedSenders.Count; i++)
+        {
+            if (string.Equals(MutedSenders[i], key, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    public bool AddMutedSender(string appKey, string senderName)
+    {
+        string key = BuildMutedSenderKey(appKey, senderName);
+        if (key.Length == 0)
+            return false;
+        MutedSenders ??= [];
+        for (int i = 0; i < MutedSenders.Count; i++)
+        {
+            if (string.Equals(MutedSenders[i], key, StringComparison.Ordinal))
+                return false;
+        }
+        MutedSenders.Add(key);
+        return true;
     }
 
     public NotificationHubSettings Clone() => new()
@@ -1016,6 +1068,8 @@ public sealed class NotificationHubSettings
         EnableQQ = EnableQQ,
         PrivacyMode = PrivacyMode,
         PauseInFullscreen = PauseInFullscreen,
+        AllowAtMentionInMutedGroup = AllowAtMentionInMutedGroup,
+        MutedSenders = MutedSenders?.ToList() ?? [],
         DisplayDurationSeconds = DisplayDurationSeconds,
         MaxVisibleCards = MaxVisibleCards,
         AnchorCorner = AnchorCorner,
