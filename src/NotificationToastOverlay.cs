@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
+using SteamEdgeHide.UIEffects;
 
 namespace SteamEdgeHide;
 
@@ -103,15 +104,6 @@ internal sealed class NotificationToastOverlay : IDisposable
     [DllImport("gdiplus.dll")]
     private static extern int GdipTranslateTextureTransform(IntPtr brush, float dx, float dy, int order);
 
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipStringFormatGetGenericTypographic(out IntPtr format);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipCloneStringFormat(IntPtr format, out IntPtr newFormat);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipGetStringFormatFlags(IntPtr format, out int flags);
-
     private enum ToastPhase
     {
         Entering,
@@ -180,6 +172,7 @@ internal sealed class NotificationToastOverlay : IDisposable
     private double _cachedIconScale = -1.0;
     private long _lastFrameTicks;
     private int _testSequence;
+    private bool _poolWarmedUp;
 
     public event Action<IncomingMessageNotification>? CardActivated;
     public event Action<IncomingMessageNotification>? CardMuteRequested;
@@ -192,8 +185,6 @@ internal sealed class NotificationToastOverlay : IDisposable
         _animTimer = _dispatcher.CreateTimer();
         _animTimer.Interval = TimeSpan.FromMilliseconds(15);
         _animTimer.Tick += (_, _) => OnAnimTick();
-
-        WarmupSlotPool(InitialPoolCapacity);
     }
 
     public void ApplyTheme(PersonalizationSettings personalization)
@@ -210,12 +201,26 @@ internal sealed class NotificationToastOverlay : IDisposable
         PresentAllDirtyOrMoved(forcePresent: true);
     }
 
+    public void InvalidateAllSurfaces()
+    {
+        if (_disposed || _cards.Count == 0) return;
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            _cards[i].SurfaceDirty = true;
+        }
+        PresentAllDirtyOrMoved(forcePresent: true);
+    }
+
     public void UpdateSettings(NotificationHubSettings settings)
     {
         _settings = settings.Clone();
         _settings.Normalize();
 
-        if (!_settings.Enabled)
+        if (_settings.Enabled)
+        {
+            EnsureSlotPoolWarmedUp();
+        }
+        else
         {
             for (int i = _cards.Count - 1; i >= 0; i--)
             {
@@ -233,6 +238,10 @@ internal sealed class NotificationToastOverlay : IDisposable
             _cards[i].SurfaceDirty = true;
         }
         PresentAllDirtyOrMoved(forcePresent: true);
+        if (_cards.Count > 0)
+        {
+            ResumeHighFreqAnimTimer();
+        }
     }
 
     public void SetFullscreenSuppressed(bool isFullscreenActive)
@@ -304,6 +313,7 @@ internal sealed class NotificationToastOverlay : IDisposable
         NotificationHubSettings activeSettings,
         double? customDurationSec)
     {
+        EnsureSlotPoolWarmedUp();
         int maxCards = Math.Clamp(activeSettings.MaxVisibleCards, 1, 5);
         int activeCount = 0;
         for (int i = 0; i < _cards.Count; i++)
@@ -340,25 +350,26 @@ internal sealed class NotificationToastOverlay : IDisposable
             ? -8f * (float)layout.Scale
             : 8f * (float)layout.Scale;
 
+        bool animate = InteractionMotionHelper.AnimationsEnabled;
         var card = new ToastCardState
         {
             Notification = notification,
             IsTestCard = isTest,
             Slot = slot,
-            Phase = ToastPhase.Entering,
+            Phase = animate ? ToastPhase.Entering : ToastPhase.Holding,
             PhaseElapsedSec = 0f,
             RemainingSec = customDurationSec ?? activeSettings.DisplayDurationSeconds,
             BaseX = layout.BaseX,
             EnterStartOffsetX = enterOffset,
             ExitEndOffsetX = exitOffset,
-            CurrentX = layout.BaseX + enterOffset,
-            Alpha = 0f,
+            CurrentX = animate ? layout.BaseX + enterOffset : layout.BaseX,
+            Alpha = animate ? 0f : 1f,
             SurfaceDirty = true
         };
         slot.BoundCard = card;
 
         _cards.Insert(0, card);
-        RelayoutCards(immediate: false);
+        RelayoutCards(immediate: !animate);
 
         // 新卡片首帧直接置于其目标 Y 位置，旧卡片平滑补位让路
         card.CurrentY = card.TargetY;
@@ -366,15 +377,7 @@ internal sealed class NotificationToastOverlay : IDisposable
         BakeCardSurface(card, layout.Scale, layout.SlotW, layout.SlotH);
         PresentCard(card, layout.SlotW, layout.SlotH, forceShow: true);
 
-        if (!_frameClock.IsRunning)
-        {
-            _frameClock.Restart();
-            _lastFrameTicks = 0;
-        }
-        if (!_animTimer.IsRunning)
-        {
-            _animTimer.Start();
-        }
+        ResumeHighFreqAnimTimer();
     }
 
     private void EnforceMaxCardLimit()
@@ -402,6 +405,26 @@ internal sealed class NotificationToastOverlay : IDisposable
         card.IsCloseHovered = false;
         card.IsPressed = false;
         card.IsClosePressed = false;
+        ResumeHighFreqAnimTimer();
+    }
+
+    private void ResumeHighFreqAnimTimer(bool resetClock = false)
+    {
+        if (_disposed || _cards.Count == 0) return;
+        if (resetClock || !_frameClock.IsRunning)
+        {
+            _frameClock.Restart();
+            _lastFrameTicks = 0;
+        }
+        var targetInterval = TimeSpan.FromMilliseconds(15);
+        if (_animTimer.Interval != targetInterval)
+        {
+            _animTimer.Interval = targetInterval;
+        }
+        if (!_animTimer.IsRunning)
+        {
+            _animTimer.Start();
+        }
     }
 
     private readonly record struct LayoutMetrics(
@@ -492,11 +515,14 @@ internal sealed class NotificationToastOverlay : IDisposable
         }
 
         long nowTicks = _frameClock.ElapsedTicks;
-        float dt = _lastFrameTicks == 0
-            ? 0.016f
-            : (float)(nowTicks - _lastFrameTicks) / Stopwatch.Frequency;
+        double rawDt = _lastFrameTicks == 0
+            ? 0.016
+            : (double)(nowTicks - _lastFrameTicks) / Stopwatch.Frequency;
         _lastFrameTicks = nowTicks;
-        dt = Math.Clamp(dt, 0.001f, 0.05f);
+        // 物理补位/动画步进受 50ms 上限保护；停留倒计时使用真实流逝时间以兼容低频休眠唤醒
+        double clockDt = Math.Clamp(rawDt, 0.001, 60.0);
+        float animDt = (float)Math.Clamp(rawDt, 0.001, 0.05);
+        bool animationsEnabled = InteractionMotionHelper.AnimationsEnabled;
 
         bool anyHovered = false;
         for (int i = 0; i < _cards.Count; i++)
@@ -508,8 +534,10 @@ internal sealed class NotificationToastOverlay : IDisposable
             }
         }
 
-        float reflowFactor = 1f - MathF.Exp(-ReflowExpRate * dt);
+        float reflowFactor = 1f - MathF.Exp(-ReflowExpRate * animDt);
         bool removedAny = false;
+        bool anyActiveMotion = false;
+        double minHoldingRemainSec = double.PositiveInfinity;
 
         for (int i = _cards.Count - 1; i >= 0; i--)
         {
@@ -517,7 +545,18 @@ internal sealed class NotificationToastOverlay : IDisposable
 
             if (MathF.Abs(c.TargetY - c.CurrentY) >= 0.5f)
             {
-                c.CurrentY += (c.TargetY - c.CurrentY) * reflowFactor;
+                if (animationsEnabled)
+                {
+                    c.CurrentY += (c.TargetY - c.CurrentY) * reflowFactor;
+                    if (MathF.Abs(c.TargetY - c.CurrentY) < 0.5f)
+                        c.CurrentY = c.TargetY;
+                    else
+                        anyActiveMotion = true;
+                }
+                else
+                {
+                    c.CurrentY = c.TargetY;
+                }
             }
             else
             {
@@ -528,7 +567,18 @@ internal sealed class NotificationToastOverlay : IDisposable
             {
                 case ToastPhase.Entering:
                 {
-                    c.PhaseElapsedSec += dt;
+                    if (!animationsEnabled)
+                    {
+                        c.Phase = ToastPhase.Holding;
+                        c.PhaseElapsedSec = 0f;
+                        c.CurrentX = c.BaseX;
+                        c.Alpha = 1f;
+                        if (c.RemainingSec < minHoldingRemainSec)
+                            minHoldingRemainSec = c.RemainingSec;
+                        break;
+                    }
+
+                    c.PhaseElapsedSec += animDt;
                     float t = Math.Clamp(c.PhaseElapsedSec / EnterDurationSec, 0f, 1f);
                     float inv = 1f - t;
                     float ease = 1f - inv * inv * inv; // Cubic Ease-Out
@@ -540,6 +590,12 @@ internal sealed class NotificationToastOverlay : IDisposable
                         c.PhaseElapsedSec = 0f;
                         c.CurrentX = c.BaseX;
                         c.Alpha = 1f;
+                        if (c.RemainingSec < minHoldingRemainSec)
+                            minHoldingRemainSec = c.RemainingSec;
+                    }
+                    else
+                    {
+                        anyActiveMotion = true;
                     }
                     break;
                 }
@@ -549,17 +605,29 @@ internal sealed class NotificationToastOverlay : IDisposable
                     c.Alpha = 1f;
                     if (!anyHovered)
                     {
-                        c.RemainingSec -= dt;
-                        if (c.RemainingSec <= 0)
+                        c.RemainingSec -= clockDt;
+                        if (c.RemainingSec <= 0.0)
                         {
                             BeginExit(c);
+                            anyActiveMotion = true;
+                        }
+                        else if (c.RemainingSec < minHoldingRemainSec)
+                        {
+                            minHoldingRemainSec = c.RemainingSec;
                         }
                     }
                     break;
                 }
                 case ToastPhase.Exiting:
                 {
-                    c.PhaseElapsedSec += dt;
+                    if (!animationsEnabled)
+                    {
+                        RemoveAndReturnCardAt(i);
+                        removedAny = true;
+                        break;
+                    }
+
+                    c.PhaseElapsedSec += animDt;
                     float t = Math.Clamp(c.PhaseElapsedSec / ExitDurationSec, 0f, 1f);
                     float ease = t * t; // Quad Ease-In
                     c.CurrentX = c.BaseX + c.ExitEndOffsetX * ease;
@@ -569,6 +637,10 @@ internal sealed class NotificationToastOverlay : IDisposable
                         RemoveAndReturnCardAt(i);
                         removedAny = true;
                     }
+                    else
+                    {
+                        anyActiveMotion = true;
+                    }
                     break;
                 }
             }
@@ -576,7 +648,15 @@ internal sealed class NotificationToastOverlay : IDisposable
 
         if (removedAny)
         {
-            RelayoutCards(immediate: false);
+            RelayoutCards(immediate: !animationsEnabled);
+            for (int i = 0; i < _cards.Count; i++)
+            {
+                if (MathF.Abs(_cards[i].TargetY - _cards[i].CurrentY) >= 0.5f)
+                {
+                    anyActiveMotion = true;
+                    break;
+                }
+            }
         }
 
         if (_cards.Count == 0)
@@ -588,6 +668,27 @@ internal sealed class NotificationToastOverlay : IDisposable
         }
 
         PresentAllDirtyOrMoved(forcePresent: false);
+
+        // 零空转调度：有入退场或补位动画跑 60fps；全静止时悬停立即停表，非悬停切换为最近到期单次长间隔唤醒
+        if (anyActiveMotion)
+        {
+            var fast = TimeSpan.FromMilliseconds(15);
+            if (_animTimer.Interval != fast)
+                _animTimer.Interval = fast;
+        }
+        else if (anyHovered)
+        {
+            _animTimer.Stop();
+            _frameClock.Reset();
+            _lastFrameTicks = 0;
+        }
+        else if (!double.IsInfinity(minHoldingRemainSec))
+        {
+            double sleepMs = Math.Clamp(Math.Ceiling(minHoldingRemainSec * 1000.0) + 12.0, 40.0, 60000.0);
+            var nextSleep = TimeSpan.FromMilliseconds(sleepMs);
+            if (_animTimer.Interval != nextSleep)
+                _animTimer.Interval = nextSleep;
+        }
     }
 
     private void PresentAllDirtyOrMoved(bool forcePresent)
@@ -842,7 +943,7 @@ internal sealed class NotificationToastOverlay : IDisposable
             uint tCol = _isDarkTheme
                 ? BookmarkGdiPlus.ToArgb(255, 148, 163, 184)
                 : BookmarkGdiPlus.ToArgb(255, 100, 116, 139);
-            DrawCrispText(g, timeText, cx + cw - rightPad - 40f * s, cy + 12f * s, 40f * s, 16f * s, MathF.Round(11f * s), tCol, bold: false, singleLine: true, rightAlign: true);
+            DrawCrispText(g, timeText, cx + cw - rightPad - 40f * s, cy + 12f * s, 40f * s, 16f * s, MathF.Round(11f * s), tCol, bold: false, singleLine: true, rightAlign: true, dpiScale: s);
         }
 
         // 5. 标题与正文（不透明 RGB 字色，消除半透明 PARGB 边缘锯齿）
@@ -860,8 +961,9 @@ internal sealed class NotificationToastOverlay : IDisposable
         uint priCol = _isDarkTheme ? BookmarkGdiPlus.ToArgb(255, 244, 246, 248) : BookmarkGdiPlus.ToArgb(255, 15, 23, 42);
         uint secCol = _isDarkTheme ? BookmarkGdiPlus.ToArgb(255, 203, 213, 225) : BookmarkGdiPlus.ToArgb(255, 71, 85, 105);
 
-        DrawCrispText(g, titleText, textX, cy + 11f * s, titleMaxW, 20f * s, MathF.Round(14f * s), priCol, bold: true, singleLine: true, rightAlign: false);
-        DrawCrispText(g, bodyText, textX, cy + 33f * s, bodyMaxW, 33f * s, MathF.Round(12f * s), secCol, bold: false, singleLine: false, rightAlign: false);
+        DrawCrispText(g, titleText, textX, cy + 10.5f * s, titleMaxW, 20f * s, MathF.Round(14f * s), priCol, bold: true, singleLine: true, rightAlign: false, dpiScale: s);
+        // 校准 HarmonyOS Sans SC 双行正文高度（32..68px）防止第二行底部裁切
+        DrawCrispText(g, bodyText, textX, cy + 32f * s, bodyMaxW, 36f * s, MathF.Round(12f * s), secCol, bold: false, singleLine: false, rightAlign: false, dpiScale: s);
     }
 
     private void DrawAppIconWithBadge(
@@ -914,7 +1016,7 @@ internal sealed class NotificationToastOverlay : IDisposable
 
                 string glyph = isQq ? "Q" : "微";
                 uint wCol = BookmarkGdiPlus.ToArgb(255, 255, 255, 255);
-                DrawCrispText(g, glyph, ix, iy, isz, isz, isz * 0.46f, wCol, bold: true, singleLine: true, rightAlign: false, centerAlign: true);
+                DrawCrispText(g, glyph, ix, iy, isz, isz, isz * 0.46f, wCol, bold: true, singleLine: true, rightAlign: false, centerAlign: true, dpiScale: s);
             }
         }
         finally
@@ -947,7 +1049,7 @@ internal sealed class NotificationToastOverlay : IDisposable
             }
 
             uint txtCol = BookmarkGdiPlus.ToArgb(255, 255, 255, 255);
-            DrawCrispText(g, badgeText, bx, by, badgeW, badgeH, MathF.Round(10f * s), txtCol, bold: true, singleLine: true, rightAlign: false, centerAlign: true);
+            DrawCrispText(g, badgeText, bx, by, badgeW, badgeH, MathF.Round(10f * s), txtCol, bold: true, singleLine: true, rightAlign: false, centerAlign: true, dpiScale: s);
         }
     }
 
@@ -1029,68 +1131,26 @@ internal sealed class NotificationToastOverlay : IDisposable
         bool bold,
         bool singleLine,
         bool rightAlign,
-        bool centerAlign = false)
+        bool centerAlign = false,
+        float dpiScale = 1f)
     {
         if (string.IsNullOrEmpty(text) || w < 6f) return;
-        if (BookmarkGdiPlus.GdipCreateFontFamilyFromName("Microsoft YaHei", IntPtr.Zero, out IntPtr family) != 0 || family == IntPtr.Zero)
-            return;
 
-        IntPtr font = IntPtr.Zero;
-        IntPtr genericTypo = IntPtr.Zero;
-        IntPtr fmt = IntPtr.Zero;
-        IntPtr brush = IntPtr.Zero;
-
-        try
-        {
-            if (BookmarkGdiPlus.GdipCreateFont(family, fontSizePx, bold ? 1 : 0, 2 /* UnitPixel */, out font) != 0 || font == IntPtr.Zero)
-                return;
-
-            if (GdipStringFormatGetGenericTypographic(out genericTypo) != 0 || genericTypo == IntPtr.Zero ||
-                GdipCloneStringFormat(genericTypo, out fmt) != 0 || fmt == IntPtr.Zero)
-            {
-                if (BookmarkGdiPlus.GdipCreateStringFormat(0, 0x0804, out fmt) != 0 || fmt == IntPtr.Zero)
-                    return;
-            }
-
-            _ = GdipGetStringFormatFlags(fmt, out int baseFlags);
-            if (singleLine)
-            {
-                BookmarkGdiPlus.GdipSetStringFormatFlags(fmt, baseFlags | 0x1000 /* NoWrap */);
-                BookmarkGdiPlus.GdipSetStringFormatLineAlign(fmt, 1 /* Center */);
-            }
-            else
-            {
-                BookmarkGdiPlus.GdipSetStringFormatFlags(fmt, baseFlags & ~0x1000);
-                BookmarkGdiPlus.GdipSetStringFormatLineAlign(fmt, 0 /* Near */);
-            }
-
-            BookmarkGdiPlus.GdipSetStringFormatTrimming(fmt, 3 /* EllipsisCharacter */);
-            BookmarkGdiPlus.GdipSetStringFormatAlign(fmt, centerAlign ? 1 : (rightAlign ? 2 : 0));
-
-            if (BookmarkGdiPlus.GdipCreateSolidFill(argbColor, out brush) == 0 && brush != IntPtr.Zero)
-            {
-                GdipSetPixelOffsetMode(g, 0 /* Default：文字对齐整像素网格 */);
-                BookmarkGdiPlus.GdipSetTextRenderingHint(g, 3 /* AntiAliasGridFit */);
-                GdipSetTextContrast(g, 0);
-                var rect = new BookmarkGdiPlus.RectF
-                {
-                    X = MathF.Round(x),
-                    Y = MathF.Round(y),
-                    Width = MathF.Round(w),
-                    Height = MathF.Round(h)
-                };
-                BookmarkGdiPlus.GdipDrawString(g, text, text.Length, font, ref rect, fmt, brush);
-                GdipSetPixelOffsetMode(g, 2);
-            }
-        }
-        finally
-        {
-            if (brush != IntPtr.Zero) BookmarkGdiPlus.GdipDeleteBrush(brush);
-            if (fmt != IntPtr.Zero) BookmarkGdiPlus.GdipDeleteStringFormat(fmt);
-            if (genericTypo != IntPtr.Zero) BookmarkGdiPlus.GdipDeleteStringFormat(genericTypo);
-            if (font != IntPtr.Zero) BookmarkGdiPlus.GdipDeleteFont(font);
-            BookmarkGdiPlus.GdipDeleteFontFamily(family);
-        }
+        GdiFontProvider.DrawText(
+            g,
+            text,
+            x,
+            y,
+            w,
+            h,
+            fontSizePx,
+            argbColor,
+            weight: bold ? GdiFontWeight.Medium : GdiFontWeight.Regular,
+            singleLine: singleLine,
+            horizontalAlign: centerAlign ? 1 : (rightAlign ? 2 : 0),
+            typographic: true,
+            dpiScale: dpiScale,
+            restoreGraphicsState: true);
     }
 
     private static IntPtr CreateRoundedRectPath(float x, float y, float w, float h, float r)
@@ -1117,6 +1177,13 @@ internal sealed class NotificationToastOverlay : IDisposable
     }
 
     // ───────────────────────── 分层窗口对象池与消息交互 ─────────────────────────
+
+    private void EnsureSlotPoolWarmedUp()
+    {
+        if (_poolWarmedUp || _disposed) return;
+        _poolWarmedUp = true;
+        WarmupSlotPool(InitialPoolCapacity);
+    }
 
     private void WarmupSlotPool(int count)
     {
@@ -1348,10 +1415,16 @@ internal sealed class NotificationToastOverlay : IDisposable
 
                 if (card.IsHovered != onCard || card.IsCloseHovered != onClose)
                 {
+                    bool wasHovered = card.IsHovered;
                     card.IsHovered = onCard;
                     card.IsCloseHovered = onClose;
                     card.SurfaceDirty = true;
                     PresentAllDirtyOrMoved(forcePresent: true);
+                    if (wasHovered && !onCard && _cards.Count > 0)
+                    {
+                        // 从悬停移出卡片主体（仍在阴影留白区）时立即恢复倒计时调度
+                        ResumeHighFreqAnimTimer(resetClock: true);
+                    }
                 }
                 return IntPtr.Zero;
             }
@@ -1366,6 +1439,10 @@ internal sealed class NotificationToastOverlay : IDisposable
                     card.IsClosePressed = false;
                     card.SurfaceDirty = true;
                     PresentAllDirtyOrMoved(forcePresent: true);
+                    if (_cards.Count > 0)
+                    {
+                        ResumeHighFreqAnimTimer(resetClock: true);
+                    }
                 }
                 return IntPtr.Zero;
 

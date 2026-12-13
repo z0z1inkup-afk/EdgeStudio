@@ -11,6 +11,7 @@ public sealed partial class HotkeyDialog : ContentDialog
     private readonly AppConfig _config;
     private readonly HotkeyManager _hotkeyManager;
     private readonly Dictionary<TextBox, string> _values = [];
+    private readonly Dictionary<TextBox, Button> _clearButtons = [];
     private bool _slotEnabled;
     private string _slotModifiers;
     private bool _fsSlotEnabled;
@@ -20,10 +21,23 @@ public sealed partial class HotkeyDialog : ContentDialog
     public HotkeyDialog(AppConfig config, HotkeyManager hotkeyManager)
     {
         InitializeComponent();
-        SettingsUiKit.ConfigureDialog(this, targetWidth: 680, minWidth: 640, maxWidth: 720, maxHeight: 650);
+        SettingsUiKit.ConfigureDialog(this, targetWidth: 680, minWidth: 600, maxWidth: 720, maxHeight: 650);
+        Loading += (_, _) =>
+        {
+            DialogRootPanel.Width = SettingsUiKit.ComputeResponsiveContentWidth(XamlRoot, 640, 440);
+            BodyScrollViewer.MaxHeight = SettingsUiKit.ComputeResponsiveScrollMaxHeight(XamlRoot, chromeOverhead: 184, minHeight: 220, maxHeight: 460);
+        };
         ThemeManager.ApplyToDialog(this, config.Personalization);
         _config = config;
         _hotkeyManager = hotkeyManager;
+
+        _clearButtons[BoxSlide] = BtnClearSlide;
+        _clearButtons[BoxBind] = BtnClearBind;
+        _clearButtons[BoxPin] = BtnClearPin;
+        _clearButtons[BoxPause] = BtnClearPause;
+        _clearButtons[BoxDeepHide] = BtnClearDeepHide;
+        _clearButtons[BoxMainWindow] = BtnClearMainWindow;
+        _clearButtons[BoxSecondaryTray] = BtnClearSecondaryTray;
 
         // Suspend active global hotkeys while recording combinations
         _hotkeyManager.UnregisterAll();
@@ -68,6 +82,10 @@ public sealed partial class HotkeyDialog : ContentDialog
         {
             box.Text = val;
             box.Opacity = 1.0;
+        }
+        if (_clearButtons.TryGetValue(box, out var clearBtn))
+        {
+            clearBtn.IsEnabled = !string.IsNullOrEmpty(val);
         }
     }
 
@@ -142,6 +160,7 @@ public sealed partial class HotkeyDialog : ContentDialog
             BoxSlotModifiers.Text = focused ? "请按修饰键 (如 Ctrl+Alt)..." : "未启用 (点击按修饰键录入)";
             BoxSlotModifiers.Opacity = focused ? 0.9 : 0.55;
         }
+        BtnClearSlotModifiers.IsEnabled = _slotEnabled;
     }
 
     private void OnSlotModifierGotFocus(object sender, RoutedEventArgs e) =>

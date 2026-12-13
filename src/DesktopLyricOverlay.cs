@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
+using SteamEdgeHide.UIEffects;
 
 namespace SteamEdgeHide;
 
@@ -98,6 +100,23 @@ public sealed class DesktopLyricOverlay : IDisposable
     private int _dragStartWndX;
     private int _dragStartWndY;
     private bool _disposed;
+
+    // 复用实例级 32bpp 离屏 DIB 缓冲（仅尺寸变化时重建）
+    private IntPtr _memDc;
+    private IntPtr _hDib;
+    private IntPtr _oldBmp;
+    private IntPtr _dibBits;
+    private int _dibW;
+    private int _dibH;
+
+    // 切句 100ms 轻量淡入（收敛后立即停表，静止态严格 0 轮询）
+    private const int FadeDurationMs = 100;
+    private DispatcherQueueTimer? _fadeTimer;
+    private bool _isFading;
+    private long _fadeStartTick;
+    private byte _fadeStartAlpha = 255;
+    private byte _currentAlpha = 255;
+    private string _lastDisplayedText = "";
 
     public event Action<int, int>? PositionCommitted;
 
@@ -275,11 +294,33 @@ public sealed class DesktopLyricOverlay : IDisposable
         _currentW = targetW;
         _currentH = targetH;
 
-        string renderKey = $"{display}|{_locked}|{_isDarkTheme}|{targetW}x{targetH}|{scale:F2}|{_currentX},{_currentY}";
+        string renderKey = $"{display}|{_locked}|{_isDarkTheme}|{targetW}x{targetH}|{scale:F2}|{_currentX},{_currentY}|{GdiFontProvider.IsPrivateFontActive}";
+        bool textChanged = !string.Equals(display, _lastDisplayedText, StringComparison.Ordinal);
         if (!string.Equals(renderKey, _lastRenderKey, StringComparison.Ordinal))
         {
-            RenderLayeredText(display, _currentX, _currentY, _currentW, _currentH, scale);
+            bool shouldFade = textChanged && !_isDragging && InteractionMotionHelper.AnimationsEnabled;
+            _lastDisplayedText = display;
+
+            if (shouldFade && EnsureFadeTimer())
+            {
+                _fadeStartAlpha = _isShown ? (byte)85 : (byte)0;
+                _currentAlpha = _fadeStartAlpha;
+                _fadeStartTick = Environment.TickCount64;
+                _isFading = true;
+            }
+            else
+            {
+                StopFadeTimer();
+                _currentAlpha = 255;
+            }
+
+            RenderLayeredText(display, _currentX, _currentY, _currentW, _currentH, scale, _currentAlpha);
             _lastRenderKey = renderKey;
+
+            if (_isFading && _fadeTimer != null && !_fadeTimer.IsRunning)
+            {
+                _fadeTimer.Start();
+            }
         }
 
         if (!_isShown)
@@ -386,44 +427,177 @@ public sealed class DesktopLyricOverlay : IDisposable
         return (clampedX, clampedY);
     }
 
-    private void RenderLayeredText(string text, int x, int y, int width, int height, double scale)
+    public void InvalidateRenderCache()
     {
-        BookmarkGdiPlus.EnsureInitialized();
-        if (!BookmarkGdiPlus.IsInitialized) return;
-
-        var bih = new BITMAPINFOHEADER
+        if (_disposed) return;
+        _lastRenderKey = "";
+        if (_isShown)
         {
-            biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
-            biWidth = width,
-            biHeight = -height,
-            biPlanes = 1,
-            biBitCount = 32,
-            biCompression = 0
-        };
+            SyncVisibilityAndRender();
+        }
+    }
+
+    private bool EnsureFadeTimer()
+    {
+        if (_fadeTimer != null) return true;
+        var dq = DispatcherQueue.GetForCurrentThread();
+        if (dq == null) return false;
+
+        _fadeTimer = dq.CreateTimer();
+        _fadeTimer.Interval = TimeSpan.FromMilliseconds(16);
+        _fadeTimer.Tick += (_, _) => OnFadeTick();
+        return true;
+    }
+
+    private void StopFadeTimer()
+    {
+        _isFading = false;
+        if (_fadeTimer != null && _fadeTimer.IsRunning)
+        {
+            _fadeTimer.Stop();
+        }
+    }
+
+    private void OnFadeTick()
+    {
+        if (_disposed || !_isShown || !_isFading)
+        {
+            StopFadeTimer();
+            return;
+        }
+
+        double t = Math.Clamp((Environment.TickCount64 - _fadeStartTick) / (double)FadeDurationMs, 0.0, 1.0);
+        double ease = 1.0 - Math.Pow(1.0 - t, 3.0);
+        _currentAlpha = (byte)Math.Clamp(Math.Round(_fadeStartAlpha + (255 - _fadeStartAlpha) * ease), 0, 255);
+        PresentCurrentDib(_currentX, _currentY, _currentW, _currentH, _currentAlpha);
+
+        if (t >= 1.0)
+        {
+            _currentAlpha = 255;
+            StopFadeTimer();
+        }
+    }
+
+    private void EnsureDib(int w, int h)
+    {
+        if (_memDc != IntPtr.Zero && _hDib != IntPtr.Zero && _dibW == w && _dibH == h)
+            return;
+
+        ReleaseDib();
+        IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
+        if (screenDc == IntPtr.Zero) return;
+        try
+        {
+            _memDc = NativeMethods.CreateCompatibleDC(screenDc);
+            if (_memDc == IntPtr.Zero) return;
+
+            var bih = new BITMAPINFOHEADER
+            {
+                biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                biWidth = w,
+                biHeight = -h,
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0
+            };
+
+            _hDib = CreateDIBSection(_memDc, ref bih, 0, out IntPtr bits, IntPtr.Zero, 0);
+            if (_hDib == IntPtr.Zero || bits == IntPtr.Zero)
+            {
+                ReleaseDib();
+                return;
+            }
+            _oldBmp = NativeMethods.SelectObject(_memDc, _hDib);
+            _dibW = w;
+            _dibH = h;
+            _dibBits = bits;
+        }
+        finally
+        {
+            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    private void ReleaseDib()
+    {
+        if (_memDc != IntPtr.Zero)
+        {
+            if (_oldBmp != IntPtr.Zero)
+            {
+                NativeMethods.SelectObject(_memDc, _oldBmp);
+                _oldBmp = IntPtr.Zero;
+            }
+            if (_hDib != IntPtr.Zero)
+            {
+                DeleteObject(_hDib);
+                _hDib = IntPtr.Zero;
+            }
+            NativeMethods.DeleteDC(_memDc);
+            _memDc = IntPtr.Zero;
+        }
+        _dibBits = IntPtr.Zero;
+        _dibW = 0;
+        _dibH = 0;
+    }
+
+    private void PresentCurrentDib(int x, int y, int width, int height, byte alpha)
+    {
+        if (_hwnd == IntPtr.Zero || _memDc == IntPtr.Zero || width <= 0 || height <= 0) return;
 
         IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
         if (screenDc == IntPtr.Zero) return;
+        try
+        {
+            var dstPt = new NativeMethods.POINT { X = x, Y = y };
+            var size = new NativeMethods.SIZE { cx = width, cy = height };
+            var srcPt = new NativeMethods.POINT { X = 0, Y = 0 };
+            var blend = new NativeMethods.BLENDFUNCTION
+            {
+                BlendOp = NativeMethods.AC_SRC_OVER,
+                BlendFlags = 0,
+                SourceConstantAlpha = alpha,
+                AlphaFormat = NativeMethods.AC_SRC_ALPHA
+            };
 
-        IntPtr memDc = NativeMethods.CreateCompatibleDC(screenDc);
-        IntPtr hDib = IntPtr.Zero;
-        IntPtr oldBmp = IntPtr.Zero;
+            NativeMethods.UpdateLayeredWindow(
+                _hwnd,
+                screenDc,
+                ref dstPt,
+                ref size,
+                _memDc,
+                ref srcPt,
+                0,
+                ref blend,
+                NativeMethods.ULW_ALPHA);
+        }
+        finally
+        {
+            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    private void RenderLayeredText(string text, int x, int y, int width, int height, double scale, byte windowAlpha)
+    {
+        BookmarkGdiPlus.EnsureInitialized();
+        if (!BookmarkGdiPlus.IsInitialized || width <= 0 || height <= 0) return;
+
+        EnsureDib(width, height);
+        if (_memDc == IntPtr.Zero || _dibBits == IntPtr.Zero) return;
+
         IntPtr gdipBmp = IntPtr.Zero;
         IntPtr graphics = IntPtr.Zero;
 
         try
         {
-            if (memDc == IntPtr.Zero) return;
-            hDib = CreateDIBSection(memDc, ref bih, 0, out IntPtr bits, IntPtr.Zero, 0);
-            if (hDib == IntPtr.Zero || bits == IntPtr.Zero) return;
-
-            if (GdipCreateBitmapFromScan0(width, height, width * 4, PixelFormat32bppPARGB, bits, out gdipBmp) != 0 || gdipBmp == IntPtr.Zero)
+            if (GdipCreateBitmapFromScan0(width, height, width * 4, PixelFormat32bppPARGB, _dibBits, out gdipBmp) != 0 || gdipBmp == IntPtr.Zero)
                 return;
             if (GdipGetImageGraphicsContext(gdipBmp, out graphics) != 0 || graphics == IntPtr.Zero)
                 return;
 
             GdipGraphicsClear(graphics, 0x00000000);
             BookmarkGdiPlus.GdipSetSmoothingMode(graphics, 4); // AntiAlias
-            BookmarkGdiPlus.GdipSetTextRenderingHint(graphics, 4); // AntiAliasGridFit
+            // 低 DPI (<=125%) 固定 AntiAliasGridFit(3) 保持边缘锐利，高 DPI 使用 AntiAlias(4)
+            BookmarkGdiPlus.GdipSetTextRenderingHint(graphics, scale <= 1.25 ? 3 : 4);
 
             if (!_locked)
             {
@@ -447,100 +621,74 @@ public sealed class DesktopLyricOverlay : IDisposable
             }
 
             DrawOutlinedLyricText(graphics, text, width, height, (float)scale);
-
-            oldBmp = NativeMethods.SelectObject(memDc, hDib);
-            var dstPt = new NativeMethods.POINT { X = x, Y = y };
-            var size = new NativeMethods.SIZE { cx = width, cy = height };
-            var srcPt = new NativeMethods.POINT { X = 0, Y = 0 };
-            var blend = new NativeMethods.BLENDFUNCTION
-            {
-                BlendOp = NativeMethods.AC_SRC_OVER,
-                BlendFlags = 0,
-                SourceConstantAlpha = 255,
-                AlphaFormat = NativeMethods.AC_SRC_ALPHA
-            };
-
-            NativeMethods.UpdateLayeredWindow(
-                _hwnd,
-                screenDc,
-                ref dstPt,
-                ref size,
-                memDc,
-                ref srcPt,
-                0,
-                ref blend,
-                NativeMethods.ULW_ALPHA);
         }
         finally
         {
             if (graphics != IntPtr.Zero) BookmarkGdiPlus.GdipDeleteGraphics(graphics);
             if (gdipBmp != IntPtr.Zero) BookmarkGdiPlus.GdipDisposeImage(gdipBmp);
-            if (oldBmp != IntPtr.Zero) NativeMethods.SelectObject(memDc, oldBmp);
-            if (hDib != IntPtr.Zero) DeleteObject(hDib);
-            if (memDc != IntPtr.Zero) NativeMethods.DeleteDC(memDc);
-            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
         }
+
+        PresentCurrentDib(x, y, width, height, windowAlpha);
     }
 
     private static void DrawOutlinedLyricText(IntPtr g, string text, int width, int height, float scale)
     {
-        if (BookmarkGdiPlus.GdipCreateFontFamilyFromName("Microsoft YaHei", IntPtr.Zero, out IntPtr family) != 0 || family == IntPtr.Zero)
+        // 由 GdiFontProvider 托管的 FontFamily 句柄，严禁调用 GdipDeleteFontFamily
+        IntPtr family = GdiFontProvider.GetFontFamily(GdiFontWeight.Medium, out int effectiveStyle);
+        if (family == IntPtr.Zero)
+            return;
+
+        if (BookmarkGdiPlus.GdipCreateStringFormat(0, 0x0804, out IntPtr fmt) != 0 || fmt == IntPtr.Zero)
             return;
 
         try
         {
-            if (BookmarkGdiPlus.GdipCreateStringFormat(0, 0x0804, out IntPtr fmt) != 0 || fmt == IntPtr.Zero)
-                return;
+            BookmarkGdiPlus.GdipSetStringFormatFlags(fmt, 0x1000); // NoWrap
+            BookmarkGdiPlus.GdipSetStringFormatTrimming(fmt, 3);  // EllipsisCharacter
+            BookmarkGdiPlus.GdipSetStringFormatAlign(fmt, 1);    // Center
+            BookmarkGdiPlus.GdipSetStringFormatLineAlign(fmt, 1); // Center
 
-            try
+            float fontSize = 23f * scale;
+            float padX = 14f * scale;
+            var shadowRect = new BookmarkGdiPlus.RectF { X = padX, Y = 1.8f * scale, Width = Math.Max(40f, width - padX * 2f), Height = height };
+            var mainRect = new BookmarkGdiPlus.RectF { X = padX, Y = 0f, Width = Math.Max(40f, width - padX * 2f), Height = height };
+
+            // 适配 HarmonyOS Sans SC Medium 更匀称的字腔宽度，描边适度收细避免发紧
+            float shadowWidth = (GdiFontProvider.IsPrivateFontActive ? 4.4f : 5.0f) * scale;
+            float strokeWidth = (GdiFontProvider.IsPrivateFontActive ? 2.8f : 3.4f) * scale;
+
+            if (BookmarkGdiPlus.GdipCreatePath(0, out IntPtr shadowPath) == 0 && shadowPath != IntPtr.Zero)
             {
-                BookmarkGdiPlus.GdipSetStringFormatFlags(fmt, 0x1000); // NoWrap
-                BookmarkGdiPlus.GdipSetStringFormatTrimming(fmt, 3);  // EllipsisCharacter
-                BookmarkGdiPlus.GdipSetStringFormatAlign(fmt, 1);    // Center
-                BookmarkGdiPlus.GdipSetStringFormatLineAlign(fmt, 1); // Center
-
-                float fontSize = 23f * scale;
-                float padX = 14f * scale;
-                var shadowRect = new BookmarkGdiPlus.RectF { X = padX, Y = 1.8f * scale, Width = Math.Max(40f, width - padX * 2f), Height = height };
-                var mainRect = new BookmarkGdiPlus.RectF { X = padX, Y = 0f, Width = Math.Max(40f, width - padX * 2f), Height = height };
-
-                if (BookmarkGdiPlus.GdipCreatePath(0, out IntPtr shadowPath) == 0 && shadowPath != IntPtr.Zero)
+                GdipAddPathString(shadowPath, text, text.Length, family, effectiveStyle, fontSize, ref shadowRect, fmt);
+                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(115, 0, 0, 0), shadowWidth, 2, out IntPtr shPen) == 0 && shPen != IntPtr.Zero)
                 {
-                    GdipAddPathString(shadowPath, text, text.Length, family, 1, fontSize, ref shadowRect, fmt);
-                    if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(115, 0, 0, 0), 5.0f * scale, 2, out IntPtr shPen) == 0 && shPen != IntPtr.Zero)
-                    {
-                        GdipSetPenLineJoin(shPen, 2);
-                        BookmarkGdiPlus.GdipDrawPath(g, shPen, shadowPath);
-                        BookmarkGdiPlus.GdipDeletePen(shPen);
-                    }
-                    BookmarkGdiPlus.GdipDeletePath(shadowPath);
+                    GdipSetPenLineJoin(shPen, 2);
+                    BookmarkGdiPlus.GdipDrawPath(g, shPen, shadowPath);
+                    BookmarkGdiPlus.GdipDeletePen(shPen);
                 }
-
-                if (BookmarkGdiPlus.GdipCreatePath(0, out IntPtr textPath) == 0 && textPath != IntPtr.Zero)
-                {
-                    GdipAddPathString(textPath, text, text.Length, family, 1, fontSize, ref mainRect, fmt);
-                    if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(215, 12, 16, 20), 3.4f * scale, 2, out IntPtr strokePen) == 0 && strokePen != IntPtr.Zero)
-                    {
-                        GdipSetPenLineJoin(strokePen, 2);
-                        BookmarkGdiPlus.GdipDrawPath(g, strokePen, textPath);
-                        BookmarkGdiPlus.GdipDeletePen(strokePen);
-                    }
-                    if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(255, 252, 253, 255), out IntPtr fillBrush) == 0 && fillBrush != IntPtr.Zero)
-                    {
-                        BookmarkGdiPlus.GdipFillPath(g, fillBrush, textPath);
-                        BookmarkGdiPlus.GdipDeleteBrush(fillBrush);
-                    }
-                    BookmarkGdiPlus.GdipDeletePath(textPath);
-                }
+                BookmarkGdiPlus.GdipDeletePath(shadowPath);
             }
-            finally
+
+            if (BookmarkGdiPlus.GdipCreatePath(0, out IntPtr textPath) == 0 && textPath != IntPtr.Zero)
             {
-                BookmarkGdiPlus.GdipDeleteStringFormat(fmt);
+                GdipAddPathString(textPath, text, text.Length, family, effectiveStyle, fontSize, ref mainRect, fmt);
+                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(215, 12, 16, 20), strokeWidth, 2, out IntPtr strokePen) == 0 && strokePen != IntPtr.Zero)
+                {
+                    GdipSetPenLineJoin(strokePen, 2);
+                    BookmarkGdiPlus.GdipDrawPath(g, strokePen, textPath);
+                    BookmarkGdiPlus.GdipDeletePen(strokePen);
+                }
+                if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(255, 252, 253, 255), out IntPtr fillBrush) == 0 && fillBrush != IntPtr.Zero)
+                {
+                    BookmarkGdiPlus.GdipFillPath(g, fillBrush, textPath);
+                    BookmarkGdiPlus.GdipDeleteBrush(fillBrush);
+                }
+                BookmarkGdiPlus.GdipDeletePath(textPath);
             }
         }
         finally
         {
-            BookmarkGdiPlus.GdipDeleteFontFamily(family);
+            BookmarkGdiPlus.GdipDeleteStringFormat(fmt);
         }
     }
 
@@ -569,6 +717,7 @@ public sealed class DesktopLyricOverlay : IDisposable
 
     private void HideWindow()
     {
+        StopFadeTimer();
         if (_hwnd != IntPtr.Zero && _isShown)
         {
             NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
@@ -580,6 +729,8 @@ public sealed class DesktopLyricOverlay : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        StopFadeTimer();
+        ReleaseDib();
         if (_hwnd != IntPtr.Zero)
         {
             s_hwndMap.Remove(_hwnd);

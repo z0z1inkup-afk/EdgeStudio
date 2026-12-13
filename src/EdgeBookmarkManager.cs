@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using SteamEdgeHide.UIEffects;
 
 namespace SteamEdgeHide;
 
@@ -74,6 +75,85 @@ internal sealed class EdgeBookmarkManager : IDisposable
     private static readonly Dictionary<IntPtr, EdgeBookmarkManager> s_hwndToManager = [];
     private static NativeMethods.WndProcDelegate? s_wndProcDelegate;
 
+    /// <summary>
+    /// 复用 32bpp 预乘 ARGB 离屏 DIB 缓冲（仅尺寸变化时重建，消除 60fps 动画帧频繁 CreateDIBSection/DeleteObject）。
+    /// </summary>
+    private sealed class LayeredDibBuffer : IDisposable
+    {
+        public IntPtr MemDc;
+        public IntPtr HDib;
+        public IntPtr OldBmp;
+        public IntPtr BitsPtr;
+        public int Width;
+        public int Height;
+
+        public bool Ensure(int width, int height)
+        {
+            if (width <= 0 || height <= 0) return false;
+            if (MemDc != IntPtr.Zero && HDib != IntPtr.Zero && BitsPtr != IntPtr.Zero && Width == width && Height == height)
+                return true;
+
+            Dispose();
+
+            IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero) return false;
+            try
+            {
+                MemDc = NativeMethods.CreateCompatibleDC(screenDc);
+                if (MemDc == IntPtr.Zero) return false;
+
+                var bih = new NativeMethods.BITMAPINFOHEADER
+                {
+                    biSize = (uint)Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>(),
+                    biWidth = width,
+                    biHeight = -height,
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = 0
+                };
+
+                HDib = NativeMethods.CreateDIBSection(MemDc, ref bih, 0, out IntPtr bits, IntPtr.Zero, 0);
+                if (HDib == IntPtr.Zero || bits == IntPtr.Zero)
+                {
+                    Dispose();
+                    return false;
+                }
+
+                OldBmp = NativeMethods.SelectObject(MemDc, HDib);
+                BitsPtr = bits;
+                Width = width;
+                Height = height;
+                return true;
+            }
+            finally
+            {
+                NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (MemDc != IntPtr.Zero)
+            {
+                if (OldBmp != IntPtr.Zero)
+                {
+                    NativeMethods.SelectObject(MemDc, OldBmp);
+                    OldBmp = IntPtr.Zero;
+                }
+                if (HDib != IntPtr.Zero)
+                {
+                    NativeMethods.DeleteObject(HDib);
+                    HDib = IntPtr.Zero;
+                }
+                NativeMethods.DeleteDC(MemDc);
+                MemDc = IntPtr.Zero;
+            }
+            BitsPtr = IntPtr.Zero;
+            Width = 0;
+            Height = 0;
+        }
+    }
+
     private sealed class BookmarkEntry
     {
         public IntPtr TargetHwnd;
@@ -127,6 +207,17 @@ internal sealed class EdgeBookmarkManager : IDisposable
         public int ReorderPreviewY;
         public int ReorderTargetIndex = -1;
         public BookmarkStyleSettings? LastStyle;
+
+        // 复用离屏 DIB + 展示态过阻尼弹簧（仅驱动展示坐标，绝不修改目标锚点计算与持久化）
+        public readonly LayeredDibBuffer SurfaceDib = new();
+        public bool HasDisplayPos;
+        public float DisplayX;
+        public float DisplayY;
+        public float VelX;
+        public float VelY;
+        public long LastSpringTick;
+        public bool PendingMagneticSnap;
+        public bool HasActiveSpringMotion;
     }
 
     private sealed class MiniDockEntry
@@ -174,6 +265,39 @@ internal sealed class EdgeBookmarkManager : IDisposable
         public long HoverSinceTick;
         public int LastHoveredSlotForTimer = -1;
         public IntPtr SuppressHoverTargetHwnd;
+
+        // 复用离屏 DIB + MiniDock 悬停/气泡/落位平滑插值状态
+        public readonly LayeredDibBuffer DockDib = new();
+        public readonly LayeredDibBuffer BubbleDib = new();
+        public float HoverProgress;
+        public float HoverStartProgress;
+        public float HoverTargetProgress;
+        public long HoverAnimStartTick;
+        public int HoverAnimDurationMs;
+        public int PrevHoveredSlotIndex = -1;
+        public int LastTrackedSlotIndex = -1;
+        public float SlotHoverBlend = 1f;
+        public long SlotAnimStartTick;
+        public bool HasActiveHoverAnim;
+
+        public bool HasBubbleDisplayPos;
+        public float BubbleDisplayX;
+        public float BubbleDisplayY;
+        public float BubbleVelX;
+        public float BubbleVelY;
+        public long BubbleLastSpringTick;
+        public byte BubbleAlpha;
+        public long BubbleFadeStartTick;
+        public bool HasActiveBubbleAnim;
+
+        public bool HasDisplayPos;
+        public float DisplayX;
+        public float DisplayY;
+        public float VelX;
+        public float VelY;
+        public long LastSpringTick;
+        public bool PendingMagneticSnap;
+        public bool HasActiveSpringMotion;
     }
 
     private readonly Dictionary<IntPtr, BookmarkEntry> _entries = [];
@@ -188,6 +312,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
     private LuminousDisplayMode _lastLuminousDisplayMode = LuminousDisplayMode.ExpandedList;
     private (byte R, byte G, byte B) _lastThemeAccent = (37, 99, 235);
     private IntPtr _contextMenuHwnd;
+    private readonly LayeredDibBuffer _contextMenuDib = new();
     private BookmarkContextMenuModel? _contextMenuModel;
     private IntPtr _contextMenuTargetHwnd;
     private string _contextMenuRuleId = "";
@@ -263,23 +388,79 @@ internal sealed class EdgeBookmarkManager : IDisposable
         return maxReserve;
     }
 
+    /// <summary>
+    /// 清空全部渲染缓存键（用于 GdiFontProvider 异步字体预热完成后触发一次全量重绘）。
+    /// </summary>
+    public void InvalidateAllRenderCaches()
+    {
+        foreach (var entry in _entries.Values)
+        {
+            entry.LastRenderKey = "";
+        }
+        foreach (var dock in _miniDocks.Values)
+        {
+            dock.LastRenderKey = "";
+            dock.LastBubbleKey = "";
+        }
+    }
+
     public bool HasActiveAnimation(long nowTick)
     {
+        _ = nowTick;
         foreach (var entry in _entries.Values)
         {
             if (entry.IsDragging || entry.IsShiftReordering)
                 return true;
-            if (entry.AnimDurationMs > 0 && Math.Abs(entry.ExpandProgress - entry.AnimTargetProgress) > 0.005f)
+            if (!entry.IsShown) continue;
+            if (entry.AnimDurationMs > 0 && MathF.Abs(entry.ExpandProgress - entry.AnimTargetProgress) > 0.005f)
                 return true;
-            if (entry.LastMouseLeaveTick > 0 && nowTick - entry.LastMouseLeaveTick <= 1300)
+            if (entry.HasActiveSpringMotion)
                 return true;
         }
         foreach (var dock in _miniDocks.Values)
         {
             if (dock.IsDraggingPosition)
                 return true;
+            if (!dock.IsShown) continue;
+            if (dock.HasActiveHoverAnim || dock.HasActiveBubbleAnim || dock.HasActiveSpringMotion)
+                return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// 临界阻尼弹簧解析积分（ζ=1.0, ω=24 rad/s），任意帧率下绝对稳定、零过冲。
+    /// 收敛判定：|diff| &lt; 0.5px 且 |vel| &lt; 2px/s，收敛后立刻归零停表。
+    /// </summary>
+    private static bool StepCriticallyDampedSpring(
+        ref float current,
+        ref float velocity,
+        float target,
+        float dtSec,
+        float omega = 24f)
+    {
+        float diff = current - target;
+        if (MathF.Abs(diff) < 0.5f && MathF.Abs(velocity) < 2.0f)
+        {
+            current = target;
+            velocity = 0f;
+            return false;
+        }
+
+        float exp = MathF.Exp(-omega * dtSec);
+        float c2 = velocity + omega * diff;
+        float nextDiff = (diff + c2 * dtSec) * exp;
+        float nextVel = (velocity - c2 * omega * dtSec) * exp;
+        current = target + nextDiff;
+        velocity = nextVel;
+
+        if (MathF.Abs(current - target) < 0.5f && MathF.Abs(velocity) < 2.0f)
+        {
+            current = target;
+            velocity = 0f;
+            return false;
+        }
+        return true;
     }
 
     private readonly record struct CrossEdgeDragResult(
@@ -622,6 +803,13 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
                     entry.LastRenderKey = "";
                     entry.DragTempPercent = null;
+                    entry.DisplayX = entry.X;
+                    entry.DisplayY = entry.Y;
+                    entry.VelX = 0f;
+                    entry.VelY = 0f;
+                    entry.HasDisplayPos = true;
+                    entry.PendingMagneticSnap = true;
+                    entry.LastSpringTick = Environment.TickCount64;
                     EnqueueInteraction(new BookmarkInteractionEvent(
                         BookmarkInteractionKind.DragOffsetChanged,
                         TargetHwnd: entry.TargetHwnd,
@@ -634,6 +822,13 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 {
                     NativeMethods.ReleaseCapture();
                     entry.LastRenderKey = "";
+                    entry.DisplayX = entry.X;
+                    entry.DisplayY = entry.Y;
+                    entry.VelX = 0f;
+                    entry.VelY = 0f;
+                    entry.HasDisplayPos = true;
+                    entry.PendingMagneticSnap = true;
+                    entry.LastSpringTick = Environment.TickCount64;
                     if (_singleGroupOrder.TryGetValue((entry.MonitorHandle, entry.Edge), out var groupItems) && groupItems.Count > 1)
                     {
                         bool horiz = entry.Edge is DockEdge.Top or DockEdge.Bottom;
@@ -913,6 +1108,13 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 if (wasDragPos)
                 {
                     NativeMethods.ReleaseCapture();
+                    dock.DisplayX = dock.X;
+                    dock.DisplayY = dock.Y;
+                    dock.VelX = 0f;
+                    dock.VelY = 0f;
+                    dock.HasDisplayPos = true;
+                    dock.PendingMagneticSnap = true;
+                    dock.LastSpringTick = Environment.TickCount64;
                     NativeMethods.GetCursorPos(out var dropCur);
                     int slotCount = Math.Max(1, dock.CurrentSlots.Count);
                     var dropRes = EvaluateCrossEdgeDrag(
@@ -1193,7 +1395,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
     {
         if (_contextMenuHwnd == IntPtr.Zero || _contextMenuModel == null) return;
         var model = _contextMenuModel;
-        RenderLayeredBitmap(_contextMenuHwnd, _contextMenuX, _contextMenuY, _contextMenuW, _contextMenuH, g =>
+        RenderLayeredBitmap(_contextMenuHwnd, _contextMenuDib, _contextMenuX, _contextMenuY, _contextMenuW, _contextMenuH, g =>
             BookmarkContextMenuRenderer.Render(g, _contextMenuW, _contextMenuH, model));
     }
 
@@ -1227,6 +1429,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
     {
         _contextMenuOpen = false;
         _contextMenuModel = null;
+        _contextMenuDib.Dispose();
         if (_contextMenuHwnd != IntPtr.Zero)
         {
             s_hwndToManager.Remove(_contextMenuHwnd);
@@ -1895,33 +2098,162 @@ internal sealed class EdgeBookmarkManager : IDisposable
             _ => pos
         };
 
+        bool animationsEnabled = InteractionMotionHelper.AnimationsEnabled;
+
+        // MiniDock 悬停进度插值（移入 110ms / 移出 140ms CubicOut）与槽位高亮交叉淡入淡出
+        float targetHover = dock.IsHovered ? 1f : 0f;
+        if (!animationsEnabled)
+        {
+            dock.HoverProgress = targetHover;
+            dock.HoverTargetProgress = targetHover;
+            dock.HoverAnimDurationMs = 0;
+            dock.PrevHoveredSlotIndex = -1;
+            dock.LastTrackedSlotIndex = dock.HoveredSlotIndex;
+            dock.SlotHoverBlend = 1f;
+            dock.HasActiveHoverAnim = false;
+        }
+        else
+        {
+            if (MathF.Abs(dock.HoverTargetProgress - targetHover) > 0.01f)
+            {
+                dock.HoverStartProgress = dock.HoverProgress;
+                dock.HoverTargetProgress = targetHover;
+                dock.HoverAnimStartTick = nowTick;
+                dock.HoverAnimDurationMs = dock.IsHovered ? 110 : 140;
+            }
+
+            bool hoverMoving = false;
+            if (dock.HoverAnimDurationMs > 0)
+            {
+                float ht = Math.Clamp((float)(nowTick - dock.HoverAnimStartTick) / dock.HoverAnimDurationMs, 0f, 1f);
+                float he = 1f - MathF.Pow(1f - ht, 3f);
+                dock.HoverProgress = dock.HoverStartProgress + (dock.HoverTargetProgress - dock.HoverStartProgress) * he;
+                if (ht >= 1f || MathF.Abs(dock.HoverProgress - dock.HoverTargetProgress) <= 0.005f)
+                {
+                    dock.HoverProgress = dock.HoverTargetProgress;
+                    dock.HoverAnimDurationMs = 0;
+                }
+                else
+                {
+                    hoverMoving = true;
+                }
+            }
+
+            if (dock.LastTrackedSlotIndex != dock.HoveredSlotIndex)
+            {
+                dock.PrevHoveredSlotIndex = dock.LastTrackedSlotIndex;
+                dock.LastTrackedSlotIndex = dock.HoveredSlotIndex;
+                dock.SlotHoverBlend = 0f;
+                dock.SlotAnimStartTick = nowTick;
+            }
+
+            bool slotMoving = false;
+            if (dock.SlotHoverBlend < 0.995f)
+            {
+                float st = Math.Clamp((float)(nowTick - dock.SlotAnimStartTick) / 95f, 0f, 1f);
+                dock.SlotHoverBlend = 1f - MathF.Pow(1f - st, 3f);
+                if (st >= 1f)
+                {
+                    dock.SlotHoverBlend = 1f;
+                    dock.PrevHoveredSlotIndex = -1;
+                }
+                else
+                {
+                    slotMoving = true;
+                }
+            }
+
+            dock.HasActiveHoverAnim = hoverMoving || slotMoving;
+        }
+
+        ctx.DockHoverProgress = dock.HoverProgress;
+        ctx.PrevHoveredSlotIndex = dock.PrevHoveredSlotIndex;
+        ctx.SlotHoverBlend = dock.SlotHoverBlend;
         ctx.OpacityPercent = dock.IsDraggingPosition
             ? 85
-            : (dock.IsHovered
-                ? baseStyle.HoverOpacityPercent
-                : baseStyle.IdleOpacityPercent);
+            : Math.Clamp((int)Math.Round(baseStyle.IdleOpacityPercent + (baseStyle.HoverOpacityPercent - baseStyle.IdleOpacityPercent) * dock.HoverProgress), 20, 100);
+
+        // MiniDock 展示坐标过阻尼弹簧（拖拽磁吸落位 / 沿边平滑居中）
+        int renderX = x;
+        int renderY = y;
+        if (dock.IsDraggingPosition)
+        {
+            renderX = dock.DragPreviewX;
+            renderY = dock.DragPreviewY;
+            dock.DisplayX = renderX;
+            dock.DisplayY = renderY;
+            dock.VelX = 0f;
+            dock.VelY = 0f;
+            dock.HasDisplayPos = true;
+            dock.HasActiveSpringMotion = false;
+            dock.LastSpringTick = nowTick;
+        }
+        else if (!animationsEnabled || !dock.HasDisplayPos ||
+                 MathF.Abs(dock.DisplayX - x) > 600f || MathF.Abs(dock.DisplayY - y) > 600f)
+        {
+            dock.DisplayX = x;
+            dock.DisplayY = y;
+            dock.VelX = 0f;
+            dock.VelY = 0f;
+            dock.HasDisplayPos = true;
+            dock.PendingMagneticSnap = false;
+            dock.HasActiveSpringMotion = false;
+            dock.LastSpringTick = nowTick;
+        }
+        else
+        {
+            float dtSec = dock.LastSpringTick > 0
+                ? Math.Clamp((nowTick - dock.LastSpringTick) / 1000f, 0.004f, 0.05f)
+                : 0.016f;
+            dock.LastSpringTick = nowTick;
+
+            bool movingX;
+            bool movingY;
+            if (dock.PendingMagneticSnap)
+            {
+                movingX = StepCriticallyDampedSpring(ref dock.DisplayX, ref dock.VelX, x, dtSec, 24f);
+                movingY = StepCriticallyDampedSpring(ref dock.DisplayY, ref dock.VelY, y, dtSec, 24f);
+                if (!movingX && !movingY) dock.PendingMagneticSnap = false;
+            }
+            else if (horizontalEdge)
+            {
+                dock.DisplayY = y;
+                dock.VelY = 0f;
+                movingY = false;
+                movingX = StepCriticallyDampedSpring(ref dock.DisplayX, ref dock.VelX, x, dtSec, 24f);
+            }
+            else
+            {
+                dock.DisplayX = x;
+                dock.VelX = 0f;
+                movingX = false;
+                movingY = StepCriticallyDampedSpring(ref dock.DisplayY, ref dock.VelY, y, dtSec, 24f);
+            }
+
+            dock.HasActiveSpringMotion = movingX || movingY;
+            renderX = (int)MathF.Round(dock.DisplayX);
+            renderY = (int)MathF.Round(dock.DisplayY);
+        }
 
         int targetW = dock.IsDraggingPosition ? dock.DragPreviewW : pw;
         int targetH = dock.IsDraggingPosition ? dock.DragPreviewH : ph;
         string slotKey = string.Join(';', ctx.Slots.Select(s => $"{s.TargetHwnd}:{s.RuleId}:{s.Title}:{s.SlotState}:{s.IsActiveLocked}:{s.IsPinnedCompare}:{s.HasUnreadPulse}:{Math.Round(s.UnreadPulseIntensity, 2)}:{(s.Visual != null ? 1 : 0)}"));
-        string renderKey = $"{effectiveEdge}|{targetW}x{targetH}|{Math.Round(scale, 2)}|{isDark}|{themeAccent}|{baseStyle.ColorAccentMode}|{baseStyle.ShowIcon}|{baseStyle.ShowName}|{baseStyle.Alignment}|{ctx.OpacityPercent}|{dock.HoveredSlotIndex}|{dock.DragInsertIndex}|{dock.IsDraggingPosition}|{ctx.Visual != null}|{slotKey}";
+        string renderKey = $"{effectiveEdge}|{targetW}x{targetH}|{Math.Round(scale, 2)}|{isDark}|{themeAccent}|{baseStyle.ColorAccentMode}|{baseStyle.ShowIcon}|{baseStyle.ShowName}|{baseStyle.Alignment}|{ctx.OpacityPercent}|{Math.Round(dock.HoverProgress, 2)}|{dock.HoveredSlotIndex}|{dock.PrevHoveredSlotIndex}|{Math.Round(dock.SlotHoverBlend, 2)}|{dock.DragInsertIndex}|{dock.IsDraggingPosition}|{ctx.Visual != null}|{GdiFontProvider.IsPrivateFontActive}|{slotKey}";
 
         if (dock.LastRenderKey != renderKey)
         {
-            int rx = dock.IsDraggingPosition ? dock.DragPreviewX : x;
-            int ry = dock.IsDraggingPosition ? dock.DragPreviewY : y;
-            RenderViaRenderer(dock.DockHwnd, rx, ry, targetW, targetH, renderer, ctx, expandProgress: dock.IsHovered ? 1f : 0f, hoverGlow: dock.IsHovered ? 1f : 0f);
-            dock.X = rx;
-            dock.Y = ry;
+            RenderViaRenderer(dock.DockHwnd, dock.DockDib, renderX, renderY, targetW, targetH, renderer, ctx, expandProgress: dock.HoverProgress, hoverGlow: dock.HoverProgress);
+            dock.X = renderX;
+            dock.Y = renderY;
             dock.Width = targetW;
             dock.Height = targetH;
             dock.LastRenderKey = renderKey;
         }
-        else if (!dock.IsDraggingPosition && (dock.X != x || dock.Y != y))
+        else if (!dock.IsDraggingPosition && (dock.X != renderX || dock.Y != renderY))
         {
-            MoveBookmarkWindow(dock.DockHwnd, x, y, isBookmarkTopmost);
-            dock.X = x;
-            dock.Y = y;
+            MoveBookmarkWindow(dock.DockHwnd, renderX, renderY, isBookmarkTopmost);
+            dock.X = renderX;
+            dock.Y = renderY;
         }
 
         if (!dock.IsShown)
@@ -1935,10 +2267,10 @@ internal sealed class EdgeBookmarkManager : IDisposable
             ApplyWindowZOrder(dock.DockHwnd, dock.BubbleHwnd, isBookmarkTopmost, ref dock.AppliedTopmost);
         }
 
-        SyncMiniDockBubble(dock, ctx, scale, isDark, isBookmarkTopmost);
+        SyncMiniDockBubble(dock, ctx, scale, isDark, isBookmarkTopmost, nowTick);
     }
 
-    private static void SyncMiniDockBubble(MiniDockEntry dock, BookmarkRenderContext ctx, double scale, bool isDark, bool isBookmarkTopmost)
+    private static void SyncMiniDockBubble(MiniDockEntry dock, BookmarkRenderContext ctx, double scale, bool isDark, bool isBookmarkTopmost, long nowTick)
     {
         if (dock.BubbleHwnd == IntPtr.Zero) return;
         int idx = dock.HoveredSlotIndex;
@@ -1950,6 +2282,11 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 dock.BubbleShown = false;
                 dock.LastBubbleKey = "";
             }
+            dock.HasBubbleDisplayPos = false;
+            dock.BubbleVelX = 0f;
+            dock.BubbleVelY = 0f;
+            dock.BubbleAlpha = 0;
+            dock.HasActiveBubbleAnim = false;
             return;
         }
 
@@ -1962,6 +2299,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 dock.BubbleShown = false;
                 dock.LastBubbleKey = "";
             }
+            dock.HasBubbleDisplayPos = false;
+            dock.HasActiveBubbleAnim = false;
             return;
         }
 
@@ -2001,16 +2340,76 @@ internal sealed class EdgeBookmarkManager : IDisposable
             by = Math.Clamp(by, work.Top + 4, Math.Max(work.Top + 4, work.Bottom - bh - 4));
         }
 
-        string bKey = $"{slot.Title}|{slot.SlotState}|{slot.IsPinnedCompare}|{isDark}|{bw}x{bh}";
-        if (dock.LastBubbleKey != bKey || dock.BubbleX != bx || dock.BubbleY != by)
+        bool animate = InteractionMotionHelper.AnimationsEnabled;
+        if (!dock.BubbleShown)
         {
-            RenderLayeredBitmap(dock.BubbleHwnd, bx, by, bw, bh, g =>
-                MiniDockRenderer.RenderSlotTitleBubble(g, bw, bh, scale, slot.Title, isDark, slot.AccentRgb, slot.IsPinnedCompare, slot.SlotState));
-            dock.BubbleX = bx;
-            dock.BubbleY = by;
+            dock.BubbleDisplayX = bx;
+            dock.BubbleDisplayY = by;
+            dock.BubbleVelX = 0f;
+            dock.BubbleVelY = 0f;
+            dock.HasBubbleDisplayPos = true;
+            dock.BubbleLastSpringTick = nowTick;
+            dock.BubbleFadeStartTick = nowTick;
+            dock.BubbleAlpha = animate ? (byte)32 : (byte)255;
+        }
+
+        bool fadeMoving = false;
+        if (animate && dock.BubbleAlpha < 255)
+        {
+            float ft = Math.Clamp((float)(nowTick - dock.BubbleFadeStartTick) / 100f, 0f, 1f);
+            float fe = 1f - MathF.Pow(1f - ft, 3f);
+            dock.BubbleAlpha = (byte)Math.Clamp(Math.Round(32f + 223f * fe), 32, 255);
+            fadeMoving = ft < 1f;
+            if (ft >= 1f) dock.BubbleAlpha = 255;
+        }
+        else
+        {
+            dock.BubbleAlpha = 255;
+        }
+
+        bool posMoving = false;
+        if (!animate || !dock.HasBubbleDisplayPos ||
+            MathF.Abs(dock.BubbleDisplayX - bx) > 400f || MathF.Abs(dock.BubbleDisplayY - by) > 400f)
+        {
+            dock.BubbleDisplayX = bx;
+            dock.BubbleDisplayY = by;
+            dock.BubbleVelX = 0f;
+            dock.BubbleVelY = 0f;
+            dock.HasBubbleDisplayPos = true;
+            dock.BubbleLastSpringTick = nowTick;
+        }
+        else
+        {
+            float dtSec = dock.BubbleLastSpringTick > 0
+                ? Math.Clamp((nowTick - dock.BubbleLastSpringTick) / 1000f, 0.004f, 0.05f)
+                : 0.016f;
+            dock.BubbleLastSpringTick = nowTick;
+            bool mx = StepCriticallyDampedSpring(ref dock.BubbleDisplayX, ref dock.BubbleVelX, bx, dtSec, 28f);
+            bool my = StepCriticallyDampedSpring(ref dock.BubbleDisplayY, ref dock.BubbleVelY, by, dtSec, 28f);
+            posMoving = mx || my;
+        }
+
+        dock.HasActiveBubbleAnim = fadeMoving || posMoving;
+        int rx = (int)MathF.Round(dock.BubbleDisplayX);
+        int ry = (int)MathF.Round(dock.BubbleDisplayY);
+
+        string bKey = $"{slot.Title}|{slot.SlotState}|{slot.IsPinnedCompare}|{isDark}|{bw}x{bh}|{GdiFontProvider.IsPrivateFontActive}";
+        if (dock.LastBubbleKey != bKey)
+        {
+            RenderLayeredBitmap(dock.BubbleHwnd, dock.BubbleDib, rx, ry, bw, bh, g =>
+                MiniDockRenderer.RenderSlotTitleBubble(g, bw, bh, scale, slot.Title, isDark, slot.AccentRgb, slot.IsPinnedCompare, slot.SlotState),
+                dock.BubbleAlpha);
+            dock.BubbleX = rx;
+            dock.BubbleY = ry;
             dock.BubbleW = bw;
             dock.BubbleH = bh;
             dock.LastBubbleKey = bKey;
+        }
+        else if (dock.BubbleX != rx || dock.BubbleY != ry || fadeMoving || !dock.BubbleShown)
+        {
+            PresentLayeredDib(dock.BubbleHwnd, dock.BubbleDib, rx, ry, dock.BubbleAlpha);
+            dock.BubbleX = rx;
+            dock.BubbleY = ry;
         }
 
         if (!dock.BubbleShown)
@@ -2076,31 +2475,40 @@ internal sealed class EdgeBookmarkManager : IDisposable
             {
                 bool hovered = existing.IsHovered;
                 targetProg = hovered ? 1f : 0f;
-                hoverGlow = hovered ? 1f : 0f;
 
-                if (Math.Abs(existing.AnimTargetProgress - targetProg) > 0.01f)
+                if (!InteractionMotionHelper.AnimationsEnabled)
                 {
-                    existing.AnimStartProgress = existing.ExpandProgress;
+                    existing.ExpandProgress = targetProg;
                     existing.AnimTargetProgress = targetProg;
-                    existing.AnimStartTick = nowTick;
-                    existing.AnimDurationMs = hovered ? (isExpandedList ? 140 : 160) : 120;
+                    existing.AnimDurationMs = 0;
                 }
-
-                if (existing.AnimDurationMs > 0)
+                else
                 {
-                    float t = Math.Clamp((float)(nowTick - existing.AnimStartTick) / existing.AnimDurationMs, 0f, 1f);
-                    float eased = 1f - MathF.Pow(1f - t, 3f); // Ease-Out Cubic
-                    existing.ExpandProgress = existing.AnimStartProgress + (existing.AnimTargetProgress - existing.AnimStartProgress) * eased;
-                    if (t >= 1f)
+                    if (MathF.Abs(existing.AnimTargetProgress - targetProg) > 0.01f)
                     {
-                        existing.ExpandProgress = existing.AnimTargetProgress;
-                        existing.AnimDurationMs = 0;
+                        existing.AnimStartProgress = existing.ExpandProgress;
+                        existing.AnimTargetProgress = targetProg;
+                        existing.AnimStartTick = nowTick;
+                        existing.AnimDurationMs = hovered ? (isExpandedList ? 130 : 160) : 130;
+                    }
+
+                    if (existing.AnimDurationMs > 0)
+                    {
+                        float t = Math.Clamp((float)(nowTick - existing.AnimStartTick) / existing.AnimDurationMs, 0f, 1f);
+                        float eased = 1f - MathF.Pow(1f - t, 3f); // Ease-Out Cubic
+                        existing.ExpandProgress = existing.AnimStartProgress + (existing.AnimTargetProgress - existing.AnimStartProgress) * eased;
+                        if (t >= 1f || MathF.Abs(existing.ExpandProgress - existing.AnimTargetProgress) <= 0.005f)
+                        {
+                            existing.ExpandProgress = existing.AnimTargetProgress;
+                            existing.AnimDurationMs = 0;
+                        }
                     }
                 }
 
+                hoverGlow = existing.ExpandProgress;
                 opacityPct = isExpandedList
                     ? Math.Clamp((int)Math.Round(req.Style.IdleOpacityPercent + (100 - req.Style.IdleOpacityPercent) * existing.ExpandProgress), 25, 100)
-                    : (hovered ? req.Style.HoverOpacityPercent : req.Style.IdleOpacityPercent);
+                    : Math.Clamp((int)Math.Round(req.Style.IdleOpacityPercent + (req.Style.HoverOpacityPercent - req.Style.IdleOpacityPercent) * existing.ExpandProgress), 20, 100);
             }
 
             float curProg = existing?.ExpandProgress ?? 0f;
@@ -2272,7 +2680,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 _ => positions[i]
             };
 
-            ApplySingleBookmarkEntry(item.Req, item.Renderer, item.Ctx, x, y, item.W, item.H, spanStart, spanEnd, item.Progress, item.Glow, isBookmarkTopmost);
+            ApplySingleBookmarkEntry(item.Req, item.Renderer, item.Ctx, x, y, item.W, item.H, spanStart, spanEnd, item.Progress, item.Glow, isBookmarkTopmost, nowTick);
         }
     }
 
@@ -2283,7 +2691,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
         int x, int y, int width, int height,
         int spanStart, int spanEnd,
         float expandProgress, float hoverGlow,
-        bool isBookmarkTopmost)
+        bool isBookmarkTopmost,
+        long nowTick)
     {
         IntPtr entryKey = ResolveSingleEntryKey(req);
         if (!_entries.TryGetValue(entryKey, out var entry))
@@ -2326,6 +2735,84 @@ internal sealed class EdgeBookmarkManager : IDisposable
         int targetW = entry.IsDragging ? entry.DragPreviewW : width;
         int targetH = entry.IsDragging ? entry.DragPreviewH : height;
 
+        // 展示坐标临界阻尼弹簧（仅驱动展示坐标，绝不改变 BookmarkAnchorMode / EdgeOffsetPercent / 目标位置）
+        int displayX = x;
+        int displayY = y;
+        bool animationsEnabled = InteractionMotionHelper.AnimationsEnabled;
+        if (entry.IsDragging)
+        {
+            displayX = entry.DragPreviewX;
+            displayY = entry.DragPreviewY;
+            entry.DisplayX = displayX;
+            entry.DisplayY = displayY;
+            entry.VelX = 0f;
+            entry.VelY = 0f;
+            entry.HasDisplayPos = true;
+            entry.HasActiveSpringMotion = false;
+            entry.LastSpringTick = nowTick;
+        }
+        else if (entry.IsShiftReordering)
+        {
+            displayX = entry.ReorderPreviewX;
+            displayY = entry.ReorderPreviewY;
+            entry.DisplayX = displayX;
+            entry.DisplayY = displayY;
+            entry.VelX = 0f;
+            entry.VelY = 0f;
+            entry.HasDisplayPos = true;
+            entry.HasActiveSpringMotion = false;
+            entry.LastSpringTick = nowTick;
+        }
+        else if (!animationsEnabled || !entry.HasDisplayPos ||
+                 MathF.Abs(entry.DisplayX - x) > 600f || MathF.Abs(entry.DisplayY - y) > 600f)
+        {
+            entry.DisplayX = x;
+            entry.DisplayY = y;
+            entry.VelX = 0f;
+            entry.VelY = 0f;
+            entry.HasDisplayPos = true;
+            entry.PendingMagneticSnap = false;
+            entry.HasActiveSpringMotion = false;
+            entry.LastSpringTick = nowTick;
+        }
+        else
+        {
+            float dtSec = entry.LastSpringTick > 0
+                ? Math.Clamp((nowTick - entry.LastSpringTick) / 1000f, 0.004f, 0.05f)
+                : 0.016f;
+            entry.LastSpringTick = nowTick;
+
+            bool horizEdge = req.Edge is DockEdge.Top or DockEdge.Bottom;
+            bool movingX;
+            bool movingY;
+            if (entry.PendingMagneticSnap)
+            {
+                movingX = StepCriticallyDampedSpring(ref entry.DisplayX, ref entry.VelX, x, dtSec, 24f);
+                movingY = StepCriticallyDampedSpring(ref entry.DisplayY, ref entry.VelY, y, dtSec, 24f);
+                if (!movingX && !movingY) entry.PendingMagneticSnap = false;
+            }
+            else if (horizEdge)
+            {
+                // 顶/底贴边法向轴严格紧贴屏幕边缘，仅沿边堆叠轴弹簧平滑重排
+                entry.DisplayY = y;
+                entry.VelY = 0f;
+                movingY = false;
+                movingX = StepCriticallyDampedSpring(ref entry.DisplayX, ref entry.VelX, x, dtSec, 24f);
+            }
+            else
+            {
+                // 左/右贴边法向轴严格紧贴屏幕边缘，微探/光丝展开零缝隙，仅沿边堆叠轴弹簧平滑重排
+                entry.DisplayX = x;
+                entry.VelX = 0f;
+                movingX = false;
+                movingY = StepCriticallyDampedSpring(ref entry.DisplayY, ref entry.VelY, y, dtSec, 24f);
+            }
+
+            entry.HasActiveSpringMotion = movingX || movingY;
+            displayX = (int)MathF.Round(entry.DisplayX);
+            displayY = (int)MathF.Round(entry.DisplayY);
+        }
+
         string renderKey = string.Join('|',
             req.AppName, ctx.DockEdge, req.Style.ShapeStyle, ctx.LuminousDisplayMode, req.Style.ColorAccentMode,
             req.Style.ShowIcon, req.Style.ShowName, req.Style.FontSize, req.Style.Alignment,
@@ -2333,28 +2820,26 @@ internal sealed class EdgeBookmarkManager : IDisposable
             targetW, targetH, Math.Round(ctx.Scale, 2), ctx.IsDarkTheme,
             ctx.OpacityPercent, Math.Round(expandProgress, 2), Math.Round(hoverGlow, 2),
             req.SlotState, req.IsPinnedCompare, req.HasUnreadPulse, Math.Round(ctx.UnreadPulseIntensity, 2),
-            ctx.IsDraggingPosition, ctx.Visual != null);
+            ctx.IsDraggingPosition, ctx.Visual != null, GdiFontProvider.IsPrivateFontActive);
 
         bool needRedraw = entry.LastRenderKey != renderKey;
         bool needMove = !entry.IsDragging && !entry.IsShiftReordering &&
-                        (entry.X != x || entry.Y != y || entry.Width != targetW || entry.Height != targetH);
+                        (entry.X != displayX || entry.Y != displayY || entry.Width != targetW || entry.Height != targetH);
 
         if (needRedraw)
         {
-            int rx = entry.IsDragging ? entry.DragPreviewX : (entry.IsShiftReordering ? entry.ReorderPreviewX : x);
-            int ry = entry.IsDragging ? entry.DragPreviewY : (entry.IsShiftReordering ? entry.ReorderPreviewY : y);
-            RenderViaRenderer(entry.BookmarkHwnd, rx, ry, targetW, targetH, renderer, ctx, expandProgress, hoverGlow);
-            entry.X = rx;
-            entry.Y = ry;
+            RenderViaRenderer(entry.BookmarkHwnd, entry.SurfaceDib, displayX, displayY, targetW, targetH, renderer, ctx, expandProgress, hoverGlow);
+            entry.X = displayX;
+            entry.Y = displayY;
             entry.Width = targetW;
             entry.Height = targetH;
             entry.LastRenderKey = renderKey;
         }
         else if (needMove)
         {
-            MoveBookmarkWindow(entry.BookmarkHwnd, x, y, isBookmarkTopmost);
-            entry.X = x;
-            entry.Y = y;
+            MoveBookmarkWindow(entry.BookmarkHwnd, displayX, displayY, isBookmarkTopmost);
+            entry.X = displayX;
+            entry.Y = displayY;
         }
 
         string tipText = BookmarkGdiPlus.FormatSlotTooltip(req.AppName, req.SlotState, req.IsPinnedCompare);
@@ -2387,13 +2872,14 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
     private static void RenderViaRenderer(
         IntPtr hwnd,
+        LayeredDibBuffer dib,
         int screenX, int screenY, int width, int height,
         IBookmarkRenderer renderer,
         BookmarkRenderContext ctx,
         float expandProgress, float hoverGlow)
     {
         byte winAlpha = (byte)Math.Clamp(Math.Round(255.0 * ctx.OpacityPercent / 100.0), 40, 255);
-        RenderLayeredBitmap(hwnd, screenX, screenY, width, height, g =>
+        RenderLayeredBitmap(hwnd, dib, screenX, screenY, width, height, g =>
         {
             renderer.Render(g, width, height, ctx, expandProgress, hoverGlow);
             if (ctx.IsDraggingPosition)
@@ -2403,63 +2889,60 @@ internal sealed class EdgeBookmarkManager : IDisposable
         }, winAlpha);
     }
 
-    private static void RenderLayeredBitmap(IntPtr hwnd, int screenX, int screenY, int width, int height, Action<IntPtr> drawAction, byte windowAlpha = 255)
+    private static void RenderLayeredBitmap(
+        IntPtr hwnd,
+        LayeredDibBuffer dib,
+        int screenX, int screenY, int width, int height,
+        Action<IntPtr> drawAction,
+        byte windowAlpha = 255)
     {
         if (!BookmarkGdiPlus.IsInitialized || width <= 0 || height <= 0) return;
+        if (!dib.Ensure(width, height)) return;
 
-        var bih = new NativeMethods.BITMAPINFOHEADER
+        int stride = width * 4;
+        if (BookmarkGdiPlus.GdipCreateBitmapFromScan0(width, height, stride, 0xE200B, dib.BitsPtr, out IntPtr gdipBmp) == 0 && gdipBmp != IntPtr.Zero)
         {
-            biSize = (uint)Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>(),
-            biWidth = width,
-            biHeight = -height,
-            biPlanes = 1,
-            biBitCount = 32,
-            biCompression = 0
-        };
+            try
+            {
+                if (BookmarkGdiPlus.GdipGetImageGraphicsContext(gdipBmp, out IntPtr g) == 0 && g != IntPtr.Zero)
+                {
+                    try
+                    {
+                        BookmarkGdiPlus.GdipGraphicsClear(g, 0x00000000);
+                        BookmarkGdiPlus.GdipSetSmoothingMode(g, 4);
+                        BookmarkGdiPlus.GdipSetInterpolationMode(g, 7);
+                        BookmarkGdiPlus.GdipSetTextRenderingHint(g, 3);
+                        drawAction(g);
+                    }
+                    finally
+                    {
+                        BookmarkGdiPlus.GdipDeleteGraphics(g);
+                    }
+                }
+            }
+            finally
+            {
+                BookmarkGdiPlus.GdipDisposeImage(gdipBmp);
+            }
+        }
+
+        PresentLayeredDib(hwnd, dib, screenX, screenY, windowAlpha);
+    }
+
+    private static void PresentLayeredDib(
+        IntPtr hwnd,
+        LayeredDibBuffer dib,
+        int screenX, int screenY,
+        byte windowAlpha = 255)
+    {
+        if (hwnd == IntPtr.Zero || dib.MemDc == IntPtr.Zero || dib.Width <= 0 || dib.Height <= 0) return;
 
         IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
         if (screenDc == IntPtr.Zero) return;
-
-        IntPtr memDc = NativeMethods.CreateCompatibleDC(screenDc);
-        IntPtr hDib = IntPtr.Zero;
-        IntPtr oldBmp = IntPtr.Zero;
-
         try
         {
-            if (memDc == IntPtr.Zero) return;
-            hDib = NativeMethods.CreateDIBSection(memDc, ref bih, 0, out IntPtr bits, IntPtr.Zero, 0);
-            if (hDib == IntPtr.Zero || bits == IntPtr.Zero) return;
-
-            int stride = width * 4;
-            if (BookmarkGdiPlus.GdipCreateBitmapFromScan0(width, height, stride, 0xE200B, bits, out IntPtr gdipBmp) == 0 && gdipBmp != IntPtr.Zero)
-            {
-                try
-                {
-                    if (BookmarkGdiPlus.GdipGetImageGraphicsContext(gdipBmp, out IntPtr g) == 0 && g != IntPtr.Zero)
-                    {
-                        try
-                        {
-                            BookmarkGdiPlus.GdipSetSmoothingMode(g, 4);
-                            BookmarkGdiPlus.GdipSetInterpolationMode(g, 7);
-                            BookmarkGdiPlus.GdipSetTextRenderingHint(g, 4);
-                            drawAction(g);
-                        }
-                        finally
-                        {
-                            BookmarkGdiPlus.GdipDeleteGraphics(g);
-                        }
-                    }
-                }
-                finally
-                {
-                    BookmarkGdiPlus.GdipDisposeImage(gdipBmp);
-                }
-            }
-
-            oldBmp = NativeMethods.SelectObject(memDc, hDib);
-
             var dstPt = new NativeMethods.POINT { X = screenX, Y = screenY };
-            var size = new NativeMethods.SIZE { cx = width, cy = height };
+            var size = new NativeMethods.SIZE { cx = dib.Width, cy = dib.Height };
             var srcPt = new NativeMethods.POINT { X = 0, Y = 0 };
             var blend = new NativeMethods.BLENDFUNCTION
             {
@@ -2470,16 +2953,10 @@ internal sealed class EdgeBookmarkManager : IDisposable
             };
 
             NativeMethods.UpdateLayeredWindow(
-                hwnd, screenDc, ref dstPt, ref size, memDc, ref srcPt, 0, ref blend, NativeMethods.ULW_ALPHA);
+                hwnd, screenDc, ref dstPt, ref size, dib.MemDc, ref srcPt, 0, ref blend, NativeMethods.ULW_ALPHA);
         }
         finally
         {
-            if (oldBmp != IntPtr.Zero && memDc != IntPtr.Zero)
-                NativeMethods.SelectObject(memDc, oldBmp);
-            if (hDib != IntPtr.Zero)
-                NativeMethods.DeleteObject(hDib);
-            if (memDc != IntPtr.Zero)
-                NativeMethods.DeleteDC(memDc);
             NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
         }
     }
@@ -2640,6 +3117,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
     {
         if (_entries.Remove(targetHwnd, out var entry))
         {
+            entry.SurfaceDib.Dispose();
             if (entry.TooltipHwnd != IntPtr.Zero)
                 NativeMethods.DestroyWindow(entry.TooltipHwnd);
             if (entry.BookmarkHwnd != IntPtr.Zero)
@@ -2654,6 +3132,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
     {
         if (_miniDocks.Remove(key, out var dock))
         {
+            dock.DockDib.Dispose();
+            dock.BubbleDib.Dispose();
             if (dock.BubbleHwnd != IntPtr.Zero)
                 NativeMethods.DestroyWindow(dock.BubbleHwnd);
             if (dock.DockHwnd != IntPtr.Zero)
@@ -2669,6 +3149,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
         CloseContextMenu();
         foreach (var entry in _entries.Values)
         {
+            entry.SurfaceDib.Dispose();
             if (entry.TooltipHwnd != IntPtr.Zero) NativeMethods.DestroyWindow(entry.TooltipHwnd);
             if (entry.BookmarkHwnd != IntPtr.Zero)
             {
@@ -2680,6 +3161,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
         foreach (var dock in _miniDocks.Values)
         {
+            dock.DockDib.Dispose();
+            dock.BubbleDib.Dispose();
             if (dock.BubbleHwnd != IntPtr.Zero) NativeMethods.DestroyWindow(dock.BubbleHwnd);
             if (dock.DockHwnd != IntPtr.Zero)
             {

@@ -19,10 +19,12 @@ public static class PersonalizationDialogs
         var draft = config.Personalization.Clone();
 
         var dlg = PreferenceDialogs.CreateStyledDialog(xamlRoot);
-        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 680, maxWidth: 780, maxHeight: 660);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 640, maxWidth: 780, maxHeight: 660, xamlRoot: xamlRoot);
         ThemeManager.ApplyToDialog(dlg, draft);
 
-        var root = new StackPanel { Width = 680, Spacing = 12, Padding = new Thickness(0, 0, 0, 2) };
+        double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 680, 480);
+        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 180, minHeight: 240, maxHeight: 490);
+        var root = new StackPanel { Width = contentW, Spacing = 12, Padding = new Thickness(0, 0, 0, 2) };
         root.Children.Add(SettingsUiKit.CreateDialogHeader(
             "软件个性化与外观中心",
             "自定义工作台主题深浅、全局强调色、面板材质与透明度"));
@@ -64,7 +66,13 @@ public static class PersonalizationDialogs
         themeColorBody.Children.Add(sysAccentRow);
 
         var customAccentStack = new StackPanel { Spacing = 8 };
-        var swatchesPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        // 3×2 等宽网格色卡，杜绝高 DPI 与 HarmonyOS Sans SC 下右侧裁切
+        var swatchesGrid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+        for (int c = 0; c < 3; c++)
+            swatchesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int r = 0; r < 2; r++)
+            swatchesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
         (string Name, string Hex)[] accentPresets =
         [
             ("曜石", "#09090B"),
@@ -86,19 +94,32 @@ public static class PersonalizationDialogs
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        foreach (var (name, hex) in accentPresets)
+        var swatchButtons = new List<(string Hex, Button Btn)>();
+        for (int i = 0; i < accentPresets.Length; i++)
         {
+            var (name, hex) = accentPresets[i];
             var (r, g, b) = PinBorderSettings.ParseRgb(hex);
             var btn = new Button
             {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
                 Height = 28,
-                Padding = new Thickness(7, 0, 9, 0),
+                Padding = new Thickness(8, 0, 8, 0),
                 CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
-                Background = ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252)),
-                BorderBrush = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226)),
                 BorderThickness = new Thickness(1)
             };
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+            SettingsUiKit.ApplyButtonStyle(btn, "RowActionButtonStyle");
+            btn.Height = 28;
+            btn.Padding = new Thickness(8, 0, 8, 0);
+            btn.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
+            InteractionMotionHelper.AttachTactilePressFeedback(btn, hoverScale: 1.0f, pressScale: 0.96f);
+
+            var row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                IsHitTestVisible = false
+            };
             row.Children.Add(new Border
             {
                 Width = 9,
@@ -110,9 +131,9 @@ public static class PersonalizationDialogs
             row.Children.Add(new TextBlock
             {
                 Text = name,
-                FontFamily = SettingsUiKit.EditorialFont,
+                FontFamily = SettingsUiKit.FontRegular,
                 Language = "zh-CN",
-                FontSize = 11,
+                FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center
             });
             btn.Content = row;
@@ -121,7 +142,10 @@ public static class PersonalizationDialogs
                 tglSysAccent.IsOn = false;
                 txtAccentHex.Text = hex;
             };
-            swatchesPanel.Children.Add(btn);
+            Grid.SetRow(btn, i / 3);
+            Grid.SetColumn(btn, i % 3);
+            swatchesGrid.Children.Add(btn);
+            swatchButtons.Add((hex, btn));
         }
 
         var hexRow = new Grid { ColumnSpacing = 10 };
@@ -134,7 +158,7 @@ public static class PersonalizationDialogs
         hexRow.Children.Add(hexLbl);
         hexRow.Children.Add(txtAccentHex);
 
-        customAccentStack.Children.Add(swatchesPanel);
+        customAccentStack.Children.Add(swatchesGrid);
         customAccentStack.Children.Add(hexRow);
         themeColorBody.Children.Add(customAccentStack);
         leftStack.Children.Add(SettingsUiKit.CreateCard("主题与色彩", themeColorBody, padding: new Thickness(14, 11, 14, 11)));
@@ -189,10 +213,10 @@ public static class PersonalizationDialogs
         var txtPreviewTitle = new TextBlock
         {
             Text = "EdgeStudio 工作台",
-            FontFamily = SettingsUiKit.EditorialFont,
+            FontFamily = SettingsUiKit.FontMedium,
             Language = "zh-CN",
             FontSize = 14,
-            FontWeight = FontWeights.Bold
+            FontWeight = FontWeights.Normal
         };
         var txtPreviewSub = new TextBlock
         {
@@ -233,10 +257,10 @@ public static class PersonalizationDialogs
         var txtPreviewBtn = new TextBlock
         {
             Text = "主按钮示例",
-            FontFamily = SettingsUiKit.EditorialFont,
+            FontFamily = SettingsUiKit.FontMedium,
             Language = "zh-CN",
             FontSize = 12,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             VerticalAlignment = VerticalAlignment.Center
         };
         previewBtn.Child = txtPreviewBtn;
@@ -275,7 +299,15 @@ public static class PersonalizationDialogs
         Grid.SetColumn(previewStage, 1);
         bodyGrid.Children.Add(previewStage);
 
-        root.Children.Add(bodyGrid);
+        var bodyScroll = new ScrollViewer
+        {
+            MaxHeight = scrollMaxH,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 4, 0),
+            Content = bodyGrid
+        };
+        root.Children.Add(bodyScroll);
 
         void SyncDraftAndPreview()
         {
@@ -296,12 +328,24 @@ public static class PersonalizationDialogs
             draft.PanelOpacityPercent = Math.Clamp((int)Math.Round(sldOpacity.Value), 60, 100);
 
             txtAccentHex.IsEnabled = !draft.UseSystemAccent;
-            swatchesPanel.Opacity = draft.UseSystemAccent ? 0.65 : 1.0;
+            swatchesGrid.Opacity = draft.UseSystemAccent ? 0.65 : 1.0;
             sldOpacity.IsEnabled = draft.BackdropMode != AppBackdropMode.Solid;
 
             ThemeManager.ApplyToDialog(dlg, draft);
             applyLivePreview(draft);
             ThemeManager.RefreshDialogButtonsTheme(dlg);
+
+            var accentBrush = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
+            var hairlineBrush = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
+            var cardSurfBrush = ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
+            foreach (var (hex, btn) in swatchButtons)
+            {
+                bool active = !draft.UseSystemAccent &&
+                              string.Equals(draft.AccentColorHex, hex, StringComparison.OrdinalIgnoreCase);
+                btn.Background = cardSurfBrush;
+                btn.BorderBrush = active ? accentBrush : hairlineBrush;
+                btn.BorderThickness = new Thickness(active ? 1.5 : 1);
+            }
 
             bool dark = ThemeManager.ResolveIsDark(draft);
             var (ar, ag, ab) = ThemeManager.ResolveAccentRgb(draft);
@@ -411,10 +455,12 @@ public static class PersonalizationDialogs
         dlg.PrimaryButtonText = "保存并应用";
         dlg.SecondaryButtonText = "重置默认";
         dlg.CloseButtonText = "取消";
-        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 760, minWidth: 720, maxWidth: 820, maxHeight: 680);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 760, minWidth: 680, maxWidth: 820, maxHeight: 680, xamlRoot: xamlRoot);
         ThemeManager.ApplyToDialog(dlg, config.Personalization);
 
-        var root = new StackPanel { Width = 720, Spacing = 14 };
+        double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 720, 500);
+        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 184, minHeight: 240, maxHeight: 486);
+        var root = new StackPanel { Width = contentW, Spacing = 12 };
 
         var tabBar = new SegmentedControlHost(
             [
@@ -442,14 +488,22 @@ public static class PersonalizationDialogs
             initialLuminousDisplayMode: config.Bookmark.LuminousDisplayMode,
             initialAnchorMode: config.Bookmark.BookmarkAnchorMode);
 
-        // ── Tab 1：书签外观（左侧 440px 控制区）──
-        var tabAppearanceLeft = styleEditor.LeftPanel;
+        // ── Tab 1：书签外观（左侧控制区补响应式 ScrollViewer 防高 DPI 裁切）──
+        var tabAppearanceScroll = new ScrollViewer
+        {
+            MaxHeight = scrollMaxH,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 4, 0),
+            Content = styleEditor.LeftPanel
+        };
 
-        // ── Tab 2：触发与交互（左侧 440px 布局，零滚动）──
+        // ── Tab 2：触发与交互（左侧布局）──
         var tabTriggerLeft = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 2, 2) };
 
         BookmarkTriggerMode selectedTrigger = config.Bookmark.TriggerMode;
-        var triggerCards = new List<(BookmarkTriggerMode Mode, Border Card, TextBlock Title)>();
+        BookmarkTriggerMode? hoveredTrigger = null;
+        var triggerCards = new List<(BookmarkTriggerMode Mode, InteractiveBorder Card, TextBlock Title)>();
         var triggerGrid = new Grid { ColumnSpacing = 8 };
         triggerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         triggerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -476,15 +530,19 @@ public static class PersonalizationDialogs
             var accent = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
             var hairline = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
             var subtle = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
-            var accentTint = new SolidColorBrush(Color.FromArgb(26, 37, 99, 235));
+            var hoverBg = ThemeManager.GetBrush("TileHoverBgBrush", Color.FromArgb(255, 238, 243, 248));
+            var hoverBorder = ThemeManager.GetBrush("TileHoverBorderBrush", Color.FromArgb(255, 186, 200, 216));
+            var accentTint = ThemeManager.GetBrush("TonalBgBrush", Color.FromArgb(26, 37, 99, 235));
 
             foreach (var (mode, card, titleTb) in triggerCards)
             {
                 bool sel = mode == selectedTrigger;
-                card.BorderBrush = sel ? accent : hairline;
+                bool hov = hoveredTrigger == mode;
+                card.BorderBrush = sel ? accent : (hov ? hoverBorder : hairline);
                 card.BorderThickness = new Thickness(sel ? 1.5 : 1);
-                card.Background = sel ? accentTint : subtle;
-                titleTb.FontWeight = FontWeights.Bold;
+                card.Background = sel ? accentTint : (hov ? hoverBg : subtle);
+                titleTb.FontFamily = sel ? SettingsUiKit.FontMedium : SettingsUiKit.FontRegular;
+                titleTb.FontWeight = FontWeights.Normal;
             }
             delayRow.Visibility = selectedTrigger == BookmarkTriggerMode.HoverClassic ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -495,28 +553,35 @@ public static class PersonalizationDialogs
             var tbName = new TextBlock
             {
                 Text = name,
-                FontFamily = SettingsUiKit.EditorialFont,
+                FontFamily = SettingsUiKit.FontMedium,
                 Language = "zh-CN",
                 FontSize = 13,
-                FontWeight = FontWeights.Bold,
-                Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11))
+                FontWeight = FontWeights.Normal,
+                Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11)),
+                IsHitTestVisible = false
             };
             var tbDesc = new TextBlock
             {
                 Text = desc,
-                FontFamily = SettingsUiKit.EditorialFont,
+                FontFamily = SettingsUiKit.FontRegular,
                 Language = "zh-CN",
                 FontSize = 11.5,
                 FontWeight = FontWeights.Normal,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112))
+                Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112)),
+                IsHitTestVisible = false
             };
-            var card = new Border
+            var card = new InteractiveBorder
             {
                 CornerRadius = new CornerRadius(SettingsUiKit.CardCornerRadius),
                 Padding = new Thickness(10, 9, 10, 9),
-                Child = new StackPanel { Spacing = 4, Children = { tbName, tbDesc } }
+                BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(100) },
+                Child = new StackPanel { Spacing = 4, IsHitTestVisible = false, Children = { tbName, tbDesc } }
             };
+            InteractionMotionHelper.AttachTactilePressFeedback(card, hoverScale: 1.0f, pressScale: 0.975f);
+            card.PointerEntered += (_, _) => { hoveredTrigger = mode; RefreshTriggerCards(); };
+            card.PointerExited += (_, _) => { if (hoveredTrigger == mode) hoveredTrigger = null; RefreshTriggerCards(); };
+            card.PointerCanceled += (_, _) => { if (hoveredTrigger == mode) hoveredTrigger = null; RefreshTriggerCards(); };
             card.PointerPressed += (_, _) =>
             {
                 selectedTrigger = mode;
@@ -667,7 +732,7 @@ public static class PersonalizationDialogs
 
         var tabTriggerScroll = new ScrollViewer
         {
-            MaxHeight = 456,
+            MaxHeight = scrollMaxH,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Padding = new Thickness(0, 0, 4, 0),
@@ -681,7 +746,7 @@ public static class PersonalizationDialogs
         mainColumns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(260) });
 
         var leftHost = new Grid();
-        leftHost.Children.Add(tabAppearanceLeft);
+        leftHost.Children.Add(tabAppearanceScroll);
         leftHost.Children.Add(tabTriggerScroll);
         Grid.SetColumn(leftHost, 0);
         mainColumns.Children.Add(leftHost);
@@ -693,8 +758,9 @@ public static class PersonalizationDialogs
 
         tabBar.SelectionChanged += idx =>
         {
-            tabAppearanceLeft.Visibility = idx == 0 ? Visibility.Visible : Visibility.Collapsed;
+            tabAppearanceScroll.Visibility = idx == 0 ? Visibility.Visible : Visibility.Collapsed;
             tabTriggerScroll.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
+            InteractionMotionHelper.AnimateSectionReveal(idx == 0 ? tabAppearanceScroll : tabTriggerScroll);
         };
 
         dlg.SecondaryButtonClick += (_, args) =>
@@ -781,7 +847,9 @@ public sealed class BookmarkStyleEditorControl
     private readonly bool _isGlobalMode;
 
     private readonly StackPanel _leftControlsRoot;
-    private readonly List<(BookmarkShapeStyle Shape, Border Card, Border ThumbHost, TextBlock Title)> _shapeCards = [];
+    private readonly List<(BookmarkShapeStyle Shape, InteractiveBorder Card, Border ThumbHost, TextBlock Title)> _shapeCards = [];
+    private readonly List<Button> _wallpaperDotButtons = [];
+    private BookmarkShapeStyle? _hoveredShape;
     private readonly Grid _accentAndModeRow;
     private readonly ColumnDefinition _luminousModeCol;
     private readonly FrameworkElement _accentHeader;
@@ -863,64 +931,77 @@ public sealed class BookmarkStyleEditorControl
         {
             var (shape, name, desc, recommended) = shapeDefs[i];
             var thumb = BookmarkThumbnailFactory.CreateShapeThumbnail(shape, _draft.ShapeStyle == shape, ThemeManager.ResolveIsDark(_personalization));
+            thumb.IsHitTestVisible = false;
 
-            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
             var tbTitle = new TextBlock
             {
                 Text = name,
-                FontFamily = SettingsUiKit.EditorialFont,
+                FontFamily = SettingsUiKit.FontMedium,
                 Language = "zh-CN",
-                FontSize = 13,
-                FontWeight = FontWeights.Bold,
-                Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11))
+                FontSize = 12.5,
+                FontWeight = FontWeights.Normal,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11)),
+                IsHitTestVisible = false
             };
-            titleRow.Children.Add(tbTitle);
-            if (recommended)
-            {
-                titleRow.Children.Add(new Border
-                {
-                    CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(5, 1, 5, 1),
-                    Background = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235)),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock
-                    {
-                        Text = "推荐",
-                        FontFamily = SettingsUiKit.EditorialFont,
-                        Language = "zh-CN",
-                        FontSize = 10,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255))
-                    }
-                });
-            }
 
             var tbDesc = new TextBlock
             {
                 Text = desc,
-                FontFamily = SettingsUiKit.EditorialFont,
+                FontFamily = SettingsUiKit.FontRegular,
                 Language = "zh-CN",
                 FontSize = 11.5,
                 FontWeight = FontWeights.Normal,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112))
+                Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112)),
+                IsHitTestVisible = false
             };
 
-            var row = new Grid { ColumnSpacing = 10 };
+            var row = new Grid { ColumnSpacing = 10, IsHitTestVisible = false };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             Grid.SetColumn(thumb, 0);
-            var textStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children = { titleRow, tbDesc } };
+            var textStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Children = { tbTitle, tbDesc } };
             Grid.SetColumn(textStack, 1);
             row.Children.Add(thumb);
             row.Children.Add(textStack);
 
-            var card = new Border
+            var cardInner = new Grid { IsHitTestVisible = false };
+            cardInner.Children.Add(row);
+            if (recommended)
+            {
+                cardInner.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    Background = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235)),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, -3, -3, 0),
+                    IsHitTestVisible = false,
+                    Child = new TextBlock
+                    {
+                        Text = "推荐",
+                        FontFamily = SettingsUiKit.FontMedium,
+                        Language = "zh-CN",
+                        FontSize = 10,
+                        FontWeight = FontWeights.Normal,
+                        Foreground = ThemeManager.GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255))
+                    }
+                });
+            }
+
+            var card = new InteractiveBorder
             {
                 CornerRadius = new CornerRadius(SettingsUiKit.CardCornerRadius),
                 Padding = new Thickness(10, 8, 10, 8),
-                Child = row
+                BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(100) },
+                Child = cardInner
             };
+            InteractionMotionHelper.AttachTactilePressFeedback(card, hoverScale: 1.0f, pressScale: 0.975f);
+            card.PointerEntered += (_, _) => { _hoveredShape = shape; UpdateShapeCardStates(); };
+            card.PointerExited += (_, _) => { if (_hoveredShape == shape) _hoveredShape = null; UpdateShapeCardStates(); };
+            card.PointerCanceled += (_, _) => { if (_hoveredShape == shape) _hoveredShape = null; UpdateShapeCardStates(); };
             card.PointerPressed += (_, _) =>
             {
                 _draft.ShapeStyle = shape;
@@ -1001,9 +1082,9 @@ public sealed class BookmarkStyleEditorControl
         _segAnchorMode = new SegmentedControlHost(
             [
                 new SegmentedOption("自由定位"),
-                new SegmentedOption("左 / 顶端"),
+                new SegmentedOption("左·顶端"),
                 new SegmentedOption("居中"),
-                new SegmentedOption("右 / 底端")
+                new SegmentedOption("右·底端")
             ],
             initialIndex: SelectedAnchorMode switch
             {
@@ -1073,6 +1154,7 @@ public sealed class BookmarkStyleEditorControl
                 _wallpaperPresetIndex = idx;
                 UpdatePreviewVisualsOnly();
             };
+            _wallpaperDotButtons.Add(dotBtn);
             wallpaperDots.Children.Add(dotBtn);
         }
 
@@ -1321,15 +1403,18 @@ public sealed class BookmarkStyleEditorControl
         var accent = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
         var hairline = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
         var subtle = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
-        var accentTint = new SolidColorBrush(Color.FromArgb(26, 37, 99, 235));
+        var hoverBg = ThemeManager.GetBrush("TileHoverBgBrush", Color.FromArgb(255, 238, 243, 248));
+        var hoverBorder = ThemeManager.GetBrush("TileHoverBorderBrush", Color.FromArgb(255, 186, 200, 216));
+        var accentTint = ThemeManager.GetBrush("TonalBgBrush", Color.FromArgb(26, 37, 99, 235));
 
         foreach (var (shape, card, thumb, _) in _shapeCards)
         {
             bool sel = _draft.ShapeStyle == shape;
-            card.BorderBrush = sel ? accent : hairline;
+            bool hov = _hoveredShape == shape;
+            card.BorderBrush = sel ? accent : (hov ? hoverBorder : hairline);
             card.BorderThickness = new Thickness(sel ? 1.5 : 1);
-            card.Background = sel ? accentTint : subtle;
-            thumb.BorderBrush = sel ? accent : hairline;
+            card.Background = sel ? accentTint : (hov ? hoverBg : subtle);
+            thumb.BorderBrush = sel ? accent : (hov ? hoverBorder : hairline);
             thumb.BorderThickness = new Thickness(sel ? 1.5 : 1);
         }
     }
@@ -1344,6 +1429,15 @@ public sealed class BookmarkStyleEditorControl
     {
         var style = prebuilt ?? BuildStyle();
         bool isDark = ThemeManager.ResolveIsDark(_personalization);
+
+        var accentRing = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
+        var normalRing = new SolidColorBrush(Color.FromArgb(140, 255, 255, 255));
+        for (int i = 0; i < _wallpaperDotButtons.Count; i++)
+        {
+            bool active = i == _wallpaperPresetIndex;
+            _wallpaperDotButtons[i].BorderBrush = active ? accentRing : normalRing;
+            _wallpaperDotButtons[i].BorderThickness = new Thickness(active ? 2 : 1);
+        }
 
         if (_wallpaperPresetIndex == 0)
             _wallpaperBox.Background = new SolidColorBrush(Color.FromArgb(255, 229, 234, 240));
@@ -1591,10 +1685,10 @@ public sealed class BookmarkStyleEditorControl
             var label = new TextBlock
             {
                 Text = name,
-                FontFamily = SettingsUiKit.EditorialFont,
+                FontFamily = SettingsUiKit.FontMedium,
                 Language = "zh-CN",
                 FontSize = 11.5,
-                FontWeight = FontWeights.Bold,
+                FontWeight = FontWeights.Normal,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = 86,
                 VerticalAlignment = VerticalAlignment.Center
@@ -1680,10 +1774,10 @@ public sealed class BookmarkStyleEditorControl
             var label = new TextBlock
             {
                 Text = name,
-                FontFamily = SettingsUiKit.EditorialFont,
+                FontFamily = SettingsUiKit.FontMedium,
                 Language = "zh-CN",
                 FontSize = 11.5,
-                FontWeight = FontWeights.Bold,
+                FontWeight = FontWeights.Normal,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
                 Visibility = Visibility.Collapsed
@@ -1737,9 +1831,9 @@ public sealed class BookmarkStyleEditorControl
         var text = new TextBlock
         {
             Text = appName,
-            FontFamily = SettingsUiKit.EditorialFont,
+            FontFamily = SettingsUiKit.FontMedium,
             Language = "zh-CN",
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
             LineHeight = 14

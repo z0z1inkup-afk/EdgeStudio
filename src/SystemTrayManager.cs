@@ -321,7 +321,8 @@ public sealed class SystemTrayManager : IDisposable
     private readonly DispatcherQueueTimer _pollTimer;
     private readonly object _taskbarRehideCtsGate = new();
     private CancellationTokenSource? _taskbarRehideCts;
-    private bool _disposed;
+    private int _pollInFlight;
+    private volatile bool _disposed;
 
     public static int HiddenProcessCount
     {
@@ -377,11 +378,31 @@ public sealed class SystemTrayManager : IDisposable
             return;
         }
 
-        // 检测 explorer.exe 重启：重启后旧隐藏状态已失效，清空缓存以便重新隐藏
-        CheckExplorerRestarted();
+        // 单并发防重入：将跨进程 UIA 枚举与托盘隐藏卸载至后台 MTA 线程池，绝不阻塞 WinUI 3 UI 线程
+        if (Interlocked.CompareExchange(ref _pollInFlight, 1, 0) != 0)
+            return;
 
-        // 目标软件重启 / explorer 重启后会重新注册图标并丢失隐藏状态，这里低频重新应用
-        ApplyHiding(_enumerator, new HashSet<string>(s.ProcessNames, StringComparer.OrdinalIgnoreCase));
+        var namesCopy = new HashSet<string>(s.ProcessNames, StringComparer.OrdinalIgnoreCase);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (_disposed) return;
+                // 检测 explorer.exe 重启：重启后旧隐藏状态已失效，清空缓存以便重新隐藏
+                CheckExplorerRestarted();
+                if (_disposed) return;
+                // 目标软件重启 / explorer 重启后会重新注册图标并丢失隐藏状态，这里低频重新应用
+                ApplyHiding(_enumerator, namesCopy);
+            }
+            catch
+            {
+                // 防止后台未观察异常影响主进程
+            }
+            finally
+            {
+                Volatile.Write(ref _pollInFlight, 0);
+            }
+        });
     }
 
     public void RestoreAll()
@@ -599,14 +620,19 @@ public sealed class SystemTrayManager : IDisposable
         NativeMethods.GetWindowThreadProcessId(tray, out uint explorerPid);
         if (explorerPid == 0) return;
 
+        bool cleared = false;
         lock (s_gate)
         {
             if (s_lastExplorerPid != 0 && s_lastExplorerPid != explorerPid)
             {
                 s_hidden.Clear();
-                SyncRuntimeSnapshot();
+                cleared = true;
             }
             s_lastExplorerPid = explorerPid;
+        }
+        if (cleared)
+        {
+            SyncRuntimeSnapshot();
         }
     }
 
@@ -941,6 +967,7 @@ public sealed class SystemTrayManager : IDisposable
         if (toRestore.Count > 0)
         {
             SyncRuntimeSnapshot();
+            NotifyHiddenStateChanged();
             return true;
         }
         return false;
@@ -981,12 +1008,13 @@ public sealed class SystemTrayManager : IDisposable
             s_hidden.Clear();
             s_tempReleasedAll.Clear();
             s_singleTempReleased.Clear();
-            if (all.Count == 0)
-            {
-                SyncRuntimeSnapshot();
-                HiddenStateChanged?.Invoke();
-                return true;
-            }
+        }
+
+        if (all.Count == 0)
+        {
+            SyncRuntimeSnapshot();
+            NotifyHiddenStateChanged();
+            return true;
         }
 
         bool allOk = true;
@@ -996,7 +1024,7 @@ public sealed class SystemTrayManager : IDisposable
             catch { allOk = false; }
         }
         SyncRuntimeSnapshot();
-        HiddenStateChanged?.Invoke();
+        NotifyHiddenStateChanged();
         return allOk;
     }
 
@@ -1187,7 +1215,7 @@ public sealed class SystemTrayManager : IDisposable
             catch { }
         }
         SyncRuntimeSnapshot();
-        HiddenStateChanged?.Invoke();
+        NotifyHiddenStateChanged();
         return nowReleased;
     }
 
@@ -1240,7 +1268,7 @@ public sealed class SystemTrayManager : IDisposable
 
         try { RestoreEntry(key, entry); } catch { }
         SyncRuntimeSnapshot();
-        HiddenStateChanged?.Invoke();
+        NotifyHiddenStateChanged();
         return true;
     }
 
@@ -1276,12 +1304,12 @@ public sealed class SystemTrayManager : IDisposable
             }
         }
 
-        if (entry != null && NativeMethods.IsWindow(item.OwnerHwnd))
+        if (entry != null && NativeMethods.IsWindow((IntPtr)key.Hwnd))
         {
             try { RehideEntry(key, entry); } catch { }
         }
         SyncRuntimeSnapshot();
-        HiddenStateChanged?.Invoke();
+        NotifyHiddenStateChanged();
         return entry != null;
     }
 

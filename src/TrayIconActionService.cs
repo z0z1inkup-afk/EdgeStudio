@@ -149,7 +149,13 @@ public sealed class TrayIconActionService : IDisposable
             return;
         }
 
+        var prevHookItem = _win11HookItem;
         CleanupWin11Hook();
+        if (prevHookItem != null &&
+            (prevHookItem.OwnerHwnd != item.OwnerHwnd || prevHookItem.UId != item.UId))
+        {
+            SystemTrayManager.RehideSingleIcon(prevHookItem);
+        }
         _win11HookItem = item;
         _win11HookStartTick = Environment.TickCount64;
         _win11SawMenu = false;
@@ -166,7 +172,9 @@ public sealed class TrayIconActionService : IDisposable
         Action? closeFlyout = null)
     {
         var menu = new MenuFlyout();
-        var font = new FontFamily("Microsoft YaHei");
+        FontFamily font = Application.Current.Resources.TryGetValue("AppFontRegular", out object? fontObj) && fontObj is FontFamily appFont
+            ? appFont
+            : new FontFamily("Microsoft YaHei UI");
 
         if (item.IsRunning)
         {
@@ -349,19 +357,25 @@ public sealed class TrayIconActionService : IDisposable
             0, 0,
             NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
 
-        _win11SafetyTimeoutTimer ??= _dispatcher.CreateTimer();
-        _win11SafetyTimeoutTimer.IsRepeating = false;
-        _win11SafetyTimeoutTimer.Interval = TimeSpan.FromSeconds(15);
-        _win11SafetyTimeoutTimer.Tick += (_, _) =>
+        if (_win11SafetyTimeoutTimer == null)
         {
-            if (_win11HookItem != null)
-            {
-                var target = _win11HookItem;
-                CleanupWin11Hook();
-                SystemTrayManager.RehideSingleIcon(target);
-            }
-        };
+            _win11SafetyTimeoutTimer = _dispatcher.CreateTimer();
+            _win11SafetyTimeoutTimer.IsRepeating = false;
+            _win11SafetyTimeoutTimer.Interval = TimeSpan.FromSeconds(15);
+            _win11SafetyTimeoutTimer.Tick += OnWin11SafetyTimeoutTick;
+        }
+        _win11SafetyTimeoutTimer.Stop();
         _win11SafetyTimeoutTimer.Start();
+    }
+
+    private void OnWin11SafetyTimeoutTick(DispatcherQueueTimer sender, object args)
+    {
+        var target = _win11HookItem;
+        if (target != null)
+        {
+            CleanupWin11Hook();
+            SystemTrayManager.RehideSingleIcon(target);
+        }
     }
 
     private void OnWin11WinEvent(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
@@ -393,18 +407,20 @@ public sealed class TrayIconActionService : IDisposable
         _dispatcher.TryEnqueue(() =>
         {
             if (_win11HookItem == null) return;
-            _win11RehideDelayTimer ??= _dispatcher.CreateTimer();
+            if (_win11RehideDelayTimer == null)
+            {
+                _win11RehideDelayTimer = _dispatcher.CreateTimer();
+                _win11RehideDelayTimer.IsRepeating = false;
+                _win11RehideDelayTimer.Tick += OnWin11RehideDelayTick;
+            }
             _win11RehideDelayTimer.Stop();
-            _win11RehideDelayTimer.IsRepeating = false;
             _win11RehideDelayTimer.Interval = TimeSpan.FromMilliseconds(delayMs);
-            _win11RehideDelayTimer.Tick += OnWin11RehideDelayTick;
             _win11RehideDelayTimer.Start();
         });
     }
 
     private void OnWin11RehideDelayTick(DispatcherQueueTimer sender, object args)
     {
-        sender.Tick -= OnWin11RehideDelayTick;
         var target = _win11HookItem;
         CleanupWin11Hook();
         if (target != null)

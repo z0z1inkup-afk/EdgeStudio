@@ -706,12 +706,42 @@ public sealed class UpdateService
         return null;
     }
 
-    private static bool HasRequiredPackageFiles(string dir) =>
-        File.Exists(Path.Combine(dir, "EdgeStudio.exe")) &&
-        File.Exists(Path.Combine(dir, "app", "EdgeStudio.exe")) &&
-        File.Exists(Path.Combine(dir, "app", "resources.pri")) &&
-        File.Exists(Path.Combine(dir, "app", "coreclr.dll")) &&
-        File.Exists(Path.Combine(dir, "app", "Assets", "brand_hero_3d.png"));
+    private static bool HasRequiredPackageFiles(string dir)
+    {
+        if (!File.Exists(Path.Combine(dir, "EdgeStudio.exe")) ||
+            !File.Exists(Path.Combine(dir, "app", "EdgeStudio.exe")) ||
+            !File.Exists(Path.Combine(dir, "app", "resources.pri")) ||
+            !File.Exists(Path.Combine(dir, "app", "coreclr.dll")) ||
+            !File.Exists(Path.Combine(dir, "app", "Assets", "brand_hero_3d.png")))
+        {
+            return false;
+        }
+
+        // 若更新包携带了内嵌字体目录，严格校验双静态 TTF 完整且非空（>1MB），防止损坏包覆盖线上版本
+        string fontsDir = Path.Combine(dir, "app", "Assets", "Fonts");
+        if (Directory.Exists(fontsDir))
+        {
+            string regFont = Path.Combine(fontsDir, "HarmonyOS_Sans_SC_Regular.ttf");
+            string medFont = Path.Combine(fontsDir, "HarmonyOS_Sans_SC_Medium.ttf");
+            if (!File.Exists(regFont) || !File.Exists(medFont))
+                return false;
+
+            try
+            {
+                if (new FileInfo(regFont).Length < 1024 * 1024 ||
+                    new FileInfo(medFont).Length < 1024 * 1024)
+                {
+                    return false;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// 写入 PowerShell 5.1 兼容的原子替换与回滚脚本，并在独立进程中执行更新后自动重启。
@@ -868,6 +898,14 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $appDir "EdgeStudio.exe")) -or
         -not (Test-Path -LiteralPath (Join-Path $appDir "coreclr.dll"))) {
         throw "新版本核心文件复制不完整。"
+    }
+    $srcFontsDir = Join-Path $srcApp "Assets\Fonts"
+    if (Test-Path -LiteralPath $srcFontsDir) {
+        $dstFontsDir = Join-Path $appDir "Assets\Fonts"
+        if (-not (Test-Path -LiteralPath (Join-Path $dstFontsDir "HarmonyOS_Sans_SC_Regular.ttf")) -or
+            -not (Test-Path -LiteralPath (Join-Path $dstFontsDir "HarmonyOS_Sans_SC_Medium.ttf"))) {
+            throw "新版本内置字体文件复制不完整。"
+        }
     }
 
     Copy-Item -LiteralPath $srcLauncher -Destination $launcher -Force

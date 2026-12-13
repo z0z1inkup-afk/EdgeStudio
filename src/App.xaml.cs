@@ -45,6 +45,9 @@ public partial class App : Application
     private string _activeMediaProcessName = string.Empty;
     private string _activeMediaExePath = string.Empty;
     private long _mediaLeaveSinceTick;
+    private bool _lyricConsumerStateInitialized;
+    private bool _lastLyricMiniPlayerVisible;
+    private bool _lastLyricDesktopLyricsEnabled;
     public bool IsModalDialogOpen { get; set; }
 
     public AppConfig Config => _config;
@@ -181,6 +184,15 @@ public partial class App : Application
         {
             ShowMainWindow();
         }
+
+        _ = GdiFontProvider.WarmupAsync(() => _dispatcher.TryEnqueue(() =>
+        {
+            if (IsExiting) return;
+            _controller?.InvalidateBookmarkRenderCaches();
+            _notificationOverlay?.InvalidateAllSurfaces();
+            _mediaMiniPlayerOverlay?.InvalidateRenderCache();
+            _desktopLyricOverlay?.InvalidateRenderCache();
+        }));
 
         _ = InitializeUpdateWorkflowAsync();
     }
@@ -916,6 +928,7 @@ public partial class App : Application
         _notificationWatcher = null;
         try { _notificationOverlay?.Dispose(); } catch { }
         _notificationOverlay = null;
+        try { GdiFontProvider.Shutdown(); } catch { }
 
         if (_trayFlyout != null)
         {
@@ -1014,7 +1027,7 @@ public partial class App : Application
             _mediaHoverCandidateHwnd = IntPtr.Zero;
             _mediaHoverCandidateSinceTick = 0;
             HideMediaMiniPlayer(animated: false);
-            _lyricProviderService.SetConsumerState(false, _config.Bookmark.EnableDesktopLyrics && !suppressed);
+            SyncLyricConsumerState(false, _config.Bookmark.EnableDesktopLyrics && !suppressed);
             return;
         }
 
@@ -1061,9 +1074,25 @@ public partial class App : Application
             }
         }
 
-        _lyricProviderService.SetConsumerState(
+        SyncLyricConsumerState(
             _mediaMiniPlayerOverlay?.IsVisible ?? false,
             _config.Bookmark.EnableDesktopLyrics && !suppressed);
+    }
+
+    private void SyncLyricConsumerState(bool miniPlayerVisible, bool desktopLyricsEnabled)
+    {
+        if (_lyricProviderService == null) return;
+        if (_lyricConsumerStateInitialized &&
+            _lastLyricMiniPlayerVisible == miniPlayerVisible &&
+            _lastLyricDesktopLyricsEnabled == desktopLyricsEnabled)
+        {
+            return;
+        }
+
+        _lyricConsumerStateInitialized = true;
+        _lastLyricMiniPlayerVisible = miniPlayerVisible;
+        _lastLyricDesktopLyricsEnabled = desktopLyricsEnabled;
+        _lyricProviderService.SetConsumerState(miniPlayerVisible, desktopLyricsEnabled);
     }
 
     private void ShowMediaMiniPlayer(BookmarkHoverSnapshot hov, MediaTrackSnapshot snap)
@@ -1108,7 +1137,7 @@ public partial class App : Application
         _activeMediaExePath = hov.ExePath;
         _mediaLeaveSinceTick = 0;
 
-        _lyricProviderService?.SetConsumerState(true, _config.Bookmark.EnableDesktopLyrics);
+        SyncLyricConsumerState(true, _config.Bookmark.EnableDesktopLyrics);
         _lyricProviderService?.UpdatePlaybackSnapshot(snap);
         _mediaMiniPlayerOverlay.UpdateState(
             snap,
@@ -1129,7 +1158,7 @@ public partial class App : Application
             _mediaMiniPlayerOverlay?.HideFlyoutAnimated();
         else
             _mediaMiniPlayerOverlay?.HideImmediate();
-        _lyricProviderService?.SetConsumerState(false, _config.Bookmark.EnableDesktopLyrics);
+        SyncLyricConsumerState(false, _config.Bookmark.EnableDesktopLyrics);
     }
 
     private void SyncMediaAndLyricsState()

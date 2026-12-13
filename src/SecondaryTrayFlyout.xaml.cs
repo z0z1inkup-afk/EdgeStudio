@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using SteamEdgeHide.UIEffects;
 using Windows.Graphics;
 using Windows.Graphics.Imaging;
 using Windows.Security.Cryptography;
@@ -43,7 +44,8 @@ public sealed partial class SecondaryTrayFlyout : Window
     private long _lastDeactivatedTick;
     private NativeMethods.POINT _lastAnchorPt;
     private NativeMethods.RECT? _lastAnchorRect;
-    private int _currentDipWidth = 252;
+    private int _currentDipWidth = 264;
+    private string _lastIconGridSignature = string.Empty;
 
     private static readonly SolidColorBrush s_emeraldDot = new(Color.FromArgb(255, 16, 185, 129));
     private static readonly SolidColorBrush s_amberDot = new(Color.FromArgb(255, 245, 158, 11));
@@ -79,8 +81,9 @@ public sealed partial class SecondaryTrayFlyout : Window
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
 
         WireGhostButton(BtnReleaseAll, [IconReleasePath, IconReclaimPath], TxtReleaseAll, isReleaseToggle: true);
-        WireGhostButton(BtnManage, [IconManagePath], TxtManage, isReleaseToggle: false);
-        WireGhostButton(BtnMain, [IconMainPath], TxtMain, isReleaseToggle: false);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnReleaseAll, hoverScale: 1.0f, pressScale: 0.96f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnManage, hoverScale: 1.0f, pressScale: 0.96f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnMain, hoverScale: 1.0f, pressScale: 0.96f, ownerWindow: this);
 
         ApplyWindowChromeAdaptation();
         ApplyCurrentTheme();
@@ -113,6 +116,7 @@ public sealed partial class SecondaryTrayFlyout : Window
             customizeTitleBar: false);
         ApplyWindowChromeAdaptation();
         RefreshAllGhostButtonsVisual();
+        _lastIconGridSignature = string.Empty;
         if (_appWindow.IsVisible)
         {
             RefreshView();
@@ -174,6 +178,11 @@ public sealed partial class SecondaryTrayFlyout : Window
             state.IsPressed = false;
             UpdateGhostButtonVisual(state);
         };
+        button.PointerCaptureLost += (_, _) =>
+        {
+            state.IsPressed = false;
+            UpdateGhostButtonVisual(state);
+        };
 
         UpdateGhostButtonVisual(state);
     }
@@ -218,6 +227,8 @@ public sealed partial class SecondaryTrayFlyout : Window
         state.Button.Background = bg;
         state.Button.BorderBrush = border;
         state.Label.Foreground = fg;
+        state.Label.FontFamily = activeRelease ? SettingsUiKit.FontMedium : SettingsUiKit.FontRegular;
+        state.Label.FontWeight = FontWeights.Normal;
         foreach (var icon in state.Icons)
         {
             icon.Stroke = fg;
@@ -243,7 +254,7 @@ public sealed partial class SecondaryTrayFlyout : Window
             Activate();
         }
 
-        PositionNearAnchor(_lastAnchorPt, _lastAnchorRect);
+        bool fromBottom = PositionNearAnchor(_lastAnchorPt, _lastAnchorRect);
         _appWindow.Show();
         NativeMethods.SetWindowPos(
             _hwnd,
@@ -252,6 +263,12 @@ public sealed partial class SecondaryTrayFlyout : Window
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_SHOWWINDOW);
         NativeMethods.SetForegroundWindow(_hwnd);
         _outsideClickTimer.Start();
+
+        InteractionMotionHelper.AnimateFlyoutEntrance(RootBorder, fromBottom: fromBottom);
+        if (IconGrid.Children.Count > 0)
+        {
+            InteractionMotionHelper.AnimateStaggeredItems(IconGrid.Children, maxItems: 8, stepMs: 18);
+        }
 
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -265,6 +282,15 @@ public sealed partial class SecondaryTrayFlyout : Window
     public void HideFlyout()
     {
         _outsideClickTimer.Stop();
+        InteractionMotionHelper.ResetTactileState(BtnReleaseAll);
+        InteractionMotionHelper.ResetTactileState(BtnManage);
+        InteractionMotionHelper.ResetTactileState(BtnMain);
+        foreach (var state in _ghostButtons)
+        {
+            state.IsHovered = false;
+            state.IsPressed = false;
+            UpdateGhostButtonVisual(state);
+        }
         if (_appWindow.IsVisible)
         {
             _appWindow.Hide();
@@ -373,8 +399,16 @@ public sealed partial class SecondaryTrayFlyout : Window
         RefreshAllGhostButtonsVisual();
 
         int cols = items.Count > 12 ? 5 : 4;
-        _currentDipWidth = cols == 5 ? 264 : (missingCount > 0 ? 260 : 252);
+        _currentDipWidth = cols == 5 ? 276 : (missingCount > 0 ? 272 : 264);
         RootBorder.Width = _currentDipWidth;
+
+        string signature = BuildIconGridSignature(items, cols);
+        if (string.Equals(_lastIconGridSignature, signature, StringComparison.Ordinal) &&
+            IconGrid.Children.Count > 0)
+        {
+            return;
+        }
+        _lastIconGridSignature = signature;
 
         IconGrid.Children.Clear();
         IconGrid.ColumnDefinitions.Clear();
@@ -396,7 +430,7 @@ public sealed partial class SecondaryTrayFlyout : Window
             var emptyTb = new TextBlock
             {
                 Text = "暂无已收纳图标",
-                FontFamily = new FontFamily("Microsoft YaHei"),
+                FontFamily = SettingsUiKit.FontRegular,
                 Language = "zh-CN",
                 FontSize = 11.5,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -417,19 +451,41 @@ public sealed partial class SecondaryTrayFlyout : Window
         }
     }
 
-    private Border BuildIconSlot(SecondaryTrayItem item)
+    private static string BuildIconGridSignature(IReadOnlyList<SecondaryTrayItem> items, int cols)
     {
-        var card = new Border
+        var sb = new System.Text.StringBuilder(160);
+        sb.Append(cols).Append('|').Append(items.Count).Append('|');
+        for (int i = 0; i < items.Count; i++)
+        {
+            var it = items[i];
+            sb.Append(it.ProcessName)
+              .Append(':')
+              .Append(it.DisplayName)
+              .Append(':')
+              .Append(it.Tooltip)
+              .Append(':')
+              .Append(it.IsRunning ? '1' : '0')
+              .Append(it.IsTemporarilyReleased ? 'R' : 'H')
+              .Append(it.IconBgra?.Length ?? 0)
+              .Append(';');
+        }
+        return sb.ToString();
+    }
+
+    private InteractiveBorder BuildIconSlot(SecondaryTrayItem item)
+    {
+        var card = new InteractiveBorder
         {
             Width = 36,
             Height = 36,
             CornerRadius = new CornerRadius(8),
             Background = s_transparentBrush,
+            BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(100) },
             BorderThickness = new Thickness(1),
             BorderBrush = s_transparentBrush
         };
 
-        var root = new Grid { Width = 34, Height = 34 };
+        var root = new Grid { Width = 34, Height = 34, IsHitTestVisible = false };
         FrameworkElement iconVisual;
 
         if (item.IconBgra != null && item.IconWidth > 0 && item.IconHeight > 0)
@@ -440,7 +496,8 @@ public sealed partial class SecondaryTrayFlyout : Window
                 Height = 20,
                 Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
             };
             _ = AssignIconAsync(img, item);
             iconVisual = img;
@@ -456,15 +513,17 @@ public sealed partial class SecondaryTrayFlyout : Window
                 Background = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
                 Child = new TextBlock
                 {
                     Text = letter,
-                    FontFamily = new FontFamily("Microsoft YaHei"),
+                    FontFamily = SettingsUiKit.FontMedium,
                     Language = "zh-CN",
                     FontSize = 11,
-                    FontWeight = FontWeights.Bold,
+                    FontWeight = FontWeights.Normal,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false,
                     Foreground = ThemeManager.GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255))
                 }
             };
@@ -486,11 +545,13 @@ public sealed partial class SecondaryTrayFlyout : Window
                 Background = !item.IsRunning ? s_amberDot : s_emeraldDot,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, 3, 3)
+                Margin = new Thickness(0, 0, 3, 3),
+                IsHitTestVisible = false
             });
         }
 
         card.Child = root;
+        InteractionMotionHelper.AttachTactilePressFeedback(card, hoverScale: 1.0f, pressScale: 0.95f, ownerWindow: this);
 
         string tip;
         if (!item.IsRunning)
@@ -557,6 +618,19 @@ public sealed partial class SecondaryTrayFlyout : Window
                 iconVisual.Opacity = 0.42;
             }
         };
+        card.PointerCaptureLost += (_, _) =>
+        {
+            if (hovered)
+            {
+                card.Background = ThemeManager.GetBrush("SecondaryTraySlotHoverBgBrush", Color.FromArgb(0x12, 15, 23, 42));
+                card.BorderBrush = ThemeManager.GetBrush("SecondaryTraySlotHoverBorderBrush", Color.FromArgb(0x14, 15, 23, 42));
+            }
+            else
+            {
+                card.Background = s_transparentBrush;
+                card.BorderBrush = s_transparentBrush;
+            }
+        };
         card.PointerPressed += (_, e) =>
         {
             e.Handled = true;
@@ -609,7 +683,7 @@ public sealed partial class SecondaryTrayFlyout : Window
         catch { }
     }
 
-    private void PositionNearAnchor(NativeMethods.POINT pt, NativeMethods.RECT? anchorRect)
+    private bool PositionNearAnchor(NativeMethods.POINT pt, NativeMethods.RECT? anchorRect)
     {
         uint dpi = NativeMethods.GetDpiForWindow(_hwnd);
         double scale = dpi > 0 ? dpi / 96.0 : 1.0;
@@ -639,7 +713,7 @@ public sealed partial class SecondaryTrayFlyout : Window
         if (areaInfo == null)
         {
             _appWindow.Resize(new SizeInt32(physW, physH));
-            return;
+            return true;
         }
 
         var (work, mon) = areaInfo.Value;
@@ -648,12 +722,14 @@ public sealed partial class SecondaryTrayFlyout : Window
         int x = refPt.X - physW / 2;
         x = Math.Clamp(x, work.Left + gap, Math.Max(work.Left + gap, work.Right - physW - gap));
 
-        int y = refPt.Y >= mon.Top + mon.Height / 2
+        bool fromBottom = refPt.Y >= mon.Top + mon.Height / 2;
+        int y = fromBottom
             ? work.Bottom - physH - gap
             : work.Top + gap;
         y = Math.Clamp(y, work.Top + gap, Math.Max(work.Top + gap, work.Bottom - physH - gap));
 
         _appWindow.MoveAndResize(new RectInt32(x, y, physW, physH));
+        return fromBottom;
     }
 
     private void OnReleaseAllClick(object sender, RoutedEventArgs e)

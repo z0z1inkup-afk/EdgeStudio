@@ -2,7 +2,7 @@
     x:Class="SteamEdgeHide.RuleEditDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    FontFamily="{StaticResource EditorialFontFamily}"
+    FontFamily="{StaticResource AppFontRegular}"
     Background="{StaticResource ModalGlassBrush}"
     BorderBrush="{StaticResource HairlineBorderBrush}"
     BorderThickness="1"
@@ -15,7 +15,7 @@
     PrimaryButtonClick="OnPrimarySaveClick"
     Language="zh-CN">
 
-    <StackPanel Width="720" Spacing="14">
+    <StackPanel x:Name="DialogRootPanel" Spacing="12">
         <!-- Header: Title + Segmented Tab Bar + Optional Remove Button -->
         <StackPanel Spacing="10">
             <Grid ColumnSpacing="12">
@@ -29,16 +29,17 @@
                     <TextBlock
                         x:Name="TxtTitle"
                         Text="软件配置"
-                        FontFamily="{StaticResource EditorialFontFamily}"
+                        FontFamily="{StaticResource AppFontMedium}"
                         FontSize="18"
-                        FontWeight="Bold"
+                        FontWeight="Normal"
                         TextTrimming="CharacterEllipsis"
                         Foreground="{StaticResource InkPrimaryBrush}" />
                     <TextBlock
                         x:Name="TxtSubtitle"
                         Text="配置独立贴边规则、窗口过滤与书签外观"
-                        FontFamily="{StaticResource EditorialFontFamily}"
+                        FontFamily="{StaticResource AppFontRegular}"
                         FontSize="12"
+                        TextTrimming="CharacterEllipsis"
                         Foreground="{StaticResource InkMutedBrush}" />
                 </StackPanel>
 
@@ -63,7 +64,7 @@
 
         <!-- Body Host -->
         <Grid>
-            <!-- Tab 1: 常规与贴边 (默认零滚动，展开高级选项时支持平滑滚动) -->
+            <!-- Tab 1: 常规与贴边 (响应式高度钳制，展开高级选项时平滑滚动) -->
             <ScrollViewer
                 x:Name="TabGeneral"
                 MaxHeight="456"
@@ -81,8 +82,9 @@
                     <StackPanel Spacing="12">
                         <TextBlock
                             Text="基础信息与贴边"
+                            FontFamily="{StaticResource AppFontMedium}"
                             FontSize="14"
-                            FontWeight="Bold"
+                            FontWeight="Normal"
                             Foreground="{StaticResource InkPrimaryBrush}" />
 
                         <Grid ColumnSpacing="12">
@@ -123,8 +125,9 @@
                     <StackPanel Spacing="10">
                         <TextBlock
                             Text="窗口行为与尺寸记忆"
+                            FontFamily="{StaticResource AppFontMedium}"
                             FontSize="14"
-                            FontWeight="Bold"
+                            FontWeight="Normal"
                             Foreground="{StaticResource InkPrimaryBrush}" />
 
                         <Grid ColumnSpacing="24" RowSpacing="10">
@@ -190,11 +193,11 @@
                                 <Button
                                     Grid.Column="1"
                                     Content="清零"
-                                    Style="{StaticResource RowActionButtonStyle}"
-                                    Height="26"
-                                    Padding="9,0"
+                                    Style="{StaticResource SubtleGhostButtonStyle}"
+                                    Height="28"
+                                    Padding="8,0"
                                     CornerRadius="8"
-                                    FontSize="11"
+                                    FontSize="11.5"
                                     VerticalAlignment="Center"
                                     Click="OnClearSizeClick" />
                                 <ToggleSwitch x:Name="TglRememberSize" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="OnRememberSizeToggled" />
@@ -307,38 +310,46 @@
             </StackPanel>
             </ScrollViewer>
 
-            <!-- Tab 2: 书签外观 (独立启用策略 + 双栏左控右览) -->
-            <StackPanel x:Name="TabBookmark" Spacing="8" Visibility="Collapsed">
-                <Border
-                    Background="{StaticResource SubtleSurfaceBrush}"
-                    BorderBrush="{StaticResource HairlineBorderBrush}"
-                    BorderThickness="1"
-                    CornerRadius="12"
-                    Padding="14,8">
-                    <Grid ColumnSpacing="16">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+            <!-- Tab 2: 书签外观 (响应式 ScrollViewer 防高 DPI 裁切 + 双栏左控右览) -->
+            <ScrollViewer
+                x:Name="TabBookmarkScroll"
+                MaxHeight="456"
+                VerticalScrollBarVisibility="Auto"
+                HorizontalScrollBarVisibility="Disabled"
+                Padding="0,0,6,0"
+                Visibility="Collapsed">
+                <StackPanel x:Name="TabBookmark" Spacing="8" Padding="0,0,2,4">
+                    <Border
+                        Background="{StaticResource SubtleSurfaceBrush}"
+                        BorderBrush="{StaticResource HairlineBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="14,8">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="独立自定义书签外观" FontSize="13" FontWeight="Bold" Foreground="{StaticResource InkPrimaryBrush}" />
-                            <TextBlock Text="边缘书签默认始终启用，开启右侧开关可为本软件单独配置形态与配色" FontSize="11.5" Foreground="{StaticResource InkMutedBrush}" />
-                        </StackPanel>
+                            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="独立自定义书签外观" FontFamily="{StaticResource AppFontMedium}" FontSize="13" FontWeight="Normal" Foreground="{StaticResource InkPrimaryBrush}" />
+                                <TextBlock Text="边缘书签默认始终启用，开启右侧开关可为本软件单独配置形态与配色" FontSize="11.5" TextWrapping="Wrap" Foreground="{StaticResource InkMutedBrush}" />
+                            </StackPanel>
 
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                            <ToggleSwitch
-                                x:Name="TglUseCustomBookmarkStyle"
-                                OnContent=""
-                                OffContent=""
-                                MinWidth="0"
-                                Toggled="OnCustomBookmarkStyleToggled" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <ToggleSwitch
+                                    x:Name="TglUseCustomBookmarkStyle"
+                                    OnContent=""
+                                    OffContent=""
+                                    MinWidth="0"
+                                    Toggled="OnCustomBookmarkStyleToggled" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
 
-                <Grid x:Name="BookmarkStyleEditorHost" />
-            </StackPanel>
+                    <Grid x:Name="BookmarkStyleEditorHost" />
+                </StackPanel>
+            </ScrollViewer>
         </Grid>
 
         <TextBlock

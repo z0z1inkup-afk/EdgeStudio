@@ -4,6 +4,29 @@
 
 ---
 
+## [v3.6.0] - 2026-12-13
+
+### ✨ 全栈字体与视觉体系升级
+- **内置 `HarmonyOS Sans SC` 双管线字体系统**（新增 `src/GdiFontProvider.cs`、`src/Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf`、`HarmonyOS_Sans_SC_Medium.ttf`、`LICENSE_HarmonyOS_Sans.txt`；修改 `src/App.xaml`、`src/EdgeStudio.csproj`、`src/App.xaml.cs`）
+  - WinUI 3 与纯 Flat GDI+ 浮窗统一采用静态 Regular/Medium 字重（零伪粗体、后台异步预热、128 项字体缓存、`Microsoft YaHei UI` 安全回退，完整保留 `SymbolThemeFontFamily` 与 `FontIcon` 图标字形）。
+- **三层按钮层级、零悬停抖动与 4px/8px 跨 DPI 布局收口**（新增 `src/UIEffects/InteractionMotionHelper.cs`；修改 `src/App.xaml`、`src/ThemeManager.cs`、`src/UIEffects/Md3SurfaceHelper.cs`、`src/UIEffects/SettingsUiKit.cs` 及全部弹窗与托盘浮窗）
+  - 落地 13 套显式 `ControlTemplate` + `100ms BrushTransition` 防闪烁按钮样式，移除按钮外层位移消除边缘悬停抖动；
+  - 引入中心点弹簧按压反馈并遵循系统 `UISettings.AnimationsEnabled`（Win10 19041+ 安全守卫）；优化 `TrayFlyoutWindow`（Win11 `DWMWCP_ROUND`、344px 零滚动、增量微舱刷新）与全弹窗自适应高度滚动。
+
+### 🐛 核心稳定性加固（7 项 P0 + 多项 P1/P2 修复）
+- **修复 7 项 P0 窗口状态与并发隐患**（`src/EdgeHideController.cs`、`src/WindowRestoreHelper.cs`、`src/RuntimeStateStore.cs`、`src/Launcher/Launcher.cs`、`src/NativeMethods.cs`、`src/MessageNotificationWatcher.cs`）
+  - 修复透明隐藏态点击穿透绕过、多屏移出屏外误覆盖 `LastMonitorHandle`、QQ 屏外活跃隐藏态拖拽误唤醒、`PinnedCompare` 屏外看门狗脏矩形、`OnTick` 跨线程/COM 重入 `Collection was modified`、`Win+D`/最小化状态撕裂及 `MessageNotificationWatcher.Dispose` 竞态 `ObjectDisposedException`。
+- **加固托盘枚举、置前与还原链路**（`src/SystemTrayManager.cs`、`src/Win11TrayEnumerator.cs`、`src/NativeTrayIcon.cs`、`src/TrayIconActionService.cs`）
+  - 修复 Win11 定时器委托泄漏与旧图标补隐、将 2s UIA 探测移出 UI 线程、优化窗口置前 `HWND_TOP` 与异步重绘及 `EdgeBump`/`PinBorder` 空闲退避，严格保持看门狗三文件 C# 5.0 零警告兼容。
+
+### ⚡ 渲染性能与工程脚手架优化
+- **GDI+ 浮窗渲染与空闲零开销重构**（`src/EdgeBookmarkManager.cs`、`src/BookmarkRenderers.cs`、`src/MediaMiniPlayerOverlay.cs`、`src/NotificationToastOverlay.cs`、`src/DesktopLyricOverlay.cs`、`src/PinnedBorderOverlayManager.cs`、`src/UIEffects/PoissonParticleCanvas.cs`）
+  - 全部 5 类 GDI+ 浮窗接入 `GdiFontProvider`、可复用离屏 DIB 缓冲与 `ArrayPool<int>`（消除 4K 下 LOH 大对象分配）、临界阻尼弹簧显示坐标，并彻底消除通知/音量 HUD/书签/粒子画布的空闲 60Hz 空转定时器。
+- **后台服务与工程脚本升级**（`src/LyricProviderService.cs`、`src/AppConfig.cs`、`src/AppIconColorExtractor.cs`、`src/build.ps1`、`src/package.ps1`、`src/sync-version.ps1`）
+  - 修复歌词拉取短间隔取消/重试风暴，引入 `AppConfig` 原子 `.tmp` 替换写盘与 `--config` 隔离保护，为应用图标取色器增加 LRU 与 20s 负缓存；升级 `build.ps1`（支持 `-OutputRoot` / `-SkipStopRunning`）、`package.ps1`（自动校验内嵌字体与授权协议并剥离 `.xml`）及 `sync-version.ps1`。
+
+---
+
 ## [v3.5.2] - 2026-12-13
 
 ### ✨ 核心特性与体验升级

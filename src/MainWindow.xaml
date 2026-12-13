@@ -32,16 +32,14 @@
                 <Button
                     x:Name="BtnCheckUpdate"
                     Grid.Column="1"
-                    Style="{StaticResource RowActionButtonStyle}"
-                    Background="{StaticResource CardSurfaceBrush}"
-                    Height="26"
-                    Padding="9,0"
+                    Style="{StaticResource SubtleGhostButtonStyle}"
+                    Height="28"
+                    Padding="10,0"
                     CornerRadius="8"
-                    Margin="0,5,0,0"
-                    VerticalAlignment="Top"
+                    VerticalAlignment="Center"
                     ToolTipService.ToolTip="检查更新"
                     Click="OnCheckUpdateClick">
-                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsHitTestVisible="False">
                         <Border
                             x:Name="UpdateBadgeDot"
                             Width="6"
@@ -51,22 +49,20 @@
                             Visibility="Collapsed"
                             VerticalAlignment="Center" />
                         <FontIcon Glyph="&#xE895;" FontSize="11" Foreground="{StaticResource InkMutedBrush}" />
-                        <TextBlock x:Name="TxtUpdateBtnLabel" Text="" FontSize="11" Foreground="{StaticResource InkSecondaryBrush}" />
+                        <TextBlock x:Name="TxtUpdateBtnLabel" Text="" FontSize="11.5" Foreground="{StaticResource InkSecondaryBrush}" />
                     </StackPanel>
                 </Button>
                 <Button
                     x:Name="BtnOpenPersonalization"
                     Grid.Column="2"
-                    Style="{StaticResource RowActionButtonStyle}"
-                    Background="{StaticResource CardSurfaceBrush}"
-                    Height="26"
-                    Padding="9,0"
+                    Style="{StaticResource SubtleGhostButtonStyle}"
+                    Height="28"
+                    Padding="8,0"
                     CornerRadius="8"
-                    Margin="0,5,0,0"
-                    VerticalAlignment="Top"
+                    VerticalAlignment="Center"
                     ToolTipService.ToolTip="个性化与主题设置"
                     Click="OnOpenPersonalizationClick">
-                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsHitTestVisible="False">
                         <FontIcon Glyph="&#xE790;" FontSize="12" Foreground="{StaticResource InkSecondaryBrush}" />
                         <Border
                             x:Name="PersonalizationAccentDot"
@@ -78,25 +74,24 @@
                     </StackPanel>
                 </Button>
                 <Button
+                    x:Name="BtnOpenGuide"
                     Grid.Column="3"
-                    Style="{StaticResource RowActionButtonStyle}"
-                    Background="{StaticResource CardSurfaceBrush}"
-                    Height="26"
+                    Style="{StaticResource SubtleGhostButtonStyle}"
+                    Height="28"
                     Padding="10,0"
                     CornerRadius="8"
-                    Margin="0,5,0,0"
-                    VerticalAlignment="Top"
+                    VerticalAlignment="Center"
                     ToolTipService.ToolTip="查看使用教程、作者信息与免费声明"
                     Click="OnOpenGuideClick">
-                    <StackPanel Orientation="Horizontal" Spacing="5">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsHitTestVisible="False">
                         <FontIcon Glyph="&#xE946;" FontSize="11" Foreground="{StaticResource InkMutedBrush}" />
-                        <TextBlock Text="教程与关于" FontSize="11" Foreground="{StaticResource InkSecondaryBrush}" />
+                        <TextBlock Text="教程与关于" FontSize="11.5" Foreground="{StaticResource InkSecondaryBrush}" />
                     </StackPanel>
                 </Button>
             </Grid>
 
-            <!-- Main Responsive Asymmetric Canvas (Top=42px via TitleBar, Bottom=42px via Padding => 1:1 symmetric) -->
-            <Grid Grid.Row="1" Padding="36,0,36,42" ColumnSpacing="26">
+            <!-- Main Responsive Asymmetric Canvas (4px/8px Grid) -->
+            <Grid Grid.Row="1" Padding="36,0,36,40" ColumnSpacing="24">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="39*" MinWidth="356" MaxWidth="490" />
                     <ColumnDefinition Width="61*" MinWidth="500" />
@@ -157,14 +152,14 @@
                                 <StackPanel Spacing="2" VerticalAlignment="Center">
                                     <TextBlock
                                         Text="EDGE STUDIO"
-                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                        FontFamily="{StaticResource AppFontMedium}"
                                         FontSize="14"
-                                        FontWeight="Bold"
+                                        FontWeight="Normal"
                                         CharacterSpacing="70"
                                         Foreground="{StaticResource InkPrimaryBrush}" />
                                     <TextBlock
                                         Text="WINDOW WORKSPACE"
-                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                        FontFamily="{StaticResource AppFontRegular}"
                                         FontSize="9.5"
                                         FontWeight="Normal"
                                         CharacterSpacing="90"
@@ -194,7 +189,7 @@
                         x:Name="LeftControlCard"
                         Grid.Row="1">
 
-                        <Grid RowSpacing="16" Padding="24,22">
+                        <Grid RowSpacing="16" Padding="24,20">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
@@ -205,13 +200,13 @@
                                 <StackPanel Spacing="4">
                                     <TextBlock
                                         Text="全局偏好与控制"
-                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                        FontFamily="{StaticResource AppFontMedium}"
                                         FontSize="16"
-                                        FontWeight="Bold"
+                                        FontWeight="Normal"
                                         Foreground="{StaticResource InkPrimaryBrush}" />
                                     <TextBlock
                                         Text="与任务栏托盘菜单实时双向同步"
-                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                        FontFamily="{StaticResource AppFontRegular}"
                                         FontSize="12"
                                         LineHeight="18"
                                         Foreground="{StaticResource InkMutedBrush}" />
@@ -219,24 +214,24 @@
                                 <Border Height="1" Background="{StaticResource SoftDividerBrush}" />
                             </StackPanel>
 
-                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,2,10,2">
+                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,2,8,2">
                                 <StackPanel x:Name="PreferencesStack" Spacing="12">
                                     <!-- Category 01: Interactions -->
-                                    <StackPanel Spacing="6">
+                                    <StackPanel Spacing="4">
                                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="2,0,0,2">
                                             <Border Width="22" Height="22" CornerRadius="6" Background="{StaticResource SectionBadgeBgBrush}">
                                                 <FontIcon Glyph="&#xE8B0;" FontSize="11" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Border>
                                             <TextBlock
                                                 Text="01 · 交互方式"
-                                                FontFamily="{StaticResource EditorialFontFamily}"
+                                                FontFamily="{StaticResource AppFontMedium}"
                                                 FontSize="11.5"
-                                                FontWeight="Bold"
+                                                FontWeight="Normal"
                                                 Foreground="{StaticResource InkSecondaryBrush}"
                                                 VerticalAlignment="Center" />
                                             <TextBlock
                                                 Text="INTERACTIONS"
-                                                FontFamily="{StaticResource EditorialFontFamily}"
+                                                FontFamily="{StaticResource AppFontRegular}"
                                                 FontSize="9.5"
                                                 CharacterSpacing="70"
                                                 Foreground="{StaticResource InkSubtleBrush}"
@@ -246,9 +241,11 @@
                                         <ui:InteractiveNavRowButton
                                             x:Name="PrefRowEdgeBookmark"
                                             Style="{StaticResource PrefNavRowButtonStyle}"
+                                            Padding="8,8"
+                                            MinHeight="48"
                                             ToolTipService.ToolTip="定制边缘书签形态、配色、内容与触发方式"
                                             Click="OnOpenEdgeBookmarkSettingsClick">
-                                            <Grid ColumnSpacing="8">
+                                            <Grid ColumnSpacing="8" IsHitTestVisible="False">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
@@ -256,14 +253,14 @@
                                                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
                                                     <TextBlock
                                                         Text="书签设置"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontMedium}"
                                                         FontSize="13"
-                                                        FontWeight="Bold"
+                                                        FontWeight="Normal"
                                                         Foreground="{StaticResource InkPrimaryBrush}" />
                                                     <TextBlock
                                                         x:Name="TxtEdgeBookmarkHint"
                                                         Text="点击直出 · 失焦自动藏回"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontRegular}"
                                                         FontSize="11"
                                                         LineHeight="16"
                                                         TextWrapping="Wrap"
@@ -275,7 +272,7 @@
                                                     <TextBlock
                                                         x:Name="TxtEdgeBookmarkStatus"
                                                         Text="紧凑底座"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontRegular}"
                                                         FontSize="12"
                                                         Foreground="{StaticResource InkSecondaryBrush}"
                                                         VerticalAlignment="Center" />
@@ -289,9 +286,11 @@
                                         <ui:InteractiveNavRowButton
                                             x:Name="PrefRowDesktopDbl"
                                             Style="{StaticResource PrefNavRowButtonStyle}"
+                                            Padding="8,8"
+                                            MinHeight="48"
                                             ToolTipService.ToolTip="开启或关闭桌面双击控制，并配置触发动作与目标软件"
                                             Click="OnOpenDesktopDblSettingsClick">
-                                            <Grid ColumnSpacing="8">
+                                            <Grid ColumnSpacing="8" IsHitTestVisible="False">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
@@ -299,14 +298,14 @@
                                                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
                                                     <TextBlock
                                                         Text="桌面双击控制"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontMedium}"
                                                         FontSize="13"
-                                                        FontWeight="Bold"
+                                                        FontWeight="Normal"
                                                         Foreground="{StaticResource InkPrimaryBrush}" />
                                                     <TextBlock
                                                         x:Name="TxtDesktopDblHint"
                                                         Text="双击空白处唤出/收起全部"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontRegular}"
                                                         FontSize="11"
                                                         LineHeight="16"
                                                         TextWrapping="Wrap"
@@ -318,7 +317,7 @@
                                                     <TextBlock
                                                         x:Name="TxtDesktopDblStatus"
                                                         Text="已关闭"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontRegular}"
                                                         FontSize="12"
                                                         Foreground="{StaticResource InkMutedBrush}"
                                                         VerticalAlignment="Center" />
@@ -333,21 +332,21 @@
                                     <Border Height="1" Background="{StaticResource SoftDividerBrush}" />
 
                                     <!-- Category 02: Display & Appearance -->
-                                    <StackPanel Spacing="6">
+                                    <StackPanel Spacing="4">
                                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="2,0,0,2">
                                             <Border Width="22" Height="22" CornerRadius="6" Background="{StaticResource SectionBadgeBgBrush}">
                                                 <FontIcon Glyph="&#xE7F4;" FontSize="11" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Border>
                                             <TextBlock
                                                 Text="02 · 显示与外观"
-                                                FontFamily="{StaticResource EditorialFontFamily}"
+                                                FontFamily="{StaticResource AppFontMedium}"
                                                 FontSize="11.5"
-                                                FontWeight="Bold"
+                                                FontWeight="Normal"
                                                 Foreground="{StaticResource InkSecondaryBrush}"
                                                 VerticalAlignment="Center" />
                                             <TextBlock
                                                 Text="DISPLAY"
-                                                FontFamily="{StaticResource EditorialFontFamily}"
+                                                FontFamily="{StaticResource AppFontRegular}"
                                                 FontSize="9.5"
                                                 CharacterSpacing="70"
                                                 Foreground="{StaticResource InkSubtleBrush}"
@@ -357,9 +356,11 @@
                                         <ui:InteractiveNavRowButton
                                             x:Name="PrefRowPinBorder"
                                             Style="{StaticResource PrefNavRowButtonStyle}"
+                                            Padding="8,8"
+                                            MinHeight="48"
                                             ToolTipService.ToolTip="开启或关闭置顶高亮描边，并自定义颜色、粗细、圆角与透明度"
                                             Click="OnOpenPinBorderSettingsClick">
-                                            <Grid ColumnSpacing="8">
+                                            <Grid ColumnSpacing="8" IsHitTestVisible="False">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
@@ -367,14 +368,14 @@
                                                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
                                                     <TextBlock
                                                         Text="置顶窗口高亮"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontMedium}"
                                                         FontSize="13"
-                                                        FontWeight="Bold"
+                                                        FontWeight="Normal"
                                                         Foreground="{StaticResource InkPrimaryBrush}" />
                                                     <TextBlock
                                                         x:Name="TxtPinBorderHint"
                                                         Text="粗细 3px · 圆角 4px"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontRegular}"
                                                         FontSize="11"
                                                         LineHeight="16"
                                                         TextWrapping="Wrap"
@@ -393,7 +394,7 @@
                                                     <TextBlock
                                                         x:Name="TxtPinBorderStatus"
                                                         Text="3px"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontRegular}"
                                                         FontSize="12"
                                                         Foreground="{StaticResource InkSecondaryBrush}"
                                                         VerticalAlignment="Center" />
@@ -407,9 +408,11 @@
                                         <ui:InteractiveNavRowButton
                                             x:Name="PrefRowNotificationHub"
                                             Style="{StaticResource PrefNavRowButtonStyle}"
+                                            Padding="8,8"
+                                            MinHeight="48"
                                             ToolTipService.ToolTip="在桌面指定角落实时显示微信 / QQ 新消息卡片，点击卡片直接唤窗"
                                             Click="OnOpenNotificationHubSettingsClick">
-                                            <Grid ColumnSpacing="8">
+                                            <Grid ColumnSpacing="8" IsHitTestVisible="False">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
@@ -417,14 +420,14 @@
                                                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
                                                     <TextBlock
                                                         Text="桌面消息通知区"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontMedium}"
                                                         FontSize="13"
-                                                        FontWeight="Bold"
+                                                        FontWeight="Normal"
                                                         Foreground="{StaticResource InkPrimaryBrush}" />
                                                     <TextBlock
                                                         x:Name="TxtNotificationHubHint"
                                                         Text="在桌面角落推送微信/QQ新消息"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontRegular}"
                                                         FontSize="11"
                                                         LineHeight="16"
                                                         TextWrapping="Wrap"
@@ -436,7 +439,7 @@
                                                     <TextBlock
                                                         x:Name="TxtNotificationHubStatus"
                                                         Text="已关闭"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontRegular}"
                                                         FontSize="12"
                                                         Foreground="{StaticResource InkMutedBrush}"
                                                         VerticalAlignment="Center" />
@@ -451,28 +454,28 @@
                                     <Border Height="1" Background="{StaticResource SoftDividerBrush}" />
 
                                     <!-- Category 03: System & Automation -->
-                                    <StackPanel Spacing="6">
+                                    <StackPanel Spacing="4">
                                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="2,0,0,2">
                                             <Border Width="22" Height="22" CornerRadius="6" Background="{StaticResource SectionBadgeBgBrush}">
                                                 <FontIcon Glyph="&#xE713;" FontSize="11" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Border>
                                             <TextBlock
                                                 Text="03 · 系统与自动化"
-                                                FontFamily="{StaticResource EditorialFontFamily}"
+                                                FontFamily="{StaticResource AppFontMedium}"
                                                 FontSize="11.5"
-                                                FontWeight="Bold"
+                                                FontWeight="Normal"
                                                 Foreground="{StaticResource InkSecondaryBrush}"
                                                 VerticalAlignment="Center" />
                                             <TextBlock
                                                 Text="SYSTEM"
-                                                FontFamily="{StaticResource EditorialFontFamily}"
+                                                FontFamily="{StaticResource AppFontRegular}"
                                                 FontSize="9.5"
                                                 CharacterSpacing="70"
                                                 Foreground="{StaticResource InkSubtleBrush}"
                                                 VerticalAlignment="Center" />
                                         </StackPanel>
 
-                                        <Grid x:Name="PrefRowAutoStart" ColumnSpacing="10" MinHeight="44" Padding="8,7">
+                                        <Grid x:Name="PrefRowAutoStart" ColumnSpacing="8" MinHeight="48" Padding="8,8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
@@ -480,13 +483,13 @@
                                             <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
                                                 <TextBlock
                                                     Text="开机自动启动"
-                                                    FontFamily="{StaticResource EditorialFontFamily}"
+                                                    FontFamily="{StaticResource AppFontMedium}"
                                                     FontSize="13"
-                                                    FontWeight="Bold"
+                                                    FontWeight="Normal"
                                                     Foreground="{StaticResource InkPrimaryBrush}" />
                                                 <TextBlock
                                                     Text="登录系统后静默接管窗口"
-                                                    FontFamily="{StaticResource EditorialFontFamily}"
+                                                    FontFamily="{StaticResource AppFontRegular}"
                                                     FontSize="11"
                                                     LineHeight="16"
                                                     TextWrapping="Wrap"
@@ -500,7 +503,7 @@
                                                 Width="40"
                                                 MinWidth="0"
                                                 Padding="0"
-                                                Margin="0"
+                                                Margin="0,0,-2,0"
                                                 OnContent=""
                                                 OffContent=""
                                                 HorizontalAlignment="Right"
@@ -512,9 +515,11 @@
                                         <ui:InteractiveNavRowButton
                                             x:Name="PrefRowTrayDeepHide"
                                             Style="{StaticResource PrefNavRowButtonStyle}"
+                                            Padding="8,8"
+                                            MinHeight="48"
                                             ToolTipService.ToolTip="选择要从系统托盘彻底抹除图标的软件，并设置验证保护"
                                             Click="OnOpenTrayManagerClick">
-                                            <Grid ColumnSpacing="8">
+                                            <Grid ColumnSpacing="8" IsHitTestVisible="False">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
@@ -522,14 +527,14 @@
                                                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
                                                     <TextBlock
                                                         Text="隐藏系统托盘"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontMedium}"
                                                         FontSize="13"
-                                                        FontWeight="Bold"
+                                                        FontWeight="Normal"
                                                         Foreground="{StaticResource InkPrimaryBrush}" />
                                                     <TextBlock
                                                         x:Name="TxtTrayDeepHideHint"
                                                         Text="未选择软件 · 点击配置隐藏列表"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontRegular}"
                                                         FontSize="11"
                                                         LineHeight="16"
                                                         TextWrapping="Wrap"
@@ -541,7 +546,7 @@
                                                     <TextBlock
                                                         x:Name="TxtTrayDeepHideStatus"
                                                         Text="已关闭"
-                                                        FontFamily="{StaticResource EditorialFontFamily}"
+                                                        FontFamily="{StaticResource AppFontRegular}"
                                                         FontSize="12"
                                                         Foreground="{StaticResource InkMutedBrush}"
                                                         VerticalAlignment="Center" />
@@ -552,7 +557,7 @@
                                             </Grid>
                                         </ui:InteractiveNavRowButton>
 
-                                        <Grid x:Name="PrefRowFullscreen" ColumnSpacing="10" MinHeight="44" Padding="8,7">
+                                        <Grid x:Name="PrefRowFullscreen" ColumnSpacing="8" MinHeight="48" Padding="8,8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
@@ -560,13 +565,13 @@
                                             <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
                                                 <TextBlock
                                                     Text="全屏自动隐藏"
-                                                    FontFamily="{StaticResource EditorialFontFamily}"
+                                                    FontFamily="{StaticResource AppFontMedium}"
                                                     FontSize="13"
-                                                    FontWeight="Bold"
+                                                    FontWeight="Normal"
                                                     Foreground="{StaticResource InkPrimaryBrush}" />
                                                 <TextBlock
                                                     Text="全屏游戏或视频时彻底隐藏贴边软件与系统任务栏"
-                                                    FontFamily="{StaticResource EditorialFontFamily}"
+                                                    FontFamily="{StaticResource AppFontRegular}"
                                                     FontSize="11"
                                                     LineHeight="16"
                                                     TextWrapping="Wrap"
@@ -580,7 +585,7 @@
                                                 Width="40"
                                                 MinWidth="0"
                                                 Padding="0"
-                                                Margin="0"
+                                                Margin="0,0,-2,0"
                                                 OnContent=""
                                                 OffContent=""
                                                 HorizontalAlignment="Right"
@@ -592,17 +597,18 @@
                                 </StackPanel>
                             </ScrollViewer>
 
-                            <!-- Primary Action Stack (with integrated restrained Mist-Rose Exit button) -->
-                            <StackPanel Grid.Row="2" Spacing="8" Margin="0,14,0,0">
+                            <!-- Primary Action Stack (36px 4px-grid, 12px semantic separation to Destructive Exit) -->
+                            <StackPanel Grid.Row="2" Spacing="8" Margin="0,12,0,0">
                                 <Button
                                     x:Name="BtnToggleSlide"
                                     Style="{StaticResource TonalSoftButtonStyle}"
+                                    FontFamily="{StaticResource AppFontMedium}"
                                     HorizontalAlignment="Stretch"
-                                    Height="38"
+                                    Height="36"
                                     Click="OnToggleSlideClick">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
                                         <FontIcon Glyph="&#xE8AB;" FontSize="13" />
-                                        <TextBlock x:Name="TxtToggleSlideBtn" Text="立即呼出 / 收起贴边窗口" />
+                                        <TextBlock x:Name="TxtToggleSlideBtn" FontFamily="{StaticResource AppFontMedium}" Text="立即呼出 / 收起贴边窗口" />
                                     </StackPanel>
                                 </Button>
 
@@ -610,9 +616,9 @@
                                     x:Name="BtnOpenHotkeys"
                                     Style="{StaticResource SecondarySoftButtonStyle}"
                                     HorizontalAlignment="Stretch"
-                                    Height="38"
+                                    Height="36"
                                     Click="OnOpenHotkeysClick">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
                                         <FontIcon Glyph="&#xE765;" FontSize="13" />
                                         <TextBlock Text="快捷键设置..." />
                                     </StackPanel>
@@ -620,26 +626,18 @@
 
                                 <Border
                                     Height="1"
-                                    Margin="0,3,0,1"
+                                    Margin="0,4,0,4"
                                     Background="{StaticResource SoftDividerBrush}" />
 
                                 <Button
                                     x:Name="BtnExitApp"
                                     Style="{StaticResource ExitPrimaryButtonStyle}"
                                     HorizontalAlignment="Stretch"
-                                    Height="38"
+                                    Height="36"
                                     Click="OnExitAppClick">
-                                    <Button.Resources>
-                                        <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="ExitButtonHoverBgBrush" />
-                                        <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="ExitButtonPressedBgBrush" />
-                                        <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="ExitButtonHoverBorderBrush" />
-                                        <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="ExitButtonHoverBorderBrush" />
-                                        <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="ExitButtonHoverForegroundBrush" />
-                                        <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="ExitButtonHoverForegroundBrush" />
-                                    </Button.Resources>
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
                                         <FontIcon Glyph="&#xE7E8;" FontSize="13" />
-                                        <TextBlock Text="退出程序（还原所有窗口）" />
+                                        <TextBlock FontFamily="{StaticResource AppFontMedium}" Text="退出程序（还原所有窗口）" />
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
@@ -652,13 +650,13 @@
                     x:Name="WorkspaceCard"
                     Grid.Column="1">
 
-                    <Grid RowSpacing="18" Padding="26,24">
+                    <Grid RowSpacing="16" Padding="24,24">
                         <Grid.Resources>
                             <DataTemplate x:Key="WorkspaceAppRowTemplate">
                                 <Grid
                                     Opacity="{Binding RowOpacity}"
                                     Loaded="OnWorkspaceRowLoaded">
-                                    <Grid ColumnSpacing="14" Padding="18,14">
+                                    <Grid ColumnSpacing="12" Padding="16,12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
@@ -686,38 +684,42 @@
                                         <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                                             <TextBlock
                                                 Text="{Binding DisplayName}"
-                                                FontFamily="{StaticResource EditorialFontFamily}"
+                                                FontFamily="{StaticResource AppFontMedium}"
                                                 FontSize="14"
-                                                FontWeight="Bold"
+                                                FontWeight="Normal"
                                                 TextTrimming="CharacterEllipsis"
                                                 Foreground="{StaticResource InkPrimaryBrush}" />
                                             <TextBlock
                                                 Text="{Binding Summary}"
-                                                FontFamily="{StaticResource EditorialFontFamily}"
+                                                FontFamily="{StaticResource AppFontRegular}"
                                                 FontSize="12"
                                                 LineHeight="18"
                                                 TextTrimming="CharacterEllipsis"
                                                 Foreground="{StaticResource InkMutedBrush}" />
                                         </StackPanel>
 
-                                        <!-- 5-Action Row: 3 Ghost Quick Buttons (4px gap) + 14px Separation + Config & Master Switch -->
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                <!-- 0) Delete Rule Ghost Button -->
-                                                <Button
-                                                    Style="{StaticResource GhostIconButtonStyle}"
-                                                    Opacity="{Binding DeleteGhostOpacity}"
-                                                    IsEnabled="{Binding HasRule}"
-                                                    Tag="{Binding}"
-                                                    CommandParameter="Delete"
-                                                    ToolTipService.ToolTip="{Binding DeleteTooltip}"
-                                                    Loaded="OnGhostButtonLoaded"
-                                                    PointerEntered="OnGhostButtonPointerEntered"
-                                                    PointerExited="OnGhostButtonPointerExited"
-                                                    Click="OnDeleteRowClick">
-                                                    <FontIcon Glyph="&#xE74D;" FontSize="13" Foreground="{Binding DeleteIconForeground}" />
-                                                </Button>
+                                        <!-- 5-Action Row: Isolated Destructive Delete + 12px + Quick Toggle Pair (4px) + 12px + Config & Switch (8px) -->
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                            <!-- 0) Delete Rule Destructive Ghost Button (Isolated 12px away from frequent toggles) -->
+                                            <Button
+                                                Style="{StaticResource DangerGhostButtonStyle}"
+                                                Width="32"
+                                                Height="32"
+                                                MinWidth="0"
+                                                MinHeight="0"
+                                                Padding="0"
+                                                CornerRadius="10"
+                                                Opacity="{Binding DeleteGhostOpacity}"
+                                                IsEnabled="{Binding HasRule}"
+                                                Tag="{Binding}"
+                                                CommandParameter="Delete"
+                                                ToolTipService.ToolTip="{Binding DeleteTooltip}"
+                                                Loaded="OnGhostButtonLoaded"
+                                                Click="OnDeleteRowClick">
+                                                <FontIcon Glyph="&#xE74D;" FontSize="13" IsHitTestVisible="False" />
+                                            </Button>
 
+                                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                                 <!-- 1) Pin on Top Ghost Button -->
                                                 <Button
                                                     Style="{StaticResource GhostIconButtonStyle}"
@@ -728,10 +730,8 @@
                                                     CommandParameter="Pin"
                                                     ToolTipService.ToolTip="{Binding PinTooltip}"
                                                     Loaded="OnGhostButtonLoaded"
-                                                    PointerEntered="OnGhostButtonPointerEntered"
-                                                    PointerExited="OnGhostButtonPointerExited"
                                                     Click="OnPinRowClick">
-                                                    <FontIcon Glyph="{Binding PinGlyph}" FontSize="13" />
+                                                    <FontIcon Glyph="{Binding PinGlyph}" FontSize="13" IsHitTestVisible="False" />
                                                 </Button>
 
                                                 <!-- 2) Hide Taskbar + Tray Icon Ghost Button -->
@@ -743,10 +743,8 @@
                                                     CommandParameter="Hide"
                                                     ToolTipService.ToolTip="{Binding HideIconTooltip}"
                                                     Loaded="OnGhostButtonLoaded"
-                                                    PointerEntered="OnGhostButtonPointerEntered"
-                                                    PointerExited="OnGhostButtonPointerExited"
                                                     Click="OnToggleHideIconsRowClick">
-                                                    <Grid Width="15" Height="15">
+                                                    <Grid Width="15" Height="15" IsHitTestVisible="False">
                                                         <Canvas Width="16" Height="16" Visibility="{Binding EyeOpenVisibility}">
                                                             <Path
                                                                 Data="M 1.5,8 C 3.5,4.2 6,3 8,3 C 10,3 12.5,4.2 14.5,8 C 12.5,11.8 10,13 8,13 C 6,13 3.5,11.8 1.5,8 Z"
@@ -779,32 +777,36 @@
                                                 </Button>
                                             </StackPanel>
 
-                                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                 <!-- 3) Per-App Configuration Button -->
                                                 <Button
                                                     Style="{StaticResource RowActionButtonStyle}"
-                                                    Width="72"
+                                                    MinWidth="72"
                                                     Height="32"
-                                                    Padding="0"
+                                                    Padding="12,0"
                                                     HorizontalContentAlignment="Center"
                                                     Tag="{Binding}"
                                                     ToolTipService.ToolTip="配置边缘 px、尺寸、书签样式与独立图标隐藏"
+                                                    Loaded="OnGhostButtonLoaded"
                                                     Click="OnConfigureRowClick">
-                                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6" IsHitTestVisible="False">
                                                         <FontIcon Glyph="&#xE713;" FontSize="12" />
                                                         <TextBlock Text="配置" />
                                                     </StackPanel>
                                                 </Button>
 
                                                 <!-- 4) Trailing Edge-Docking Master Switch -->
-                                                <Border Width="44" VerticalAlignment="Center">
+                                                <Border Width="40" VerticalAlignment="Center">
                                                     <ToggleSwitch
                                                         IsOn="{Binding IsEdgeEnabled}"
                                                         Tag="{Binding}"
+                                                        Width="40"
                                                         MinWidth="0"
+                                                        Padding="0"
+                                                        Margin="0,0,-2,0"
                                                         OnContent=""
                                                         OffContent=""
-                                                        HorizontalAlignment="Center"
+                                                        HorizontalAlignment="Right"
                                                         VerticalAlignment="Center"
                                                         Loaded="OnRuleSwitchLoaded"
                                                         Toggled="OnRowEdgeSwitchToggled" />
@@ -821,56 +823,55 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <!-- Card Header -->
-                        <Grid Grid.Row="0" ColumnSpacing="12">
+                        <!-- Card Header (Title * <-16px-> Action Group [gap 8px]) -->
+                        <Grid Grid.Row="0" ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
                                 <TextBlock
                                     Text="EdgeStudio"
-                                    FontFamily="{StaticResource EditorialFontFamily}"
+                                    FontFamily="{StaticResource AppFontMedium}"
                                     FontSize="18"
-                                    FontWeight="Bold"
+                                    FontWeight="Normal"
                                     CharacterSpacing="-10"
                                     Foreground="{StaticResource InkPrimaryBrush}" />
                                 <TextBlock
                                     x:Name="TxtWorkspaceSubtitle"
                                     Text="开启开关即贴边收纳与置顶"
-                                    FontFamily="{StaticResource EditorialFontFamily}"
+                                    FontFamily="{StaticResource AppFontRegular}"
                                     FontSize="12"
                                     LineHeight="18"
                                     TextTrimming="CharacterEllipsis"
                                     Foreground="{StaticResource InkMutedBrush}" />
                             </StackPanel>
 
-                            <Button
-                                x:Name="BtnRefreshWindows"
-                                Grid.Column="1"
-                                Style="{StaticResource SecondarySoftButtonStyle}"
-                                Height="36"
-                                VerticalAlignment="Center"
-                                Click="OnRefreshWindowsClick">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xE72C;" FontSize="12" />
-                                    <TextBlock Text="刷新窗口" />
-                                </StackPanel>
-                            </Button>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button
+                                    x:Name="BtnRefreshWindows"
+                                    Style="{StaticResource SecondarySoftButtonStyle}"
+                                    Height="36"
+                                    VerticalAlignment="Center"
+                                    Click="OnRefreshWindowsClick">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" IsHitTestVisible="False">
+                                        <FontIcon Glyph="&#xE72C;" FontSize="12" />
+                                        <TextBlock Text="刷新窗口" />
+                                    </StackPanel>
+                                </Button>
 
-                            <Button
-                                x:Name="BtnBrowseExe"
-                                Grid.Column="2"
-                                Style="{StaticResource PrimaryInkButtonStyle}"
-                                Height="36"
-                                VerticalAlignment="Center"
-                                Click="OnBrowseExeClick">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xE710;" FontSize="12" />
-                                    <TextBlock Text="浏览选择软件" />
-                                </StackPanel>
-                            </Button>
+                                <Button
+                                    x:Name="BtnBrowseExe"
+                                    Style="{StaticResource PrimaryInkButtonStyle}"
+                                    Height="36"
+                                    VerticalAlignment="Center"
+                                    Click="OnBrowseExeClick">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" IsHitTestVisible="False">
+                                        <FontIcon Glyph="&#xE710;" FontSize="12" />
+                                        <TextBlock FontFamily="{StaticResource AppFontMedium}" Text="浏览选择软件" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
                         </Grid>
 
                         <!-- Empty State -->
@@ -886,14 +887,14 @@
                             <StackPanel Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <TextBlock
                                     Text="暂未检测到活动软件或已存规则"
-                                    FontFamily="{StaticResource EditorialFontFamily}"
+                                    FontFamily="{StaticResource AppFontMedium}"
                                     FontSize="14"
-                                    FontWeight="Bold"
+                                    FontWeight="Normal"
                                     HorizontalAlignment="Center"
                                     Foreground="{StaticResource InkSecondaryBrush}" />
                                 <TextBlock
                                     Text="请打开任意桌面窗口后点击「刷新窗口」，或点击右上角「浏览选择软件」添加"
-                                    FontFamily="{StaticResource EditorialFontFamily}"
+                                    FontFamily="{StaticResource AppFontRegular}"
                                     FontSize="12"
                                     LineHeight="18"
                                     TextAlignment="Center"
@@ -904,13 +905,13 @@
 
                         <!-- Unified Flat App & Window List -->
                         <ScrollViewer x:Name="WorkspaceScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                            <StackPanel Spacing="10">
+                            <StackPanel Spacing="12">
                                 <ItemsControl
                                     x:Name="WorkspaceItemsControl"
                                     ItemTemplate="{StaticResource WorkspaceAppRowTemplate}">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <StackPanel Spacing="13" />
+                                            <StackPanel Spacing="12" />
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                 </ItemsControl>
@@ -919,15 +920,16 @@
                                 <StackPanel x:Name="OfflineRulesSection" Spacing="8" Visibility="Collapsed" Padding="0,4,0,0">
                                     <Button
                                         x:Name="BtnToggleOfflineRules"
+                                        Style="{StaticResource PrefNavRowButtonStyle}"
                                         HorizontalAlignment="Stretch"
                                         HorizontalContentAlignment="Stretch"
-                                        Background="Transparent"
                                         BorderBrush="{StaticResource SoftDividerBrush}"
                                         BorderThickness="1"
                                         CornerRadius="10"
+                                        MinHeight="36"
                                         Padding="14,8"
                                         Click="OnToggleOfflineRulesClick">
-                                        <Grid>
+                                        <Grid IsHitTestVisible="False">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
@@ -936,7 +938,7 @@
                                                 x:Name="TxtOfflineSectionHeader"
                                                 Grid.Column="0"
                                                 Text="未运行的已配置软件 (0)"
-                                                FontFamily="{StaticResource EditorialFontFamily}"
+                                                FontFamily="{StaticResource AppFontRegular}"
                                                 FontSize="12"
                                                 VerticalAlignment="Center"
                                                 Foreground="{StaticResource InkMutedBrush}" />
@@ -956,7 +958,7 @@
                                         ItemTemplate="{StaticResource WorkspaceAppRowTemplate}">
                                         <ItemsControl.ItemsPanel>
                                             <ItemsPanelTemplate>
-                                                <StackPanel Spacing="13" />
+                                                <StackPanel Spacing="12" />
                                             </ItemsPanelTemplate>
                                         </ItemsControl.ItemsPanel>
                                     </ItemsControl>

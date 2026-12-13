@@ -43,8 +43,8 @@ try {
     }
     Copy-Item (Join-Path $srcDir "app.ico") (Join-Path $pkgAppDir "app.ico") -Force
 
-    # Strip any third-party .pdb or .xml doc files to keep package lean and clean
-    Get-ChildItem $pkgAppDir -Recurse -Include *.pdb -File -ErrorAction SilentlyContinue | Remove-Item -Force
+    # Strip any third-party .pdb or .xml doc files to keep package lean and clean (preserves Assets\Fonts\*.ttf & LICENSE)
+    Get-ChildItem $pkgAppDir -Recurse -Include *.pdb,*.xml -File -ErrorAction SilentlyContinue | Remove-Item -Force
 
     Write-Host "[3/5] Compiling root launcher EdgeStudio.exe & writing end-user README..."
     $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -100,6 +100,8 @@ try {
   - Ctrl+Alt+H  ：隐藏 / 恢复选中的第三方托盘图标
   - Ctrl+Alt+S  ：显示 / 隐藏本软件托盘图标（隐藏后重开程序亦可唤起）
   - Ctrl+Alt+E  ：快捷唤出 / 隐藏 EdgeStudio 主界面（唤醒与隐藏双向）
+• 界面字体授权：内置免费商用的 HarmonyOS Sans SC 字体，完整官方授权说明
+  详见 app\Assets\Fonts\LICENSE_HarmonyOS_Sans.txt。
 ====================================================================
 "@
     # UTF-8 with BOM ensures legacy Windows 10 Notepad displays Chinese cleanly
@@ -117,6 +119,28 @@ try {
     }
     if (-not (Test-Path (Join-Path $pkgAppDir "Assets\brand_hero_3d.png"))) {
         throw "Verification failed: Assets\brand_hero_3d.png missing!"
+    }
+    $srcFontsDir = Join-Path $srcDir "Assets\Fonts"
+    $srcRegFont  = Join-Path $srcFontsDir "HarmonyOS_Sans_SC_Regular.ttf"
+    $srcMedFont  = Join-Path $srcFontsDir "HarmonyOS_Sans_SC_Medium.ttf"
+    $srcHasAnyFont = (Test-Path -LiteralPath $srcRegFont) -or (Test-Path -LiteralPath $srcMedFont)
+    if ($srcHasAnyFont) {
+        $pkgFontsDir = Join-Path $pkgAppDir "Assets\Fonts"
+        $pkgRegFont  = Join-Path $pkgFontsDir "HarmonyOS_Sans_SC_Regular.ttf"
+        $pkgMedFont  = Join-Path $pkgFontsDir "HarmonyOS_Sans_SC_Medium.ttf"
+        $pkgFontLic  = Join-Path $pkgFontsDir "LICENSE_HarmonyOS_Sans.txt"
+        if (-not (Test-Path -LiteralPath $pkgRegFont) -or (Get-Item -LiteralPath $pkgRegFont).Length -le 1MB) {
+            throw "Verification failed: Assets\Fonts\HarmonyOS_Sans_SC_Regular.ttf missing or invalid (<= 1MB)!"
+        }
+        if (-not (Test-Path -LiteralPath $pkgMedFont) -or (Get-Item -LiteralPath $pkgMedFont).Length -le 1MB) {
+            throw "Verification failed: Assets\Fonts\HarmonyOS_Sans_SC_Medium.ttf missing or invalid (<= 1MB)!"
+        }
+        if (-not (Test-Path -LiteralPath $pkgFontLic)) {
+            throw "Verification failed: Assets\Fonts\LICENSE_HarmonyOS_Sans.txt missing!"
+        }
+    }
+    else {
+        Write-Warning "src\Assets\Fonts\ 尚未放入 HarmonyOS_Sans_SC_Regular.ttf / HarmonyOS_Sans_SC_Medium.ttf，正式发版前请放齐字体资产并重新打包。"
     }
     $expectedFileVer = "${appVersion}.0"
     $launcherVer = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($outLauncher).FileVersion

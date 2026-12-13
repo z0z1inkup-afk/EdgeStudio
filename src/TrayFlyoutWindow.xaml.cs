@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using SteamEdgeHide.UIEffects;
 using Windows.Foundation;
 using Windows.Graphics;
 using Windows.Graphics.Imaging;
@@ -19,6 +20,7 @@ namespace SteamEdgeHide;
 public sealed partial class TrayFlyoutWindow : Window
 {
     private const int FlyoutDipWidth = 344;
+    private static readonly bool s_isWin11 = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
 
     private readonly IntPtr _hwnd;
     private readonly AppWindow _appWindow;
@@ -32,6 +34,7 @@ public sealed partial class TrayFlyoutWindow : Window
     private long _shownAtTick;
     private long _lastDeactivatedTick;
     private NativeMethods.POINT _lastAnchorPt;
+    private string _lastMicroTraySignature = string.Empty;
 
     private static readonly SolidColorBrush s_activeGreenDot = new(Color.FromArgb(255, 16, 185, 129));
     private static readonly SolidColorBrush s_pausedAmberDot = new(Color.FromArgb(255, 245, 158, 11));
@@ -71,7 +74,16 @@ public sealed partial class TrayFlyoutWindow : Window
             0, 0, 0, 0,
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
 
+        ApplyWindowChromeAdaptation();
         ApplyCurrentTheme();
+
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnQuickSlide, hoverScale: 1.0f, pressScale: 0.97f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnPauseToggle, hoverScale: 1.0f, pressScale: 0.97f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnQuickRestore, hoverScale: 1.0f, pressScale: 0.97f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnQuickWorkspace, hoverScale: 1.0f, pressScale: 0.97f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnTrayTheme, hoverScale: 1.0f, pressScale: 0.97f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnTrayHotkeys, hoverScale: 1.0f, pressScale: 0.97f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnTrayExit, hoverScale: 1.0f, pressScale: 0.97f, ownerWindow: this);
 
         _outsideClickTimer = DispatcherQueue.CreateTimer();
         _outsideClickTimer.Interval = TimeSpan.FromMilliseconds(40);
@@ -100,6 +112,25 @@ public sealed partial class TrayFlyoutWindow : Window
             _appWindow,
             overrideSettings ?? App.Current.Config.Personalization,
             customizeTitleBar: false);
+        ApplyWindowChromeAdaptation();
+        _lastMicroTraySignature = string.Empty;
+        if (_appWindow.IsVisible)
+        {
+            RefreshView();
+        }
+    }
+
+    private void ApplyWindowChromeAdaptation()
+    {
+        if (s_isWin11)
+        {
+            NativeMethods.SetWindowCornerPreference(_hwnd, NativeMethods.DWMWCP_ROUND);
+            RootLayout.CornerRadius = new CornerRadius(12);
+        }
+        else
+        {
+            RootLayout.CornerRadius = new CornerRadius(0);
+        }
     }
 
     public void ToggleOrShowAt(int screenX, int screenY)
@@ -127,7 +158,7 @@ public sealed partial class TrayFlyoutWindow : Window
             Activate();
         }
 
-        PositionNearAnchor(anchorPt);
+        bool fromBottom = PositionNearAnchor(anchorPt);
         _appWindow.Show();
         NativeMethods.SetWindowPos(
             _hwnd,
@@ -136,6 +167,12 @@ public sealed partial class TrayFlyoutWindow : Window
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_SHOWWINDOW);
         NativeMethods.SetForegroundWindow(_hwnd);
         _outsideClickTimer.Start();
+
+        InteractionMotionHelper.AnimateFlyoutEntrance(RootLayout, fromBottom: fromBottom);
+        if (TrayMicroActivePanel.Visibility == Visibility.Visible && TrayMicroSlotsGrid.Children.Count > 0)
+        {
+            InteractionMotionHelper.AnimateStaggeredItems(TrayMicroSlotsGrid.Children, maxItems: 6, stepMs: 20);
+        }
 
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -149,6 +186,12 @@ public sealed partial class TrayFlyoutWindow : Window
     public void HideFlyout()
     {
         _outsideClickTimer.Stop();
+        InteractionMotionHelper.ResetTactileState(BtnQuickSlide);
+        InteractionMotionHelper.ResetTactileState(BtnPauseToggle);
+        InteractionMotionHelper.ResetTactileState(BtnQuickRestore);
+        InteractionMotionHelper.ResetTactileState(BtnQuickWorkspace);
+        InteractionMotionHelper.ResetTactileState(BtnTrayHotkeys);
+        InteractionMotionHelper.ResetTactileState(BtnTrayExit);
         if (_appWindow.IsVisible)
         {
             _appWindow.Hide();
@@ -228,7 +271,7 @@ public sealed partial class TrayFlyoutWindow : Window
         DispatcherQueue.TryEnqueue(RefreshView);
     }
 
-    private void PositionNearAnchor(NativeMethods.POINT pt)
+    private bool PositionNearAnchor(NativeMethods.POINT pt)
     {
         uint dpi = NativeMethods.GetDpiForWindow(_hwnd);
         double scale = dpi > 0 ? dpi / 96.0 : 1.0;
@@ -251,7 +294,7 @@ public sealed partial class TrayFlyoutWindow : Window
         if (areaInfo == null)
         {
             _appWindow.Resize(new SizeInt32(physW, physH));
-            return;
+            return true;
         }
 
         var (work, mon) = areaInfo.Value;
@@ -260,12 +303,14 @@ public sealed partial class TrayFlyoutWindow : Window
         int x = pt.X - physW / 2;
         x = Math.Clamp(x, work.Left + margin, Math.Max(work.Left + margin, work.Right - physW - margin));
 
-        int y = pt.Y >= mon.Top + mon.Height / 2
+        bool fromBottom = pt.Y >= mon.Top + mon.Height / 2;
+        int y = fromBottom
             ? work.Bottom - physH - margin
             : work.Top + margin;
         y = Math.Clamp(y, work.Top + margin, Math.Max(work.Top + margin, work.Bottom - physH - margin));
 
         _appWindow.MoveAndResize(new RectInt32(x, y, physW, physH));
+        return fromBottom;
     }
 
     private void OnSwitchLoaded(object sender, RoutedEventArgs e)
@@ -305,14 +350,24 @@ public sealed partial class TrayFlyoutWindow : Window
                 TxtTrayStatus.Text = $"运行中 · {ctrl.DockedCount} 贴边";
             }
 
-            // 暂停胶囊态联动
-            var cardSurface = ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
-            var hairline = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 213, 222, 232));
+            // 暂停胶囊态联动：常规态释放本地值让 TrayQuickSecondaryTileStyle 无闪烁模板 100% 接管
             var inkPrimary = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
-            BtnPauseToggle.Background = paused ? s_amberBg : cardSurface;
-            BtnPauseToggle.BorderBrush = paused ? s_amberBorder : hairline;
-            BtnPauseToggle.Foreground = paused ? s_amberFg : inkPrimary;
-            IconPausePath.Fill = paused ? s_amberFg : inkPrimary;
+            if (paused)
+            {
+                BtnPauseToggle.Background = s_amberBg;
+                BtnPauseToggle.BorderBrush = s_amberBorder;
+                BtnPauseToggle.Foreground = s_amberFg;
+                IconPausePath.Fill = s_amberFg;
+                TxtPauseToggle.FontFamily = SettingsUiKit.FontMedium;
+            }
+            else
+            {
+                BtnPauseToggle.ClearValue(Control.BackgroundProperty);
+                BtnPauseToggle.ClearValue(Control.BorderBrushProperty);
+                BtnPauseToggle.ClearValue(Control.ForegroundProperty);
+                IconPausePath.Fill = inkPrimary;
+                TxtPauseToggle.FontFamily = SettingsUiKit.FontRegular;
+            }
             IconPausePath.Data = paused ? s_playGeometry : s_pauseGeometry;
             TxtPauseToggle.Text = paused ? "恢复引擎" : "暂停引擎";
 
@@ -356,6 +411,7 @@ public sealed partial class TrayFlyoutWindow : Window
 
         if (items.Count == 0)
         {
+            _lastMicroTraySignature = string.Empty;
             TrayMicroActivePanel.Visibility = Visibility.Collapsed;
             BtnMicroFallbackRow.Visibility = Visibility.Visible;
             TxtMicroFallbackLabel.Text = "暂无已收纳托盘 · 点击管理";
@@ -364,6 +420,7 @@ public sealed partial class TrayFlyoutWindow : Window
 
         if (locked)
         {
+            _lastMicroTraySignature = string.Empty;
             TrayMicroActivePanel.Visibility = Visibility.Collapsed;
             BtnMicroFallbackRow.Visibility = Visibility.Visible;
             TxtMicroFallbackLabel.Text = $"已加密收纳 {items.Count} 个托盘图标 · 点击解锁展开";
@@ -374,6 +431,15 @@ public sealed partial class TrayFlyoutWindow : Window
         TrayMicroActivePanel.Visibility = Visibility.Visible;
         TxtMicroTrayHeader.Text = $"已收纳系统托盘 ({items.Count})";
 
+        int showCount = items.Count > 6 ? 5 : items.Count;
+        string signature = BuildMicroTraySignature(items, showCount);
+        if (string.Equals(_lastMicroTraySignature, signature, StringComparison.Ordinal) &&
+            TrayMicroSlotsGrid.Children.Count > 0)
+        {
+            return;
+        }
+        _lastMicroTraySignature = signature;
+
         TrayMicroSlotsGrid.Children.Clear();
         TrayMicroSlotsGrid.ColumnDefinitions.Clear();
         for (int c = 0; c < 6; c++)
@@ -381,7 +447,6 @@ public sealed partial class TrayFlyoutWindow : Window
             TrayMicroSlotsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         }
 
-        int showCount = items.Count > 6 ? 5 : items.Count;
         for (int i = 0; i < showCount; i++)
         {
             var slot = BuildMicroSlot(items[i]);
@@ -397,20 +462,41 @@ public sealed partial class TrayFlyoutWindow : Window
         }
     }
 
-    private Border BuildMicroSlot(SecondaryTrayItem item)
+    private static string BuildMicroTraySignature(IReadOnlyList<SecondaryTrayItem> items, int showCount)
+    {
+        var sb = new System.Text.StringBuilder(128);
+        sb.Append(items.Count).Append('|');
+        for (int i = 0; i < showCount; i++)
+        {
+            var it = items[i];
+            sb.Append(it.ProcessName)
+              .Append(':')
+              .Append(it.DisplayName)
+              .Append(':')
+              .Append(it.IsRunning ? '1' : '0')
+              .Append(it.IsTemporarilyReleased ? 'R' : 'H')
+              .Append(it.IconBgra?.Length ?? 0)
+              .Append(';');
+        }
+        return sb.ToString();
+    }
+
+    private InteractiveBorder BuildMicroSlot(SecondaryTrayItem item)
     {
         var subtle = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
-        var hover = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 213, 222, 232));
+        var hover = ThemeManager.GetBrush("SubtleHoverBgBrush", Color.FromArgb(255, 223, 230, 239));
+        var pressed = ThemeManager.GetBrush("SubtlePressedBgBrush", Color.FromArgb(255, 210, 220, 232));
 
-        var cell = new Border
+        var cell = new InteractiveBorder
         {
             Height = 36,
             CornerRadius = new CornerRadius(8),
             Background = subtle,
+            BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(100) },
             Opacity = item.IsRunning ? 1.0 : 0.42
         };
 
-        var root = new Grid();
+        var root = new Grid { IsHitTestVisible = false };
         if (item.IconBgra != null && item.IconWidth > 0 && item.IconHeight > 0)
         {
             var img = new Image
@@ -419,7 +505,8 @@ public sealed partial class TrayFlyoutWindow : Window
                 Height = 20,
                 Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
             };
             _ = AssignIconAsync(img, item);
             root.Children.Add(img);
@@ -430,12 +517,13 @@ public sealed partial class TrayFlyoutWindow : Window
             root.Children.Add(new TextBlock
             {
                 Text = letter,
-                FontFamily = new FontFamily("Microsoft YaHei"),
+                FontFamily = SettingsUiKit.FontMedium,
                 Language = "zh-CN",
                 FontSize = 12,
-                FontWeight = FontWeights.Bold,
+                FontWeight = FontWeights.Normal,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
                 Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11))
             });
         }
@@ -450,18 +538,43 @@ public sealed partial class TrayFlyoutWindow : Window
                 Background = s_pausedAmberDot,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, 4, 4)
+                Margin = new Thickness(0, 0, 4, 4),
+                IsHitTestVisible = false
             });
         }
 
         cell.Child = root;
         ToolTipService.SetToolTip(cell, item.IsRunning ? item.DisplayName : $"{item.DisplayName}（未运行，点击启动）");
+        InteractionMotionHelper.AttachTactilePressFeedback(cell, hoverScale: 1.0f, pressScale: 0.96f, ownerWindow: this);
 
-        cell.PointerEntered += (_, _) => cell.Background = hover;
-        cell.PointerExited += (_, _) => cell.Background = subtle;
+        bool hovered = false;
+        cell.PointerEntered += (_, _) =>
+        {
+            hovered = true;
+            cell.Background = hover;
+        };
+        cell.PointerExited += (_, _) =>
+        {
+            hovered = false;
+            cell.Background = subtle;
+        };
+        cell.PointerCanceled += (_, _) =>
+        {
+            hovered = false;
+            cell.Background = subtle;
+        };
+        cell.PointerCaptureLost += (_, _) =>
+        {
+            cell.Background = hovered ? hover : subtle;
+        };
+        cell.PointerReleased += (_, _) =>
+        {
+            cell.Background = hovered ? hover : subtle;
+        };
         cell.PointerPressed += (_, e) =>
         {
             e.Handled = true;
+            cell.Background = pressed;
             var props = e.GetCurrentPoint(cell).Properties;
             if (props.IsMiddleButtonPressed ||
                 (props.IsRightButtonPressed && NativeMethods.IsKeyDown(NativeMethods.VK_SHIFT)))
@@ -488,34 +601,44 @@ public sealed partial class TrayFlyoutWindow : Window
         return cell;
     }
 
-    private Border BuildMoreOverflowSlot(int remainCount)
+    private InteractiveBorder BuildMoreOverflowSlot(int remainCount)
     {
         var subtle = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
-        var hover = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 213, 222, 232));
+        var hover = ThemeManager.GetBrush("SubtleHoverBgBrush", Color.FromArgb(255, 223, 230, 239));
+        var pressed = ThemeManager.GetBrush("SubtlePressedBgBrush", Color.FromArgb(255, 210, 220, 232));
 
-        var cell = new Border
+        var cell = new InteractiveBorder
         {
             Height = 36,
             CornerRadius = new CornerRadius(8),
             Background = subtle,
+            BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(100) },
             Child = new TextBlock
             {
                 Text = $"+{remainCount}",
-                FontFamily = new FontFamily("Microsoft YaHei"),
+                FontFamily = SettingsUiKit.FontMedium,
                 Language = "zh-CN",
                 FontSize = 11.5,
-                FontWeight = FontWeights.Bold,
+                FontWeight = FontWeights.Normal,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
                 Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112))
             }
         };
         ToolTipService.SetToolTip(cell, "展开全部已收纳托盘图标");
-        cell.PointerEntered += (_, _) => cell.Background = hover;
-        cell.PointerExited += (_, _) => cell.Background = subtle;
+        InteractionMotionHelper.AttachTactilePressFeedback(cell, hoverScale: 1.0f, pressScale: 0.96f, ownerWindow: this);
+
+        bool hovered = false;
+        cell.PointerEntered += (_, _) => { hovered = true; cell.Background = hover; };
+        cell.PointerExited += (_, _) => { hovered = false; cell.Background = subtle; };
+        cell.PointerCanceled += (_, _) => { hovered = false; cell.Background = subtle; };
+        cell.PointerCaptureLost += (_, _) => { cell.Background = hovered ? hover : subtle; };
+        cell.PointerReleased += (_, _) => { cell.Background = hovered ? hover : subtle; };
         cell.PointerPressed += (_, e) =>
         {
             e.Handled = true;
+            cell.Background = pressed;
             OnExpandAllTrayClick(cell, new RoutedEventArgs());
         };
         return cell;

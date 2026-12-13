@@ -126,6 +126,8 @@ public sealed partial class MainWindow : Window
     private bool _allowRealClose;
     private bool _suppressUiEvents;
     private bool _onboardingPromptPending;
+    private bool _hasLoadedHeroIllustration;
+    private bool _hasPlayedInitialListStagger;
 
     private static readonly TimeSpan AutoRefreshInterval = TimeSpan.FromSeconds(2);
     private readonly DispatcherQueueTimer _autoRefreshTimer;
@@ -194,16 +196,15 @@ public sealed partial class MainWindow : Window
             strokeThickness: 1.0,
             isMajorPanel: true);
 
-        LoadBrandHeroIllustration();
-
-        // Attach spring micro-interactions to primary & secondary action buttons
-        Md3SurfaceHelper.AttachSpringInteraction(BtnBrowseExe, hoverLiftY: -2.0f, pressScale: 0.975f, magnetRange: 1.5f);
-        Md3SurfaceHelper.AttachSpringInteraction(BtnRefreshWindows, hoverLiftY: -1.8f, pressScale: 0.975f, magnetRange: 1.5f);
-        Md3SurfaceHelper.AttachSpringInteraction(BtnToggleSlide, hoverLiftY: -1.8f, pressScale: 0.975f, magnetRange: 1.5f);
-        Md3SurfaceHelper.AttachSpringInteraction(BtnOpenHotkeys, hoverLiftY: -1.8f, pressScale: 0.975f, magnetRange: 1.5f);
-        Md3SurfaceHelper.AttachSpringInteraction(BtnExitApp, hoverLiftY: -1.8f, pressScale: 0.975f, magnetRange: 1.5f);
-        Md3SurfaceHelper.AttachSpringInteraction(BtnCheckUpdate, hoverLiftY: -1.2f, pressScale: 0.96f, magnetRange: 1.0f);
-        Md3SurfaceHelper.AttachSpringInteraction(BtnOpenPersonalization, hoverLiftY: -1.2f, pressScale: 0.96f, magnetRange: 1.0f);
+        // Attach tactile center-scale micro-interactions (no Translation shift, zero hit-test oscillation)
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnBrowseExe, hoverScale: 1.0f, pressScale: 0.975f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnRefreshWindows, hoverScale: 1.0f, pressScale: 0.975f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnToggleSlide, hoverScale: 1.0f, pressScale: 0.975f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnOpenHotkeys, hoverScale: 1.0f, pressScale: 0.975f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnExitApp, hoverScale: 1.0f, pressScale: 0.975f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnCheckUpdate, hoverScale: 1.0f, pressScale: 0.96f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnOpenPersonalization, hoverScale: 1.0f, pressScale: 0.96f, ownerWindow: this);
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnOpenGuide, hoverScale: 1.0f, pressScale: 0.96f, ownerWindow: this);
 
         // Apply custom taskbar & window icon (both WinUI AppWindow and Win32 WM_SETICON for instant taskbar refresh)
         ApplyWindowTaskbarIcon();
@@ -233,12 +234,18 @@ public sealed partial class MainWindow : Window
         OfflineRulesItemsControl.ItemsSource = _offlineRuleRows;
 
         RefreshUpdateButtonBadge();
-        RefreshAllViews();
+        if (!startHidden)
+        {
+            LoadBrandHeroIllustration();
+            RefreshAllViews();
+        }
         UpdateAutoRefreshTimerState(triggerImmediateRefresh: false);
     }
 
     private void LoadBrandHeroIllustration()
     {
+        if (_hasLoadedHeroIllustration) return;
+        _hasLoadedHeroIllustration = true;
         try
         {
             string imgPath = Path.Combine(AppContext.BaseDirectory, "Assets", "brand_hero_3d.png");
@@ -346,6 +353,7 @@ public sealed partial class MainWindow : Window
 
     public void ShowAndActivate()
     {
+        LoadBrandHeroIllustration();
         RefreshAllViews();
         if (!_appWindow.IsVisible)
         {
@@ -449,12 +457,20 @@ public sealed partial class MainWindow : Window
         if (res is { Success: true, HasUpdate: true, LatestRelease: not null } &&
             !string.Equals(ignored, res.LatestRelease.TagName, StringComparison.OrdinalIgnoreCase))
         {
+            SettingsUiKit.ApplyButtonStyle(BtnCheckUpdate, "TonalSoftButtonStyle");
+            BtnCheckUpdate.Height = 28;
+            BtnCheckUpdate.Padding = new Thickness(10, 0, 10, 0);
+            BtnCheckUpdate.CornerRadius = new CornerRadius(8);
             UpdateBadgeDot.Visibility = Visibility.Visible;
             TxtUpdateBtnLabel.Text = $"发现 {res.LatestRelease.TagName}";
             ToolTipService.SetToolTip(BtnCheckUpdate, $"发现新版本 {res.LatestRelease.TagName}，点击查看更新日志并一键在线更新");
         }
         else
         {
+            SettingsUiKit.ApplyButtonStyle(BtnCheckUpdate, "SubtleGhostButtonStyle");
+            BtnCheckUpdate.Height = 28;
+            BtnCheckUpdate.Padding = new Thickness(10, 0, 10, 0);
+            BtnCheckUpdate.CornerRadius = new CornerRadius(8);
             UpdateBadgeDot.Visibility = Visibility.Collapsed;
             TxtUpdateBtnLabel.Text = UpdateService.CurrentVersionDisplay;
             ToolTipService.SetToolTip(BtnCheckUpdate, $"当前版本 {UpdateService.CurrentVersionDisplay} · 点击检查更新");
@@ -493,6 +509,16 @@ public sealed partial class MainWindow : Window
         VisibilityChanged -= OnWindowVisibilityChanged;
         App.Current.UiStateChanged -= OnAppStateChanged;
         App.Current.UpdateStatusChanged -= OnUpdateStatusChanged;
+        if (_hIconBig != IntPtr.Zero)
+        {
+            NativeMethods.DestroyIcon(_hIconBig);
+            _hIconBig = IntPtr.Zero;
+        }
+        if (_hIconSmall != IntPtr.Zero)
+        {
+            NativeMethods.DestroyIcon(_hIconSmall);
+            _hIconSmall = IntPtr.Zero;
+        }
         Close();
     }
 
@@ -690,34 +716,7 @@ public sealed partial class MainWindow : Window
     {
         if (sender is Button btn)
         {
-            Md3SurfaceHelper.AttachSpringInteraction(btn, hoverLiftY: -1.8f, pressScale: 0.94f, magnetRange: 1.5f);
-        }
-    }
-
-    private void OnGhostButtonPointerEntered(object sender, PointerRoutedEventArgs e)
-    {
-        if (sender is Button btn)
-        {
-            btn.Opacity = 1.0;
-            btn.Background = ThemeManager.GetBrush("GhostHoverBgBrush", Color.FromArgb(20, 9, 9, 11));
-        }
-    }
-
-    private void OnGhostButtonPointerExited(object sender, PointerRoutedEventArgs e)
-    {
-        if (sender is Button btn)
-        {
-            btn.Background = new SolidColorBrush(Colors.Transparent);
-            if (btn.Tag is WorkspaceAppRowViewModel vm)
-            {
-                btn.Opacity = (btn.CommandParameter as string) switch
-                {
-                    "Delete" => vm.DeleteGhostOpacity,
-                    "Pin" => vm.PinGhostOpacity,
-                    "Hide" => vm.HideGhostOpacity,
-                    _ => 0.42
-                };
-            }
+            InteractionMotionHelper.AttachTactilePressFeedback(btn, hoverScale: 1.0f, pressScale: 0.94f, ownerWindow: this);
         }
     }
 
@@ -1046,6 +1045,25 @@ public sealed partial class MainWindow : Window
             bool isCompletelyEmpty = _workspaceRows.Count == 0 && _offlineRuleRows.Count == 0;
             EmptyWorkspaceState.Visibility = isCompletelyEmpty ? Visibility.Visible : Visibility.Collapsed;
             WorkspaceScrollViewer.Visibility = isCompletelyEmpty ? Visibility.Collapsed : Visibility.Visible;
+
+            if (!_hasPlayedInitialListStagger && _workspaceRows.Count > 0 && _appWindow.IsVisible)
+            {
+                _hasPlayedInitialListStagger = true;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    var containers = new List<UIElement>(8);
+                    int n = Math.Min(8, _workspaceRows.Count);
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (WorkspaceItemsControl.ContainerFromIndex(i) is UIElement elem)
+                            containers.Add(elem);
+                    }
+                    if (containers.Count > 0)
+                    {
+                        InteractionMotionHelper.AnimateStaggeredItems(containers, maxItems: 8, stepMs: 22);
+                    }
+                });
+            }
         }
         finally
         {
@@ -1108,19 +1126,24 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SyncOfflineSectionUi()
+    private void SyncOfflineSectionUi(bool animate = false)
     {
         int count = _offlineRuleRows.Count;
         OfflineRulesSection.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         TxtOfflineSectionHeader.Text = $"未运行的已配置软件 ({count})";
-        OfflineRulesItemsControl.Visibility = _offlineExpanded && count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        IconOfflineChevron.Glyph = _offlineExpanded ? "\uE70E" : "\uE70D";
+        bool showList = _offlineExpanded && count > 0;
+        OfflineRulesItemsControl.Visibility = showList ? Visibility.Visible : Visibility.Collapsed;
+        InteractionMotionHelper.AnimateChevronRotation(IconOfflineChevron, showList, immediate: !animate);
+        if (animate && showList)
+        {
+            InteractionMotionHelper.AnimateSectionReveal(OfflineRulesItemsControl);
+        }
     }
 
     private void OnToggleOfflineRulesClick(object sender, RoutedEventArgs e)
     {
         _offlineExpanded = !_offlineExpanded;
-        SyncOfflineSectionUi();
+        SyncOfflineSectionUi(animate: true);
     }
 
     private static DesktopWindowCandidate? PickBestCandidateForRule(
@@ -1295,9 +1318,9 @@ public sealed partial class MainWindow : Window
             _ => "点击一键隐藏该软件的任务栏与系统托盘图标"
         };
 
-        vm.DeleteGhostOpacity = 0.42;
-        vm.PinGhostOpacity = isPinned ? 0.88 : 0.42;
-        vm.HideGhostOpacity = anyIconHidden ? 0.88 : 0.42;
+        vm.DeleteGhostOpacity = rule != null ? 0.72 : 0.35;
+        vm.PinGhostOpacity = isPinned ? 0.96 : 0.65;
+        vm.HideGhostOpacity = anyIconHidden ? 0.96 : 0.65;
 
         vm.LastWindowHwnd = winHwnd;
         vm.LastWindowTitle = winTitle;
@@ -1657,13 +1680,36 @@ public sealed partial class MainWindow : Window
         try
         {
             var dlg = PreferenceDialogs.CreateStyledDialog(root, primaryText: "确认删除");
-            var content = new StackPanel { Width = 400, Spacing = 12, Padding = new Thickness(0, 4, 4, 4) };
+            SettingsUiKit.ConfigureDialog(dlg, targetWidth: 440, minWidth: 380, maxWidth: 480, maxHeight: 360, xamlRoot: root);
+            dlg.Opened += (s, _) =>
+            {
+                // 破坏性确认操作主按钮使用警示红语义
+                if (FindDialogPrimaryButton(s) is { } priBtn)
+                {
+                    SettingsUiKit.ApplyButtonStyle(priBtn, "DangerOutlineButtonStyle");
+                    priBtn.Height = 36;
+                    priBtn.CornerRadius = new CornerRadius(8);
+                    priBtn.Padding = new Thickness(16, 0, 16, 0);
+                    priBtn.FontFamily = SettingsUiKit.FontMedium;
+                    priBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    priBtn.Background = ThemeManager.GetBrush("DangerSurfaceBrush", Color.FromArgb(255, 254, 242, 242));
+                    priBtn.BorderBrush = ThemeManager.GetBrush("DangerBorderBrush", Color.FromArgb(255, 248, 180, 180));
+                    priBtn.Foreground = ThemeManager.GetBrush("DangerTextBrush", Color.FromArgb(255, 220, 38, 38));
+                }
+            };
+            var content = new StackPanel
+            {
+                Width = SettingsUiKit.ComputeResponsiveContentWidth(root, 400, 320),
+                Spacing = 12,
+                Padding = new Thickness(0, 4, 4, 4)
+            };
             content.Children.Add(PreferenceDialogs.CreateDialogHeader(
                 "确认移除软件规则？",
                 $"即将删除「{row.DisplayName} ({targetRule.ProcessName}.exe)」的贴边记忆、独立配置与图标隐藏设置。"));
             content.Children.Add(new TextBlock
             {
                 Text = "软件进程本身不会被关闭，当前贴边或隐藏中的窗口与图标将立即还原显示。",
+                FontFamily = SettingsUiKit.FontRegular,
                 FontSize = 12,
                 LineHeight = 18,
                 TextWrapping = TextWrapping.Wrap,
@@ -1936,27 +1982,52 @@ public sealed partial class MainWindow : Window
         App.Current.IsModalDialogOpen = true;
         try
         {
-            var dlg = new ContentDialog
+            var dlg = PreferenceDialogs.CreateStyledDialog(Content.XamlRoot, primaryText: string.Empty);
+            dlg.PrimaryButtonText = string.Empty;
+            dlg.CloseButtonText = "知道了";
+            dlg.DefaultButton = ContentDialogButton.Close;
+            SettingsUiKit.ConfigureDialog(dlg, targetWidth: 440, minWidth: 380, maxWidth: 480, maxHeight: 360, xamlRoot: Content.XamlRoot);
+
+            var body = new StackPanel
             {
-                Title = "需要管理员权限",
-                Content = new TextBlock
-                {
-                    Text = $"「{appName}」正在以管理员权限运行。\n受 Windows UIPI 安全隔离限制，普通权限的 EdgeStudio 无法移动或隐藏该窗口。\n\n请右键点击 EdgeStudio.exe 选择「以管理员身份运行」后再启用贴边或隐身。",
-                    TextWrapping = TextWrapping.Wrap,
-                    FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Microsoft YaHei"),
-                    FontSize = 13
-                },
-                CloseButtonText = "知道了",
-                DefaultButton = ContentDialogButton.Close,
-                Language = "zh-CN",
-                XamlRoot = Content.XamlRoot
+                Width = SettingsUiKit.ComputeResponsiveContentWidth(Content.XamlRoot, 400, 320),
+                Spacing = 12
             };
+            body.Children.Add(SettingsUiKit.CreateDialogHeader(
+                "需要管理员权限",
+                $"「{appName}」正以管理员身份运行（受 Windows UIPI 隔离限制）"));
+            body.Children.Add(new TextBlock
+            {
+                Text = "普通权限下的 EdgeStudio 无法移动或隐藏管理员权限窗口。\n\n请右键点击 EdgeStudio.exe 选择「以管理员身份运行」后再启用贴边或隐身。",
+                TextWrapping = TextWrapping.Wrap,
+                FontFamily = SettingsUiKit.FontRegular,
+                Language = "zh-CN",
+                FontSize = 13,
+                LineHeight = 20,
+                Foreground = ThemeManager.GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42))
+            });
+            dlg.Content = body;
             await dlg.ShowAsync();
         }
         finally
         {
             App.Current.IsModalDialogOpen = false;
         }
+    }
+
+    private static Button? FindDialogPrimaryButton(DependencyObject root)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is Button btn && string.Equals(btn.Name, "PrimaryButton", StringComparison.Ordinal))
+                return btn;
+            var nested = FindDialogPrimaryButton(child);
+            if (nested != null)
+                return nested;
+        }
+        return null;
     }
 
     private static BindTargetRule CreateRuleDraftForRow(WorkspaceAppRowViewModel row, bool enabledByDefault)

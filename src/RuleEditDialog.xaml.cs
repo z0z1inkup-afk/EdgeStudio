@@ -25,7 +25,14 @@ public sealed partial class RuleEditDialog : ContentDialog
         _target = rule;
         HideTrayIconSelected = isTrayIconHidden;
 
-        SettingsUiKit.ConfigureDialog(this, targetWidth: 760, minWidth: 720, maxWidth: 820, maxHeight: 690);
+        SettingsUiKit.ConfigureDialog(this, targetWidth: 760, minWidth: 680, maxWidth: 820, maxHeight: 690);
+        Loading += (_, _) =>
+        {
+            DialogRootPanel.Width = SettingsUiKit.ComputeResponsiveContentWidth(XamlRoot, 720, 480);
+            double scrollH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(XamlRoot, chromeOverhead: 184, minHeight: 240, maxHeight: 486);
+            TabGeneral.MaxHeight = scrollH;
+            TabBookmarkScroll.MaxHeight = scrollH;
+        };
         if (App.Current?.Config?.Personalization != null)
             ThemeManager.ApplyToDialog(this, App.Current.Config.Personalization);
 
@@ -33,6 +40,7 @@ public sealed partial class RuleEditDialog : ContentDialog
         TxtTitle.Text = $"软件配置 — {displayTitle}";
         TxtSubtitle.Text = $"{rule.ProcessName}.exe · 独立贴边规则与书签外观";
         BtnDeleteRule.Visibility = isExistingRule ? Visibility.Visible : Visibility.Collapsed;
+        InteractionMotionHelper.AttachTactilePressFeedback(BtnDeleteRule, hoverScale: 1.0f, pressScale: 0.96f);
 
         _tabBar = new SegmentedControlHost(
             [
@@ -45,9 +53,16 @@ public sealed partial class RuleEditDialog : ContentDialog
         _tabBar.SelectionChanged += idx =>
         {
             TabGeneral.Visibility = idx == 0 ? Visibility.Visible : Visibility.Collapsed;
-            TabBookmark.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
+            TabBookmarkScroll.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
             if (idx == 1)
+            {
                 EnsureBookmarkStyleEditor();
+                InteractionMotionHelper.AnimateSectionReveal(TabBookmarkScroll);
+            }
+            else
+            {
+                InteractionMotionHelper.AnimateSectionReveal(TabGeneral);
+            }
         };
         HeaderTabHost.Child = _tabBar.Root;
 
@@ -217,7 +232,7 @@ public sealed partial class RuleEditDialog : ContentDialog
         {
             _tabBar.SetSelectedIndex(0, silent: true);
             TabGeneral.Visibility = Visibility.Visible;
-            TabBookmark.Visibility = Visibility.Collapsed;
+            TabBookmarkScroll.Visibility = Visibility.Collapsed;
             TxtError.Text = "进程名不能为空。";
             TxtError.Visibility = Visibility.Visible;
             args.Cancel = true;

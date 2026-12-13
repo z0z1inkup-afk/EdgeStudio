@@ -121,7 +121,8 @@ internal sealed class MessageNotificationWatcher : IDisposable
         public bool BaselineInitialized { get; set; }
         public bool WasForeground { get; set; }
         public int ConsecutiveFailureCount { get; set; }
-        public int ResetVersion { get; set; }
+        public int ResetVersionField;
+        public object ThreadStartLock { get; } = new();
 
         public Dictionary<string, ChatSessionSnapshot> BaselineSnapshots { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, NotifiedSnapshot> LastNotifiedSnapshots { get; } = new(StringComparer.Ordinal);
@@ -210,27 +211,34 @@ internal sealed class MessageNotificationWatcher : IDisposable
     public void Start(NotificationHubSettings initialSettings)
     {
         UpdateSettings(initialSettings);
-
-        EnsureWorkerStarted(_wechatContext);
-        EnsureWorkerStarted(_qqContext);
     }
 
     private void EnsureWorkerStarted(AppWatcherContext ctx)
     {
-        if (ctx.WorkerThread != null) return;
-
-        ctx.WorkerThread = new Thread(() => AppWorkerLoop(ctx))
+        if (_disposed) return;
+        lock (ctx.ThreadStartLock)
         {
-            IsBackground = true,
-            Name = ctx.ThreadName
-        };
-        ctx.WorkerThread.Start();
+            if (_disposed || ctx.WorkerThread != null) return;
+
+            ctx.WorkerThread = new Thread(() => AppWorkerLoop(ctx))
+            {
+                IsBackground = true,
+                Name = ctx.ThreadName
+            };
+            ctx.WorkerThread.Start();
+        }
     }
 
     public void UpdateSettings(NotificationHubSettings settings)
     {
+        if (_disposed) return;
+
+        bool enableWeChat;
+        bool enableQq;
         lock (_settingsLock)
         {
+            if (_disposed) return;
+
             bool wasEnabled = _settings.Enabled;
             bool wasWeChat = _settings.EnableWeChat;
             bool wasQq = _settings.EnableQQ;
@@ -240,16 +248,28 @@ internal sealed class MessageNotificationWatcher : IDisposable
 
             if ((!wasEnabled && _settings.Enabled) || (!wasWeChat && _settings.EnableWeChat))
             {
-                _wechatContext.ResetVersion++;
+                Interlocked.Increment(ref _wechatContext.ResetVersionField);
             }
             if ((!wasEnabled && _settings.Enabled) || (!wasQq && _settings.EnableQQ))
             {
-                _qqContext.ResetVersion++;
+                Interlocked.Increment(ref _qqContext.ResetVersionField);
             }
+
+            enableWeChat = _settings.Enabled && _settings.EnableWeChat;
+            enableQq = _settings.Enabled && _settings.EnableQQ;
         }
 
-        _wechatContext.WakeSignal.Set();
-        _qqContext.WakeSignal.Set();
+        // 惰性按需启动：仅在对应监听源真正启用时才创建后台线程与 COM UIA 实例
+        if (enableWeChat)
+            EnsureWorkerStarted(_wechatContext);
+        if (enableQq)
+            EnsureWorkerStarted(_qqContext);
+
+        if (!_disposed)
+        {
+            try { _wechatContext.WakeSignal.Set(); } catch (ObjectDisposedException) { }
+            try { _qqContext.WakeSignal.Set(); } catch (ObjectDisposedException) { }
+        }
     }
 
     private NotificationHubSettings GetSettingsSnapshot()
@@ -287,14 +307,16 @@ internal sealed class MessageNotificationWatcher : IDisposable
                     {
                         ctx.ResetAllStateOnWorkerThread();
                     }
-                    ctx.WakeSignal.Wait(NormalPollIntervalMs);
-                    ctx.WakeSignal.Reset();
+                    // 关闭态彻底无限休眠（0 唤醒、0% CPU），仅由 UpdateSettings/Dispose 信号唤醒
+                    if (!WaitForSignalSafely(ctx.WakeSignal, Timeout.Infinite))
+                        break;
                     continue;
                 }
 
-                if (observedResetVersion != ctx.ResetVersion)
+                int currentResetVer = Volatile.Read(ref ctx.ResetVersionField);
+                if (observedResetVersion != currentResetVer)
                 {
-                    observedResetVersion = ctx.ResetVersion;
+                    observedResetVersion = currentResetVer;
                     ctx.ResetAllStateOnWorkerThread();
                 }
 
@@ -308,8 +330,17 @@ internal sealed class MessageNotificationWatcher : IDisposable
                 {
                     try
                     {
-                        PollContextOnce(ctx, pUia, pTrueCond, cfg);
-                        ctx.ConsecutiveFailureCount = 0;
+                        if (PollContextOnce(ctx, pUia, pTrueCond, cfg))
+                        {
+                            ctx.ConsecutiveFailureCount = 0;
+                        }
+                        else
+                        {
+                            ctx.ConsecutiveFailureCount++;
+                            waitMs = ctx.ConsecutiveFailureCount >= 6
+                                ? BackoffTier2Ms
+                                : (ctx.ConsecutiveFailureCount >= 3 ? BackoffTier1Ms : NormalPollIntervalMs);
+                        }
                     }
                     catch
                     {
@@ -325,8 +356,8 @@ internal sealed class MessageNotificationWatcher : IDisposable
                     waitMs = BackoffTier1Ms;
                 }
 
-                ctx.WakeSignal.Wait(waitMs);
-                ctx.WakeSignal.Reset();
+                if (!WaitForSignalSafely(ctx.WakeSignal, waitMs))
+                    break;
             }
         }
         finally
@@ -341,7 +372,30 @@ internal sealed class MessageNotificationWatcher : IDisposable
         }
     }
 
-    private void PollContextOnce(
+    private bool WaitForSignalSafely(ManualResetEventSlim signal, int timeoutMs)
+    {
+        if (_disposed) return false;
+        try
+        {
+            if (timeoutMs == Timeout.Infinite)
+            {
+                signal.Wait();
+            }
+            else
+            {
+                signal.Wait(timeoutMs);
+            }
+            if (_disposed) return false;
+            signal.Reset();
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
+    private bool PollContextOnce(
         AppWatcherContext ctx,
         IntPtr pUia,
         IntPtr pTrueCond,
@@ -354,7 +408,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
             {
                 ctx.ResetAllStateOnWorkerThread();
             }
-            return;
+            return true;
         }
 
         // 前台激活态仅暂停当前应用自身
@@ -367,7 +421,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
         if (target.Value.Hwnd == fgHwnd || (fgPid != 0 && fgPid == target.Value.Pid))
         {
             ctx.WasForeground = true;
-            return;
+            return true;
         }
 
         bool returnedFromForeground = ctx.WasForeground;
@@ -390,8 +444,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
 
         if (ctx.CachedSessionListElement == IntPtr.Zero)
         {
-            ctx.ConsecutiveFailureCount++;
-            return;
+            return false;
         }
 
         // 第一层：总未读数门控（常态 1200ms 仅读 1 个导航节点）
@@ -446,7 +499,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
         }
 
         if (!gatePassed)
-            return;
+            return true;
 
         // 第二层：仅扫描会话列表前 8 条直接子项
         var items = ReadTopSessionItems(ctx, pTrueCond, out bool listCallFailed);
@@ -563,6 +616,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
         {
             ctx.BaselineInitialized = true;
         }
+        return true;
     }
 
     private NotificationTargetWindow? ResolveSingleTarget(string appKey)
@@ -1391,16 +1445,37 @@ internal sealed class MessageNotificationWatcher : IDisposable
         if (_disposed) return;
         _disposed = true;
 
-        _wechatContext.WakeSignal.Set();
-        _qqContext.WakeSignal.Set();
+        try { _wechatContext.WakeSignal.Set(); } catch (ObjectDisposedException) { }
+        try { _qqContext.WakeSignal.Set(); } catch (ObjectDisposedException) { }
 
-        try { _wechatContext.WorkerThread?.Join(500); } catch { }
-        try { _qqContext.WorkerThread?.Join(500); } catch { }
+        bool wechatExited = true;
+        bool qqExited = true;
+        try
+        {
+            var t = _wechatContext.WorkerThread;
+            if (t != null) wechatExited = t.Join(500);
+        }
+        catch { wechatExited = false; }
+
+        try
+        {
+            var t = _qqContext.WorkerThread;
+            if (t != null) qqExited = t.Join(500);
+        }
+        catch { qqExited = false; }
 
         _wechatContext.WorkerThread = null;
         _qqContext.WorkerThread = null;
-        _wechatContext.WakeSignal.Dispose();
-        _qqContext.WakeSignal.Dispose();
+
+        // 仅当后台线程已确认退出时才释放 ManualResetEventSlim，防止慢跨进程 UIA 返回后撞 ObjectDisposedException
+        if (wechatExited)
+        {
+            try { _wechatContext.WakeSignal.Dispose(); } catch { }
+        }
+        if (qqExited)
+        {
+            try { _qqContext.WakeSignal.Dispose(); } catch { }
+        }
     }
 
     // ───────────────────────── 原生 COM VTable 委托与 Win32 ─────────────────────────

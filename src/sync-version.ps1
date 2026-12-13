@@ -220,6 +220,28 @@ if ($CheckOnly -or $VerifyChangelog) {
         }
     }
 
+    # 3.7 Embedded font assets readiness (non-blocking warning when missing)
+    $srcFontsDir = Join-Path $srcDir "Assets\Fonts"
+    $regFontPath = Join-Path $srcFontsDir "HarmonyOS_Sans_SC_Regular.ttf"
+    $medFontPath = Join-Path $srcFontsDir "HarmonyOS_Sans_SC_Medium.ttf"
+    $licFontPath = Join-Path $srcFontsDir "LICENSE_HarmonyOS_Sans.txt"
+    $fontMissing = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-Path -LiteralPath $regFontPath) -or (Get-Item -LiteralPath $regFontPath).Length -le 1MB) {
+        $fontMissing.Add("HarmonyOS_Sans_SC_Regular.ttf (>1MB)")
+    }
+    if (-not (Test-Path -LiteralPath $medFontPath) -or (Get-Item -LiteralPath $medFontPath).Length -le 1MB) {
+        $fontMissing.Add("HarmonyOS_Sans_SC_Medium.ttf (>1MB)")
+    }
+    if (-not (Test-Path -LiteralPath $licFontPath)) {
+        $fontMissing.Add("LICENSE_HarmonyOS_Sans.txt")
+    }
+    if ($fontMissing.Count -eq 0) {
+        Write-Host "[OK] Embedded font assets ready under src\Assets\Fonts\"
+    }
+    else {
+        $warnings.Add("Embedded font assets not yet complete under src\Assets\Fonts\: " + ($fontMissing -join ", "))
+    }
+
     foreach ($w in $warnings) {
         Write-Warning $w
     }

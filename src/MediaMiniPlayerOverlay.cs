@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
+using SteamEdgeHide.UIEffects;
 
 namespace SteamEdgeHide;
 
@@ -117,15 +118,6 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
     [DllImport("gdiplus.dll")]
     private static extern int GdipTranslateTextureTransform(IntPtr brush, float dx, float dy, int order);
 
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipStringFormatGetGenericTypographic(out IntPtr format);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipCloneStringFormat(IntPtr format, out IntPtr newFormat);
-
-    [DllImport("gdiplus.dll")]
-    private static extern int GdipGetStringFormatFlags(IntPtr format, out int flags);
-
     private readonly DispatcherQueue _dispatcher;
     private readonly DispatcherQueueTimer _animTimer;
 
@@ -146,6 +138,11 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
     private int _hoveredBtn = BtnNone;
     private int _pressedBtn = BtnNone;
     private bool _trackingLeave;
+    // 4 个按钮（索引 1..4）80ms 平滑悬停/按压插值进度
+    private readonly float[] _btnHoverProgress = new float[5];
+    private float _playPressProgress;
+    private long _lastBtnAnimTick;
+    private const float BtnAnimDurationMs = 80f;
 
     private RectI _prevBtnRect;
     private RectI _playBtnRect;
@@ -258,7 +255,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
                 if (hit != _hoveredBtn)
                 {
                     _hoveredBtn = hit;
-                    RenderAndPresent();
+                    KickButtonAnimOrRender();
                 }
                 return IntPtr.Zero;
             }
@@ -269,7 +266,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
                 {
                     _hoveredBtn = BtnNone;
                     _pressedBtn = BtnNone;
-                    RenderAndPresent();
+                    KickButtonAnimOrRender();
                 }
                 return IntPtr.Zero;
 
@@ -278,7 +275,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
                 int lx = (short)(lParam.ToInt64() & 0xFFFF);
                 int ly = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
                 _pressedBtn = HitTestButton(lx, ly);
-                if (_pressedBtn != BtnNone) RenderAndPresent();
+                if (_pressedBtn != BtnNone) KickButtonAnimOrRender();
                 return IntPtr.Zero;
             }
 
@@ -289,7 +286,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
                 int hit = HitTestButton(lx, ly);
                 int pressed = _pressedBtn;
                 _pressedBtn = BtnNone;
-                RenderAndPresent();
+                KickButtonAnimOrRender();
 
                 if (hit != BtnNone && hit == pressed)
                 {
@@ -386,6 +383,12 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         }
     }
 
+    public void InvalidateRenderCache()
+    {
+        if (_disposed || !_isShown) return;
+        RenderAndPresent();
+    }
+
     public void ShowVolumeHud(int percent, bool isMuted)
     {
         if (_disposed) return;
@@ -395,7 +398,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         if (_isShown)
         {
             RenderAndPresent();
-            EnsureAnimTimerRunning();
+            ScheduleAnimTimer();
         }
     }
 
@@ -507,14 +510,23 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         if (needRevealAnim)
         {
             _animClosing = false;
-            _isAnimating = true;
-            _animStartTick = Environment.TickCount64;
-            _animStartAlpha = _isShown ? _currentAlpha : (byte)0;
-            _animTargetAlpha = 255;
-            _animStartOffsetPx = _isShown ? _currentOffsetPx : (float)(4.0 * _scale);
-            _animTargetOffsetPx = 0f;
-            _currentAlpha = _animStartAlpha;
-            _currentOffsetPx = _animStartOffsetPx;
+            if (InteractionMotionHelper.AnimationsEnabled)
+            {
+                _isAnimating = true;
+                _animStartTick = Environment.TickCount64;
+                _animStartAlpha = _isShown ? _currentAlpha : (byte)0;
+                _animTargetAlpha = 255;
+                _animStartOffsetPx = _isShown ? _currentOffsetPx : (float)(4.0 * _scale);
+                _animTargetOffsetPx = 0f;
+                _currentAlpha = _animStartAlpha;
+                _currentOffsetPx = _animStartOffsetPx;
+            }
+            else
+            {
+                _isAnimating = false;
+                _currentAlpha = 255;
+                _currentOffsetPx = 0f;
+            }
         }
 
         RenderAndPresent();
@@ -530,10 +542,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
             _isShown = true;
         }
 
-        if (_isAnimating)
-        {
-            EnsureAnimTimerRunning();
-        }
+        ScheduleAnimTimer();
     }
 
     internal bool IsCursorInsideSelfOrBridge(NativeMethods.POINT pt) =>
@@ -542,6 +551,11 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
     public void HideFlyoutAnimated()
     {
         if (!_isShown || _animClosing) return;
+        if (!InteractionMotionHelper.AnimationsEnabled)
+        {
+            HideImmediate();
+            return;
+        }
         _animClosing = true;
         _isAnimating = true;
         _animStartTick = Environment.TickCount64;
@@ -549,7 +563,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         _animTargetAlpha = 0;
         _animStartOffsetPx = _currentOffsetPx;
         _animTargetOffsetPx = (float)(4.0 * _scale);
-        EnsureAnimTimerRunning();
+        ScheduleAnimTimer();
     }
 
     public void HideImmediate()
@@ -561,6 +575,9 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         _currentOffsetPx = 0f;
         _hoveredBtn = BtnNone;
         _pressedBtn = BtnNone;
+        Array.Clear(_btnHoverProgress, 0, _btnHoverProgress.Length);
+        _playPressProgress = 0f;
+        _lastBtnAnimTick = 0;
         _volumeHudUntilTick = 0;
 
         if (_hwnd != IntPtr.Zero && _isShown)
@@ -570,9 +587,109 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         }
     }
 
-    private void EnsureAnimTimerRunning()
+    private void KickButtonAnimOrRender()
     {
-        if (!_animTimer.IsRunning) _animTimer.Start();
+        if (!InteractionMotionHelper.AnimationsEnabled)
+        {
+            for (int i = 1; i <= 4; i++)
+                _btnHoverProgress[i] = (_hoveredBtn == i || _pressedBtn == i) ? 1f : 0f;
+            _playPressProgress = _pressedBtn == BtnPlayPause ? 1f : 0f;
+            _lastBtnAnimTick = 0;
+            RenderAndPresent();
+            return;
+        }
+
+        _lastBtnAnimTick = Environment.TickCount64;
+        RenderAndPresent();
+        ScheduleAnimTimer();
+    }
+
+    private bool HasActiveButtonAnim()
+    {
+        for (int i = 1; i <= 4; i++)
+        {
+            float target = (_hoveredBtn == i || _pressedBtn == i) ? 1f : 0f;
+            if (MathF.Abs(_btnHoverProgress[i] - target) > 0.005f)
+                return true;
+        }
+        float playTarget = _pressedBtn == BtnPlayPause ? 1f : 0f;
+        return MathF.Abs(_playPressProgress - playTarget) > 0.005f;
+    }
+
+    private bool StepButtonAnimations(long now)
+    {
+        float dtMs = _lastBtnAnimTick > 0 ? Math.Clamp(now - _lastBtnAnimTick, 1L, 50L) : 16f;
+        _lastBtnAnimTick = now;
+        float step = Math.Clamp(dtMs / BtnAnimDurationMs, 0.05f, 1f);
+        bool changed = false;
+
+        for (int i = 1; i <= 4; i++)
+        {
+            float target = (_hoveredBtn == i || _pressedBtn == i) ? 1f : 0f;
+            float cur = _btnHoverProgress[i];
+            float diff = target - cur;
+            if (MathF.Abs(diff) <= 0.005f)
+            {
+                if (cur != target)
+                {
+                    _btnHoverProgress[i] = target;
+                    changed = true;
+                }
+            }
+            else
+            {
+                _btnHoverProgress[i] = Math.Clamp(cur + MathF.Sign(diff) * MathF.Min(MathF.Abs(diff), step), 0f, 1f);
+                changed = true;
+            }
+        }
+
+        float playTarget = _pressedBtn == BtnPlayPause ? 1f : 0f;
+        float playDiff = playTarget - _playPressProgress;
+        if (MathF.Abs(playDiff) <= 0.005f)
+        {
+            if (_playPressProgress != playTarget)
+            {
+                _playPressProgress = playTarget;
+                changed = true;
+            }
+        }
+        else
+        {
+            _playPressProgress = Math.Clamp(_playPressProgress + MathF.Sign(playDiff) * MathF.Min(MathF.Abs(playDiff), step * 1.25f), 0f, 1f);
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    private void ScheduleAnimTimer()
+    {
+        if (_disposed) return;
+
+        bool needHighFreq = _isAnimating || HasActiveButtonAnim();
+        if (needHighFreq)
+        {
+            var fast = TimeSpan.FromMilliseconds(16);
+            if (_animTimer.Interval != fast)
+                _animTimer.Interval = fast;
+            if (!_animTimer.IsRunning)
+                _animTimer.Start();
+            return;
+        }
+
+        if (_volumeHudUntilTick > 0)
+        {
+            long remainMs = Math.Clamp(_volumeHudUntilTick - Environment.TickCount64 + 10, 24, 5000);
+            var oneshotWait = TimeSpan.FromMilliseconds(remainMs);
+            if (_animTimer.Interval != oneshotWait)
+                _animTimer.Interval = oneshotWait;
+            if (!_animTimer.IsRunning)
+                _animTimer.Start();
+            return;
+        }
+
+        if (_animTimer.IsRunning)
+            _animTimer.Stop();
     }
 
     private void OnAnimTick()
@@ -584,11 +701,17 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         }
 
         long now = Environment.TickCount64;
-        bool needHudExpire = _volumeHudUntilTick > 0 && now >= _volumeHudUntilTick;
-        if (needHudExpire)
+        bool needRedrawSurface = false;
+
+        if (_volumeHudUntilTick > 0 && now >= _volumeHudUntilTick)
         {
             _volumeHudUntilTick = 0;
-            if (_isShown) RenderAndPresent();
+            needRedrawSurface = true;
+        }
+
+        if (HasActiveButtonAnim() && StepButtonAnimations(now))
+        {
+            needRedrawSurface = true;
         }
 
         if (_isAnimating)
@@ -599,7 +722,15 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
             _currentAlpha = (byte)Math.Clamp(Math.Round(_animStartAlpha + (_animTargetAlpha - _animStartAlpha) * ease), 0, 255);
             _currentOffsetPx = (float)(_animStartOffsetPx + (_animTargetOffsetPx - _animStartOffsetPx) * ease);
 
-            PresentCurrentDib();
+            if (needRedrawSurface && _isShown)
+            {
+                RenderAndPresent();
+                needRedrawSurface = false;
+            }
+            else
+            {
+                PresentCurrentDib();
+            }
 
             if (rawT >= 1.0)
             {
@@ -612,10 +743,12 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
             }
         }
 
-        if (!_isAnimating && _volumeHudUntilTick == 0)
+        if (needRedrawSurface && _isShown)
         {
-            _animTimer.Stop();
+            RenderAndPresent();
         }
+
+        ScheduleAnimTimer();
     }
 
     private void EnsureWindowCreated()
@@ -1017,14 +1150,14 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         uint primaryText = _isDarkTheme ? BookmarkGdiPlus.ToArgb(255, 244, 246, 248) : BookmarkGdiPlus.ToArgb(255, 24, 28, 34);
         uint secondaryText = _isDarkTheme ? BookmarkGdiPlus.ToArgb(166, 244, 246, 248) : BookmarkGdiPlus.ToArgb(158, 24, 28, 34);
 
-        DrawCrispSingleLineText(g, title, x, cy + 14f * s, w, 20f * s, 14f * s, primaryText, centerAlign: false, bold: true);
+        DrawCrispSingleLineText(g, title, x, cy + 13.5f * s, w, 20f * s, 14f * s, primaryText, centerAlign: false, bold: true);
         if (!string.IsNullOrWhiteSpace(artist))
         {
-            DrawCrispSingleLineText(g, artist, x, cy + 36f * s, w, 17f * s, 12f * s, secondaryText, centerAlign: false, bold: false);
+            DrawCrispSingleLineText(g, artist, x, cy + 35.5f * s, w, 17f * s, 12f * s, secondaryText, centerAlign: false, bold: false);
         }
 
         // 第 3 行：音量 HUD > 实时歌词 > 3px 细圆角进度条
-        float row3Y = cy + 57f * s;
+        float row3Y = cy + 56.5f * s;
         if (_volumeHudUntilTick > Environment.TickCount64)
         {
             DrawVolumeHud(g, x, row3Y, w, accentR, accentG, accentB, s);
@@ -1034,7 +1167,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         if (_snapshot is { IsPlaying: true } && !string.IsNullOrWhiteSpace(_lyricText))
         {
             uint lyricColor = _isDarkTheme ? BookmarkGdiPlus.ToArgb(224, 244, 246, 248) : BookmarkGdiPlus.ToArgb(218, 24, 28, 34);
-            DrawCrispSingleLineText(g, _lyricText, x, row3Y - 1f * s, w, 17f * s, 11.5f * s, lyricColor, centerAlign: false, bold: false);
+            DrawCrispSingleLineText(g, _lyricText, x, row3Y, w, 17f * s, 11.5f * s, lyricColor, centerAlign: false, bold: false);
             return;
         }
 
@@ -1085,7 +1218,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         uint trackFill = _volumeHudMuted ? BookmarkGdiPlus.ToArgb(140, 156, 163, 175) : BookmarkGdiPlus.ToArgb(255, accentR, accentG, accentB);
         DrawProgressBar(g, barX, barY, barW, barH, _volumeHudMuted ? 0.0 : _volumeHudPercent / 100.0, trackBg, trackFill);
 
-        DrawCrispSingleLineText(g, pctText, x + w - pctW, rowY - 1f * s, pctW, 16f * s, 10.5f * s, fg, centerAlign: false, bold: true);
+        DrawCrispSingleLineText(g, pctText, x + w - pctW, rowY, pctW, 16f * s, 10.5f * s, fg, centerAlign: false, bold: true);
     }
 
     private static void DrawProgressBar(IntPtr g, float x, float y, float w, float h, double ratio, uint bgColor, uint fillColor)
@@ -1135,27 +1268,44 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         DrawSmallCircleBtnBg(g, prevX, smallY, smallSize, BtnPrev, hoverCircle, pressCircle);
         DrawPrevGlyph(g, prevX + smallSize * 0.5f, smallY + smallSize * 0.5f, s, iconNorm);
 
-        // 播放 / 暂停 主锚点圆按钮
-        bool playHover = _hoveredBtn == BtnPlayPause;
-        bool playPress = _pressedBtn == BtnPlayPause;
-        uint mainBg = _isDarkTheme
-            ? BookmarkGdiPlus.ToArgb((byte)(playPress ? 255 : (playHover ? 248 : 235)), 255, 255, 255)
-            : (playPress ? BookmarkGdiPlus.ToArgb(255, 48, 56, 66) : (playHover ? BookmarkGdiPlus.ToArgb(255, 38, 46, 56) : BookmarkGdiPlus.ToArgb(255, 30, 36, 43)));
+        // 播放 / 暂停 主锚点圆按钮（带 80ms 悬停平滑提亮 + 按压 0.94 微缩反馈）
+        float playHoverP = _btnHoverProgress[BtnPlayPause];
+        float playPressP = _playPressProgress;
+        float playScale = 1f - 0.06f * playPressP;
+        float playCx = playX + mainSize * 0.5f;
+        float playCy = playY + mainSize * 0.5f;
+        float scaledMainSize = mainSize * playScale;
+        float scaledPlayX = playCx - scaledMainSize * 0.5f;
+        float scaledPlayY = playCy - scaledMainSize * 0.5f;
+
+        uint mainBg;
+        if (_isDarkTheme)
+        {
+            byte a = (byte)Math.Clamp(Math.Round(235 + 13 * playHoverP + 7 * playPressP), 235, 255);
+            mainBg = BookmarkGdiPlus.ToArgb(a, 255, 255, 255);
+        }
+        else
+        {
+            byte r = (byte)Math.Clamp(Math.Round(30 + 8 * playHoverP + 10 * playPressP), 0, 255);
+            byte gCh = (byte)Math.Clamp(Math.Round(36 + 10 * playHoverP + 10 * playPressP), 0, 255);
+            byte b = (byte)Math.Clamp(Math.Round(43 + 13 * playHoverP + 10 * playPressP), 0, 255);
+            mainBg = BookmarkGdiPlus.ToArgb(255, r, gCh, b);
+        }
         uint mainIcon = _isDarkTheme ? BookmarkGdiPlus.ToArgb(255, 20, 23, 26) : BookmarkGdiPlus.ToArgb(255, 255, 255, 255);
 
         if (BookmarkGdiPlus.GdipCreateSolidFill(mainBg, out IntPtr mainBrush) == 0 && mainBrush != IntPtr.Zero)
         {
-            BookmarkGdiPlus.GdipFillEllipse(g, mainBrush, playX, playY, mainSize, mainSize);
+            BookmarkGdiPlus.GdipFillEllipse(g, mainBrush, scaledPlayX, scaledPlayY, scaledMainSize, scaledMainSize);
             BookmarkGdiPlus.GdipDeleteBrush(mainBrush);
         }
 
         if (_snapshot is { IsPlaying: true })
         {
-            DrawPauseGlyph(g, playX + mainSize * 0.5f, playY + mainSize * 0.5f, s, mainIcon);
+            DrawPauseGlyph(g, playCx, playCy, s * playScale, mainIcon);
         }
         else
         {
-            DrawPlayGlyph(g, playX + mainSize * 0.5f, playY + mainSize * 0.5f, s, mainIcon);
+            DrawPlayGlyph(g, playCx, playCy, s * playScale, mainIcon);
         }
 
         // 下一首
@@ -1163,13 +1313,14 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         DrawNextGlyph(g, nextX + smallSize * 0.5f, nextY + smallSize * 0.5f, s, iconNorm);
 
         // 「词」微徽章
-        bool lyricHover = _hoveredBtn == BtnLyric;
+        float lyricHoverP = _btnHoverProgress[BtnLyric];
         IntPtr lyrPath = CreateRoundedRectPath(lyricX, lyricY, lyricW, lyricH, 6f * s);
         if (lyrPath != IntPtr.Zero)
         {
             if (_desktopLyricsEnabled)
             {
-                uint fill = BookmarkGdiPlus.ToArgb((byte)(lyricHover ? 255 : 235), accentR, accentG, accentB);
+                byte lyrA = (byte)Math.Clamp(Math.Round(235 + 20 * lyricHoverP), 235, 255);
+                uint fill = BookmarkGdiPlus.ToArgb(lyrA, accentR, accentG, accentB);
                 if (BookmarkGdiPlus.GdipCreateSolidFill(fill, out IntPtr lBrush) == 0 && lBrush != IntPtr.Zero)
                 {
                     BookmarkGdiPlus.GdipFillPath(g, lBrush, lyrPath);
@@ -1180,10 +1331,16 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
             }
             else
             {
-                if (lyricHover && BookmarkGdiPlus.GdipCreateSolidFill(hoverCircle, out IntPtr lHover) == 0 && lHover != IntPtr.Zero)
+                if (lyricHoverP > 0.01f)
                 {
-                    BookmarkGdiPlus.GdipFillPath(g, lHover, lyrPath);
-                    BookmarkGdiPlus.GdipDeleteBrush(lHover);
+                    byte baseA = (byte)((hoverCircle >> 24) & 0xFF);
+                    byte effA = (byte)Math.Clamp(Math.Round(baseA * lyricHoverP), 0, 255);
+                    uint blendedHover = (uint)(effA << 24) | (hoverCircle & 0x00FFFFFF);
+                    if (BookmarkGdiPlus.GdipCreateSolidFill(blendedHover, out IntPtr lHover) == 0 && lHover != IntPtr.Zero)
+                    {
+                        BookmarkGdiPlus.GdipFillPath(g, lHover, lyrPath);
+                        BookmarkGdiPlus.GdipDeleteBrush(lHover);
+                    }
                 }
                 uint rimCol = _isDarkTheme ? BookmarkGdiPlus.ToArgb(75, 255, 255, 255) : BookmarkGdiPlus.ToArgb(55, 15, 23, 42);
                 if (BookmarkGdiPlus.GdipCreatePen1(rimCol, 1f, 2, out IntPtr lPen) == 0 && lPen != IntPtr.Zero)
@@ -1208,8 +1365,14 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
 
     private void DrawSmallCircleBtnBg(IntPtr g, float x, float y, float size, int btnId, uint hoverCol, uint pressCol)
     {
-        if (_pressedBtn != btnId && _hoveredBtn != btnId) return;
-        uint col = _pressedBtn == btnId ? pressCol : hoverCol;
+        float p = _btnHoverProgress[btnId];
+        if (p <= 0.01f && _pressedBtn != btnId) return;
+
+        uint baseCol = _pressedBtn == btnId ? pressCol : hoverCol;
+        byte baseA = (byte)((baseCol >> 24) & 0xFF);
+        byte effA = (byte)Math.Clamp(Math.Round(baseA * Math.Max(p, _pressedBtn == btnId ? 1f : 0f)), 0, 255);
+        uint col = (uint)(effA << 24) | (baseCol & 0x00FFFFFF);
+
         if (BookmarkGdiPlus.GdipCreateSolidFill(col, out IntPtr brush) == 0 && brush != IntPtr.Zero)
         {
             BookmarkGdiPlus.GdipFillEllipse(g, brush, x, y, size, size);
@@ -1353,7 +1516,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         }
     }
 
-    private static void DrawCrispSingleLineText(
+    private void DrawCrispSingleLineText(
         IntPtr g,
         string text,
         float x,
@@ -1366,54 +1529,22 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         bool bold)
     {
         if (string.IsNullOrEmpty(text) || w < 6f) return;
-        if (BookmarkGdiPlus.GdipCreateFontFamilyFromName("Microsoft YaHei", IntPtr.Zero, out IntPtr family) != 0 || family == IntPtr.Zero)
-            return;
 
-        IntPtr font = IntPtr.Zero;
-        IntPtr genericTypo = IntPtr.Zero;
-        IntPtr fmt = IntPtr.Zero;
-        IntPtr brush = IntPtr.Zero;
-
-        try
-        {
-            if (BookmarkGdiPlus.GdipCreateFont(family, fontSizePx, bold ? 1 : 0, 2 /* UnitPixel */, out font) != 0 || font == IntPtr.Zero)
-                return;
-
-            if (GdipStringFormatGetGenericTypographic(out genericTypo) != 0 || genericTypo == IntPtr.Zero ||
-                GdipCloneStringFormat(genericTypo, out fmt) != 0 || fmt == IntPtr.Zero)
-            {
-                if (BookmarkGdiPlus.GdipCreateStringFormat(0, 0x0804, out fmt) != 0 || fmt == IntPtr.Zero)
-                    return;
-            }
-
-            _ = GdipGetStringFormatFlags(fmt, out int baseFlags);
-            BookmarkGdiPlus.GdipSetStringFormatFlags(fmt, baseFlags | 0x1000 /* NoWrap */);
-            BookmarkGdiPlus.GdipSetStringFormatTrimming(fmt, 3 /* EllipsisCharacter */);
-            BookmarkGdiPlus.GdipSetStringFormatAlign(fmt, centerAlign ? 1 : 0);
-            BookmarkGdiPlus.GdipSetStringFormatLineAlign(fmt, 1 /* Center */);
-
-            if (BookmarkGdiPlus.GdipCreateSolidFill(argbColor, out brush) == 0 && brush != IntPtr.Zero)
-            {
-                BookmarkGdiPlus.GdipSetTextRenderingHint(g, 3 /* AntiAliasGridFit */);
-                GdipSetTextContrast(g, 0);
-                var rect = new BookmarkGdiPlus.RectF
-                {
-                    X = MathF.Round(x),
-                    Y = MathF.Round(y),
-                    Width = MathF.Round(w),
-                    Height = MathF.Round(h)
-                };
-                BookmarkGdiPlus.GdipDrawString(g, text, text.Length, font, ref rect, fmt, brush);
-            }
-        }
-        finally
-        {
-            if (brush != IntPtr.Zero) BookmarkGdiPlus.GdipDeleteBrush(brush);
-            if (fmt != IntPtr.Zero) BookmarkGdiPlus.GdipDeleteStringFormat(fmt);
-            if (genericTypo != IntPtr.Zero) BookmarkGdiPlus.GdipDeleteStringFormat(genericTypo);
-            if (font != IntPtr.Zero) BookmarkGdiPlus.GdipDeleteFont(font);
-            BookmarkGdiPlus.GdipDeleteFontFamily(family);
-        }
+        GdiFontProvider.DrawText(
+            g,
+            text,
+            x,
+            y,
+            w,
+            h,
+            fontSizePx,
+            argbColor,
+            weight: bold ? GdiFontWeight.Medium : GdiFontWeight.Regular,
+            singleLine: true,
+            horizontalAlign: centerAlign ? 1 : 0,
+            typographic: true,
+            dpiScale: (float)_scale,
+            restoreGraphicsState: true);
     }
 
     private static IntPtr CreateRoundedRectPath(float x, float y, float w, float h, float r)

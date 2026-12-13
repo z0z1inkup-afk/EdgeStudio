@@ -23,18 +23,22 @@ public static class UpdateDialog
     public static async Task ShowAsync(XamlRoot xamlRoot, UpdateCheckResult? initialResult = null)
     {
         var cfg = App.Current.Config;
-        var font = SettingsUiKit.EditorialFont;
+        var font = SettingsUiKit.FontRegular;
+        var mediumFont = SettingsUiKit.FontMedium;
 
         var dlg = PreferenceDialogs.CreateStyledDialog(xamlRoot, primaryText: "检查更新");
-        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 580, minWidth: 540, maxWidth: 620, maxHeight: 620);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 580, minWidth: 500, maxWidth: 620, maxHeight: 620, xamlRoot: xamlRoot);
+
+        double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 540, 400);
+        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 180, minHeight: 220, maxHeight: 450);
 
         var statusPillText = new TextBlock
         {
             Text = UpdateService.CurrentVersionDisplay,
-            FontFamily = font,
+            FontFamily = mediumFont,
             Language = "zh-CN",
             FontSize = 11,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             Foreground = ThemeManager.GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42)),
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -50,7 +54,7 @@ public static class UpdateDialog
 
         var root = new StackPanel
         {
-            Width = 540,
+            Width = contentW,
             Spacing = 12,
             Language = "zh-CN"
         };
@@ -118,10 +122,10 @@ public static class UpdateDialog
         var okTitle = new TextBlock
         {
             Text = $"当前已是最新版本 ({UpdateService.CurrentVersionDisplay})",
-            FontFamily = font,
+            FontFamily = mediumFont,
             Language = "zh-CN",
             FontSize = SettingsUiKit.GroupTitleFontSize,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11))
         };
         var okSubtitle = new TextBlock
@@ -155,10 +159,10 @@ public static class UpdateDialog
         var txtNewVerTitle = new TextBlock
         {
             Text = "发现新版本",
-            FontFamily = font,
+            FontFamily = mediumFont,
             Language = "zh-CN",
             FontSize = SettingsUiKit.GroupTitleFontSize,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11))
         };
         var txtNewVerMeta = new TextBlock
@@ -242,7 +246,7 @@ public static class UpdateDialog
             ],
             initialIndex: cfg.Update.UseMirrorAccelerator ? 1 : 0,
             compact: true,
-            fixedWidth: 210);
+            fixedWidth: 224);
         channelSeg.SelectionChanged += idx =>
         {
             cfg.Update.UseMirrorAccelerator = idx == 1;
@@ -354,15 +358,21 @@ public static class UpdateDialog
             CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
             Padding = new Thickness(12, 10, 12, 10)
         };
-        var errRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        errRow.Children.Add(new FontIcon
+        var errRow = new Grid { ColumnSpacing = 8 };
+        errRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        errRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var errIcon = new FontIcon
         {
             Glyph = "\uE7BA",
             FontSize = 15,
             Foreground = ThemeManager.GetBrush("DangerTitleBrush", Color.FromArgb(255, 185, 28, 28)),
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 2, 0, 0)
-        });
+        };
+        Grid.SetColumn(errIcon, 0);
+        errRow.Children.Add(errIcon);
+
         var txtErrorDetail = new TextBlock
         {
             Text = "检查更新失败。",
@@ -371,9 +381,9 @@ public static class UpdateDialog
             FontSize = SettingsUiKit.SubtextFontSize,
             LineHeight = 18,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = ThemeManager.GetBrush("DangerBodyBrush", Color.FromArgb(255, 127, 29, 29)),
-            Width = 456
+            Foreground = ThemeManager.GetBrush("DangerBodyBrush", Color.FromArgb(255, 127, 29, 29))
         };
+        Grid.SetColumn(txtErrorDetail, 1);
         errRow.Children.Add(txtErrorDetail);
         errBanner.Child = errRow;
         errorPanel.Children.Add(errBanner);
@@ -382,15 +392,17 @@ public static class UpdateDialog
         var btnErrUseMirror = new Button
         {
             Content = "切换国内加速并重试",
-            Height = 30,
-            Padding = new Thickness(12, 0, 12, 0),
-            FontFamily = font,
-            Language = "zh-CN",
-            FontSize = 12
+            Language = "zh-CN"
         };
-        if (Application.Current.Resources["RowActionButtonStyle"] is Style mirrorBtnStyle)
-            btnErrUseMirror.Style = mirrorBtnStyle;
-        var btnErrOpenBrowser = CreateLinkButton("浏览器手动下载", UpdateService.ReleasesPageUrl);
+        SettingsUiKit.ApplyButtonStyle(btnErrUseMirror, "TonalSoftButtonStyle");
+        btnErrUseMirror.Height = 32;
+        btnErrUseMirror.Padding = new Thickness(12, 0, 12, 0);
+        btnErrUseMirror.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
+        btnErrUseMirror.FontFamily = mediumFont;
+        btnErrUseMirror.FontSize = 12;
+        InteractionMotionHelper.AttachTactilePressFeedback(btnErrUseMirror, hoverScale: 1.0f, pressScale: 0.96f);
+
+        var btnErrOpenBrowser = CreateLinkButton("浏览器手动下载", UpdateService.ReleasesPageUrl, height: 32);
         errActions.Children.Add(btnErrUseMirror);
         errActions.Children.Add(btnErrOpenBrowser);
         errorPanel.Children.Add(errActions);
@@ -399,7 +411,9 @@ public static class UpdateDialog
         mainCardBody.Children.Add(upToDatePanel);
         mainCardBody.Children.Add(updatePanel);
         mainCardBody.Children.Add(errorPanel);
-        root.Children.Add(SettingsUiKit.CreateCard(null, mainCardBody));
+
+        var bodyStack = new StackPanel { Spacing = 12, Padding = new Thickness(0, 0, 2, 4) };
+        bodyStack.Children.Add(SettingsUiKit.CreateCard(null, mainCardBody));
 
         // ── Auto-Check Preference Card ──
         var autoCheckRow = SettingsUiKit.CreateToggleRow(
@@ -411,7 +425,16 @@ public static class UpdateDialog
                 cfg.Update.AutoCheckOnStartup = enabled;
                 App.Current.SaveConfigInternal();
             });
-        root.Children.Add(SettingsUiKit.CreateCard(null, autoCheckRow.Row, padding: new Thickness(16, 10, 16, 10)));
+        bodyStack.Children.Add(SettingsUiKit.CreateCard(null, autoCheckRow.Row, padding: new Thickness(16, 10, 16, 10)));
+
+        root.Children.Add(new ScrollViewer
+        {
+            MaxHeight = scrollMaxH,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 4, 0),
+            Content = bodyStack
+        });
 
         dlg.Content = root;
 
@@ -691,23 +714,24 @@ public static class UpdateDialog
         await dlg.ShowAsync();
     }
 
-    private static Button CreateLinkButton(string label, string url)
+    private static Button CreateLinkButton(string label, string url, double height = 28)
     {
         var btn = new Button
         {
-            Height = 28,
-            Padding = new Thickness(10, 0, 10, 0),
-            FontFamily = SettingsUiKit.EditorialFont,
-            Language = "zh-CN",
-            FontSize = 11,
             Tag = url,
             VerticalAlignment = VerticalAlignment.Center
         };
-        if (Application.Current.Resources["RowActionButtonStyle"] is Style style)
-            btn.Style = style;
+        SettingsUiKit.ApplyButtonStyle(btn, "RowActionButtonStyle");
+        btn.Height = height;
+        btn.Padding = new Thickness(10, 0, 10, 0);
+        btn.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
+        btn.FontFamily = SettingsUiKit.FontRegular;
+        btn.Language = "zh-CN";
+        btn.FontSize = height >= 32 ? 12 : 11.5;
+        InteractionMotionHelper.AttachTactilePressFeedback(btn, hoverScale: 1.0f, pressScale: 0.96f);
 
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-        content.Children.Add(new TextBlock { Text = label, FontSize = 11 });
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, IsHitTestVisible = false };
+        content.Children.Add(new TextBlock { Text = label, FontSize = height >= 32 ? 12 : 11.5 });
         content.Children.Add(new FontIcon { Glyph = "\uE8A7", FontSize = 10 });
         btn.Content = content;
 

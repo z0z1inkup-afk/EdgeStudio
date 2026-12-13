@@ -36,6 +36,8 @@ public static class PreferenceDialogs
 
         if (res["PrimaryInkButtonStyle"] is Style priStyle)
             dlg.PrimaryButtonStyle = priStyle;
+        if (res["SubtleGhostButtonStyle"] is Style subtleStyle)
+            dlg.SecondaryButtonStyle = subtleStyle;
         if (res["SecondarySoftButtonStyle"] is Style secStyle)
             dlg.CloseButtonStyle = secStyle;
 
@@ -48,18 +50,21 @@ public static class PreferenceDialogs
     public static async Task<bool> ShowDesktopDoubleClickDialogAsync(XamlRoot xamlRoot, AppConfig config)
     {
         var dlg = CreateStyledDialog(xamlRoot);
-        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 600, minWidth: 560, maxWidth: 640, maxHeight: 620);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 600, minWidth: 520, maxWidth: 640, maxHeight: 640, xamlRoot: xamlRoot);
 
-        var root = new StackPanel { Width = 560, Spacing = 12 };
+        double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 560, 420);
+        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 180, minHeight: 240, maxHeight: 470);
+        var root = new StackPanel { Width = contentW, Spacing = 12 };
         root.Children.Add(SettingsUiKit.CreateDialogHeader(
             "桌面空白处双击设置",
             "双击桌面空白壁纸时触发快捷操作，自动避让桌面图标"));
 
+        var bodyStack = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 2, 4) };
         var (enableRow, tglEnabled, _) = SettingsUiKit.CreateToggleRow(
             "启用桌面双击控制",
             "开启后双击桌面空白处自动执行下方预设动作",
             config.DesktopDoubleClick.Enabled);
-        root.Children.Add(SettingsUiKit.CreateCard(null, enableRow, new Thickness(14, 10, 14, 10)));
+        bodyStack.Children.Add(SettingsUiKit.CreateCard(null, enableRow, new Thickness(14, 10, 14, 10)));
 
         int initModeIdx = config.DesktopDoubleClick.Mode switch
         {
@@ -79,11 +84,15 @@ public static class PreferenceDialogs
             idx =>
             {
                 if (rulesCard != null)
+                {
                     rulesCard.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
+                    if (idx == 1)
+                        InteractionMotionHelper.AnimateSectionReveal(rulesCard);
+                }
             });
 
         var actionCard = SettingsUiKit.CreateCard("双击触发动作", radioGroup.Root, new Thickness(14, 11, 14, 11));
-        root.Children.Add(actionCard);
+        bodyStack.Children.Add(actionCard);
 
         var rulesBody = new StackPanel { Spacing = 8 };
         rulesBody.Children.Add(SettingsUiKit.CreateFieldLabel("目标软件", "不勾选时默认控制全部已绑定软件"));
@@ -141,7 +150,16 @@ public static class PreferenceDialogs
 
         rulesCard = SettingsUiKit.CreateCard("指定控制范围", rulesBody, new Thickness(14, 10, 14, 10));
         rulesCard.Visibility = initModeIdx == 1 ? Visibility.Visible : Visibility.Collapsed;
-        root.Children.Add(rulesCard);
+        bodyStack.Children.Add(rulesCard);
+
+        root.Children.Add(new ScrollViewer
+        {
+            MaxHeight = scrollMaxH,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 4, 0),
+            Content = bodyStack
+        });
 
         void SyncEnabledUi()
         {
@@ -178,9 +196,11 @@ public static class PreferenceDialogs
     public static async Task<bool> ShowPinBorderStyleDialogAsync(XamlRoot xamlRoot, AppConfig config)
     {
         var dlg = CreateStyledDialog(xamlRoot);
-        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 680, maxWidth: 780, maxHeight: 620);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 640, maxWidth: 780, maxHeight: 640, xamlRoot: xamlRoot);
 
-        var root = new StackPanel { Width = 680, Spacing = 12 };
+        double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 680, 480);
+        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 180, minHeight: 240, maxHeight: 480);
+        var root = new StackPanel { Width = contentW, Spacing = 12 };
         root.Children.Add(SettingsUiKit.CreateDialogHeader(
             "置顶窗口高亮描边",
             "自定义置顶窗口鼠标穿透外框的色彩、粗细与圆角"));
@@ -212,7 +232,13 @@ public static class PreferenceDialogs
             HorizontalAlignment = HorizontalAlignment.Left
         };
 
-        var presetsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        // 3×2 等宽网格色卡，彻底杜绝高 DPI 与新字体右侧裁切
+        var presetsGrid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+        for (int c = 0; c < 3; c++)
+            presetsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int r = 0; r < 2; r++)
+            presetsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
         (string Name, string Hex)[] presets =
         [
             ("琥珀", "#F59E0B"),
@@ -223,19 +249,32 @@ public static class PreferenceDialogs
             ("曜石", "#09090B")
         ];
 
-        foreach (var (name, hex) in presets)
+        var swatchButtons = new List<(string Hex, Button Btn)>();
+        for (int i = 0; i < presets.Length; i++)
         {
+            var (name, hex) = presets[i];
             var (r, g, b) = PinBorderSettings.ParseRgb(hex);
             var swatchBtn = new Button
             {
-                Padding = new Thickness(7, 0, 9, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(8, 0, 8, 0),
                 Height = 28,
                 CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
-                Background = s_white,
-                BorderBrush = s_hairline,
                 BorderThickness = new Thickness(1)
             };
-            var swRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+            SettingsUiKit.ApplyButtonStyle(swatchBtn, "RowActionButtonStyle");
+            swatchBtn.Height = 28;
+            swatchBtn.Padding = new Thickness(8, 0, 8, 0);
+            swatchBtn.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
+            InteractionMotionHelper.AttachTactilePressFeedback(swatchBtn, hoverScale: 1.0f, pressScale: 0.96f);
+
+            var swRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                IsHitTestVisible = false
+            };
             swRow.Children.Add(new Border
             {
                 Width = 9,
@@ -247,18 +286,21 @@ public static class PreferenceDialogs
             swRow.Children.Add(new TextBlock
             {
                 Text = name,
-                FontFamily = SettingsUiKit.EditorialFont,
+                FontFamily = SettingsUiKit.FontRegular,
                 Language = "zh-CN",
-                FontSize = 11,
+                FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center,
                 Foreground = s_inkPrimary
             });
             swatchBtn.Content = swRow;
             swatchBtn.Click += (_, _) => txtHex.Text = hex;
-            presetsRow.Children.Add(swatchBtn);
+            Grid.SetRow(swatchBtn, i / 3);
+            Grid.SetColumn(swatchBtn, i % 3);
+            presetsGrid.Children.Add(swatchBtn);
+            swatchButtons.Add((hex, swatchBtn));
         }
 
-        colorBody.Children.Add(presetsRow);
+        colorBody.Children.Add(presetsGrid);
 
         var hexRow = new Grid { ColumnSpacing = 10 };
         hexRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -303,10 +345,10 @@ public static class PreferenceDialogs
         previewContent.Children.Add(new TextBlock
         {
             Text = "置顶窗口模拟边框",
-            FontFamily = SettingsUiKit.EditorialFont,
+            FontFamily = SettingsUiKit.FontMedium,
             Language = "zh-CN",
             FontSize = 13,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             Foreground = s_inkPrimary
         });
         previewContent.Children.Add(new TextBlock
@@ -331,7 +373,14 @@ public static class PreferenceDialogs
         Grid.SetColumn(previewStage, 1);
         bodyGrid.Children.Add(previewStage);
 
-        root.Children.Add(bodyGrid);
+        root.Children.Add(new ScrollViewer
+        {
+            MaxHeight = scrollMaxH,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 4, 0),
+            Content = bodyGrid
+        });
 
         void RefreshPreview()
         {
@@ -342,6 +391,14 @@ public static class PreferenceDialogs
             geoCard.Opacity = on ? 1.0 : 0.48;
 
             string normHex = PinBorderSettings.NormalizeHexColor(txtHex.Text, config.PinBorder.ColorHex);
+            var accentBrush = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
+            foreach (var (hex, btn) in swatchButtons)
+            {
+                bool active = string.Equals(normHex, hex, StringComparison.OrdinalIgnoreCase);
+                btn.Background = s_white;
+                btn.BorderBrush = active ? accentBrush : s_hairline;
+                btn.BorderThickness = new Thickness(active ? 1.5 : 1);
+            }
             var (r, g, b) = PinBorderSettings.ParseRgb(normHex);
             int th = Math.Clamp((int)Math.Round(sldThickness.Value), 1, 8);
             int rad = Math.Clamp((int)Math.Round(sldRadius.Value), 0, 20);
@@ -392,14 +449,12 @@ public static class PreferenceDialogs
         Action<NotificationHubSettings>? onTestNotification)
     {
         var dlg = CreateStyledDialog(xamlRoot);
-        double hostHeight = xamlRoot.Size.Height > 0 ? xamlRoot.Size.Height : 760;
-        double dialogMaxHeight = Math.Clamp(hostHeight - 56, 460, 680);
-        double scrollMaxHeight = Math.Clamp(dialogMaxHeight - 182, 260, 490);
-        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 680, minWidth: 640, maxWidth: 740, maxHeight: dialogMaxHeight);
+        double scrollMaxHeight = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 182, minHeight: 240, maxHeight: 490);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 680, minWidth: 600, maxWidth: 740, maxHeight: 680, xamlRoot: xamlRoot);
 
         var outerGrid = new Grid
         {
-            Width = 640,
+            Width = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 640, 460),
             RowSpacing = 10,
             Language = "zh-CN"
         };
@@ -417,15 +472,14 @@ public static class PreferenceDialogs
         var btnTest = new Button
         {
             Content = "发送测试通知",
-            Height = 30,
-            Padding = new Thickness(12, 0, 12, 0),
-            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
-            FontFamily = SettingsUiKit.EditorialFont,
-            FontSize = 12,
             Language = "zh-CN"
         };
-        if (Application.Current.Resources["SecondarySoftButtonStyle"] is Style secStyle)
-            btnTest.Style = secStyle;
+        SettingsUiKit.ApplyButtonStyle(btnTest, "SecondarySoftButtonStyle");
+        btnTest.Height = 32;
+        btnTest.Padding = new Thickness(12, 0, 12, 0);
+        btnTest.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
+        btnTest.FontSize = 12;
+        InteractionMotionHelper.AttachTactilePressFeedback(btnTest, hoverScale: 1.0f, pressScale: 0.96f);
 
         var header = SettingsUiKit.CreateDialogHeader(
             "桌面消息通知区",
@@ -479,16 +533,15 @@ public static class PreferenceDialogs
         var btnClearMuted = new Button
         {
             Content = "清空已屏蔽",
-            Height = 28,
-            Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
-            FontFamily = SettingsUiKit.EditorialFont,
-            FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             Language = "zh-CN"
         };
-        if (Application.Current.Resources["SecondarySoftButtonStyle"] is Style secMuteStyle)
-            btnClearMuted.Style = secMuteStyle;
+        SettingsUiKit.ApplyButtonStyle(btnClearMuted, "DangerGhostButtonStyle");
+        btnClearMuted.Height = 28;
+        btnClearMuted.Padding = new Thickness(10, 0, 10, 0);
+        btnClearMuted.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
+        btnClearMuted.FontSize = 12;
+        InteractionMotionHelper.AttachTactilePressFeedback(btnClearMuted, hoverScale: 1.0f, pressScale: 0.96f);
 
         void RefreshMutedUi()
         {
@@ -540,16 +593,34 @@ public static class PreferenceDialogs
         var posBody = new StackPanel { Spacing = 8 };
 
         NotificationAnchorCorner selectedCorner = nh.AnchorCorner;
-        var cornerButtons = new List<(NotificationAnchorCorner Corner, Button Btn)>();
-        var cornerRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center
-        };
+        NotificationAnchorCorner[] cornerOrder =
+        [
+            NotificationAnchorCorner.TopRight,
+            NotificationAnchorCorner.TopLeft,
+            NotificationAnchorCorner.BottomRight,
+            NotificationAnchorCorner.BottomLeft
+        ];
+        int initCornerIdx = Array.IndexOf(cornerOrder, selectedCorner);
+        if (initCornerIdx < 0) initCornerIdx = 0;
 
-        var cornerHeader = new Grid { ColumnSpacing = 18 };
+        var segCorner = new SegmentedControlHost(
+            [
+                new SegmentedOption("右上角"),
+                new SegmentedOption("左上角"),
+                new SegmentedOption("右下角"),
+                new SegmentedOption("左下角")
+            ],
+            initialIndex: initCornerIdx,
+            compact: true,
+            fixedWidth: 268);
+        segCorner.SelectionChanged += idx =>
+        {
+            if (idx >= 0 && idx < cornerOrder.Length)
+                selectedCorner = cornerOrder[idx];
+        };
+        segCorner.Root.VerticalAlignment = VerticalAlignment.Center;
+
+        var cornerHeader = new Grid { ColumnSpacing = 12 };
         cornerHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         cornerHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -557,7 +628,7 @@ public static class PreferenceDialogs
         cornerTextStack.Children.Add(new TextBlock
         {
             Text = "屏幕锚点位置",
-            FontFamily = SettingsUiKit.EditorialFont,
+            FontFamily = SettingsUiKit.FontRegular,
             Language = "zh-CN",
             FontSize = SettingsUiKit.ItemTitleFontSize,
             FontWeight = FontWeights.Normal,
@@ -566,7 +637,7 @@ public static class PreferenceDialogs
         cornerTextStack.Children.Add(new TextBlock
         {
             Text = "默认右上角，顶部边距 140px 自动避开桌面时钟",
-            FontFamily = SettingsUiKit.EditorialFont,
+            FontFamily = SettingsUiKit.FontRegular,
             Language = "zh-CN",
             FontSize = SettingsUiKit.SubtextFontSize,
             FontWeight = FontWeights.Normal,
@@ -575,71 +646,9 @@ public static class PreferenceDialogs
         });
 
         Grid.SetColumn(cornerTextStack, 0);
-        Grid.SetColumn(cornerRow, 1);
+        Grid.SetColumn(segCorner.Root, 1);
         cornerHeader.Children.Add(cornerTextStack);
-        cornerHeader.Children.Add(cornerRow);
-
-        (NotificationAnchorCorner Corner, string Label)[] corners =
-        [
-            (NotificationAnchorCorner.TopRight, "右上角"),
-            (NotificationAnchorCorner.TopLeft, "左上角"),
-            (NotificationAnchorCorner.BottomRight, "右下角"),
-            (NotificationAnchorCorner.BottomLeft, "左下角")
-        ];
-
-        void RefreshCornerButtons()
-        {
-            var accentBrush = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
-            var normalBg = s_white;
-            var hoverBg = ThemeManager.GetBrush("HoverSurfaceBrush", Color.FromArgb(255, 240, 243, 247));
-            var normalBorder = s_hairline;
-            var normalFg = s_inkPrimary;
-            var activeFg = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255));
-
-            foreach (var (c, b) in cornerButtons)
-            {
-                bool active = c == selectedCorner;
-                var targetBg = active ? accentBrush : normalBg;
-                var targetBorder = active ? accentBrush : normalBorder;
-                var targetFg = active ? activeFg : normalFg;
-
-                b.Background = targetBg;
-                b.BorderBrush = targetBorder;
-                b.Foreground = targetFg;
-                b.Resources["ButtonBackgroundPointerOver"] = active ? accentBrush : hoverBg;
-                b.Resources["ButtonBackgroundPressed"] = targetBg;
-                b.Resources["ButtonBorderBrushPointerOver"] = targetBorder;
-                b.Resources["ButtonBorderBrushPressed"] = targetBorder;
-                b.Resources["ButtonForegroundPointerOver"] = targetFg;
-                b.Resources["ButtonForegroundPressed"] = targetFg;
-            }
-        }
-
-        foreach (var (corner, label) in corners)
-        {
-            var b = new Button
-            {
-                Content = label,
-                Height = 28,
-                MinWidth = 0,
-                MinHeight = 0,
-                Padding = new Thickness(11, 0, 11, 0),
-                CornerRadius = new CornerRadius(6),
-                FontFamily = SettingsUiKit.EditorialFont,
-                FontSize = 12,
-                BorderThickness = new Thickness(1),
-                Language = "zh-CN"
-            };
-            b.Resources["ControlCornerRadius"] = new CornerRadius(6);
-            b.Click += (_, _) =>
-            {
-                selectedCorner = corner;
-                RefreshCornerButtons();
-            };
-            cornerButtons.Add((corner, b));
-            cornerRow.Children.Add(b);
-        }
-        RefreshCornerButtons();
+        cornerHeader.Children.Add(segCorner.Root);
         posBody.Children.Add(cornerHeader);
 
         var (durRow, sldDuration, _, _) = SettingsUiKit.CreateSliderRow(

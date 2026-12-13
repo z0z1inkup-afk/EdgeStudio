@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
@@ -13,11 +14,14 @@ namespace SteamEdgeHide;
 public sealed class Win11TrayEnumerator : ITrayIconEnumerator
 {
     private const int TreeScopeDescendants = 4;
+    private const int UiaControlTypePropertyId = 30003;
     private const int UiaButtonControlTypeId = 50000;
+    private const int CoInitMultiThreaded = 0;
     private const int CoInitApartmentThreaded = 2;
     private const int RpcEChangedMode = unchecked((int)0x80010106);
     private const int CoENotInitialized = unchecked((int)0x800401F0);
     private static readonly IntPtr HwndMessage = new(-3);
+    private static readonly ConcurrentDictionary<string, (string FileDesc, string ProdName)> s_versionInfoCache = new(StringComparer.OrdinalIgnoreCase);
 
     // 高频 Tray uID 探测集（优先尝试注册表读取的精确 UID，未命中时再扫描常用值，含经典 MFC IDR_MAINFRAME=128 及传感器监控递增值 0..32）
     private static readonly uint[] CommonProbeUIds =
@@ -709,15 +713,29 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
 
                 string fileDesc = "";
                 string prodName = "";
-                if (!string.IsNullOrWhiteSpace(exePath) && File.Exists(exePath))
+                if (!string.IsNullOrWhiteSpace(exePath))
                 {
-                    try
+                    if (s_versionInfoCache.TryGetValue(exePath, out var cachedMeta))
                     {
-                        var fvi = FileVersionInfo.GetVersionInfo(exePath);
-                        fileDesc = fvi.FileDescription?.Trim() ?? "";
-                        prodName = fvi.ProductName?.Trim() ?? "";
+                        fileDesc = cachedMeta.FileDesc;
+                        prodName = cachedMeta.ProdName;
                     }
-                    catch { }
+                    else if (File.Exists(exePath))
+                    {
+                        try
+                        {
+                            var fvi = FileVersionInfo.GetVersionInfo(exePath);
+                            fileDesc = fvi.FileDescription?.Trim() ?? "";
+                            prodName = fvi.ProductName?.Trim() ?? "";
+                        }
+                        catch { }
+
+                        if (s_versionInfoCache.Count > 256)
+                        {
+                            s_versionInfoCache.Clear();
+                        }
+                        s_versionInfoCache[exePath] = (fileDesc, prodName);
+                    }
                 }
 
                 grp = new ProcessWindowGroup
@@ -857,7 +875,9 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
             int hr = Win32.CoCreateInstance(ref clsidUia, IntPtr.Zero, 1, ref iidUia, out pUia);
             if (hr == CoENotInitialized)
             {
-                int initHr = Win32.CoInitializeEx(IntPtr.Zero, CoInitApartmentThreaded);
+                int initHr = Win32.CoInitializeEx(IntPtr.Zero, CoInitMultiThreaded);
+                if (initHr == RpcEChangedMode)
+                    initHr = Win32.CoInitializeEx(IntPtr.Zero, CoInitApartmentThreaded);
                 if (initHr is 0 or 1) comInitializedHere = true;
                 if (initHr != RpcEChangedMode)
                     hr = Win32.CoCreateInstance(ref clsidUia, IntPtr.Zero, 1, ref iidUia, out pUia);
@@ -865,9 +885,8 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
             if (hr != 0 || pUia == IntPtr.Zero) return false;
 
             IntPtr uiaVtbl = Marshal.ReadIntPtr(pUia);
-            var createTrueCond = Marshal.GetDelegateForFunctionPointer<UiaCreateTrueConditionDelegate>(
-                Marshal.ReadIntPtr(uiaVtbl, 21 * IntPtr.Size));
-            if (createTrueCond(pUia, out pTrueCond) != 0 || pTrueCond == IntPtr.Zero) return false;
+            pTrueCond = CreateButtonOrTrueCondition(pUia, uiaVtbl);
+            if (pTrueCond == IntPtr.Zero) return false;
 
             var elementFromHandle = Marshal.GetDelegateForFunctionPointer<UiaElementFromHandleDelegate>(
                 Marshal.ReadIntPtr(uiaVtbl, 6 * IntPtr.Size));
@@ -980,7 +999,9 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
             int hr = Win32.CoCreateInstance(ref clsidUia, IntPtr.Zero, 1, ref iidUia, out pUia);
             if (hr == CoENotInitialized)
             {
-                int initHr = Win32.CoInitializeEx(IntPtr.Zero, CoInitApartmentThreaded);
+                int initHr = Win32.CoInitializeEx(IntPtr.Zero, CoInitMultiThreaded);
+                if (initHr == RpcEChangedMode)
+                    initHr = Win32.CoInitializeEx(IntPtr.Zero, CoInitApartmentThreaded);
                 if (initHr == 0 || initHr == 1) // S_OK or S_FALSE
                 {
                     comInitializedHere = true;
@@ -993,9 +1014,8 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
             if (hr != 0 || pUia == IntPtr.Zero) return buttons;
 
             IntPtr uiaVtbl = Marshal.ReadIntPtr(pUia);
-            var createTrueCond = Marshal.GetDelegateForFunctionPointer<UiaCreateTrueConditionDelegate>(
-                Marshal.ReadIntPtr(uiaVtbl, 21 * IntPtr.Size)); // Slot 21: CreateTrueCondition
-            if (createTrueCond(pUia, out pTrueCond) != 0 || pTrueCond == IntPtr.Zero)
+            pTrueCond = CreateButtonOrTrueCondition(pUia, uiaVtbl);
+            if (pTrueCond == IntPtr.Zero)
                 return buttons;
 
             var elementFromHandle = Marshal.GetDelegateForFunctionPointer<UiaElementFromHandleDelegate>(
@@ -1140,6 +1160,25 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
         return string.Empty;
     }
 
+    private static IntPtr CreateButtonOrTrueCondition(IntPtr pUia, IntPtr uiaVtbl)
+    {
+        try
+        {
+            var createPropCond = Marshal.GetDelegateForFunctionPointer<UiaCreatePropertyConditionDelegate>(
+                Marshal.ReadIntPtr(uiaVtbl, 23 * IntPtr.Size)); // Slot 23: CreatePropertyCondition
+            var val = new VariantI4 { vt = 3 /* VT_I4 */, lVal = UiaButtonControlTypeId };
+            if (createPropCond(pUia, UiaControlTypePropertyId, val, out IntPtr pBtnCond) == 0 && pBtnCond != IntPtr.Zero)
+            {
+                return pBtnCond;
+            }
+        }
+        catch { }
+
+        var createTrueCond = Marshal.GetDelegateForFunctionPointer<UiaCreateTrueConditionDelegate>(
+            Marshal.ReadIntPtr(uiaVtbl, 21 * IntPtr.Size)); // Slot 21: CreateTrueCondition
+        return createTrueCond(pUia, out IntPtr pTrue) == 0 ? pTrue : IntPtr.Zero;
+    }
+
     private static void ReleaseCom(IntPtr pUnk)
     {
         if (pUnk == IntPtr.Zero) return;
@@ -1161,8 +1200,18 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int UiaElementFromHandleDelegate(IntPtr pThis, IntPtr hwnd, out IntPtr element);
 
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct VariantI4
+    {
+        [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public int lVal;
+    }
+
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int UiaCreateTrueConditionDelegate(IntPtr pThis, out IntPtr newCondition);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int UiaCreatePropertyConditionDelegate(IntPtr pThis, int propertyId, VariantI4 value, out IntPtr newCondition);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int UiaFindAllDelegate(IntPtr pThis, int scope, IntPtr condition, out IntPtr found);

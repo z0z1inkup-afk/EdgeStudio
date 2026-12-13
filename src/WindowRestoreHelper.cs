@@ -28,6 +28,7 @@ namespace SteamEdgeHide
         private const uint SMTO_ABORTIFHUNG = 0x0002;
         private const int SW_SHOWNOACTIVATE = 4;
         private const int SW_SHOW = 5;
+        private const int SW_RESTORE = 9;
 
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
@@ -40,9 +41,10 @@ namespace SteamEdgeHide
         private const int WS_EX_LAYERED = 0x00080000;
         private const uint LWA_ALPHA = 0x00000002;
         private const uint RDW_INVALIDATE = 0x0001;
-        private const uint RDW_UPDATENOW = 0x0100;
+        private const uint RDW_ALLCHILDREN = 0x0080;
         private const uint RDW_FRAME = 0x0400;
 
+        private static readonly IntPtr HWND_TOP = IntPtr.Zero;
         private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
 
         private const uint MONITOR_DEFAULTTONULL = 0x00000000;
@@ -130,6 +132,9 @@ namespace SteamEdgeHide
 
         [DllImport("user32.dll")]
         private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
 
         [DllImport("user32.dll")]
         private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -221,6 +226,9 @@ namespace SteamEdgeHide
 
         [DllImport("ole32.dll")]
         private static extern int CoInitializeEx(IntPtr pvReserved, uint dwCoInit);
+
+        [DllImport("ole32.dll")]
+        private static extern void CoUninitialize();
 
         [DllImport("ole32.dll")]
         private static extern int CoCreateInstance(
@@ -375,57 +383,124 @@ namespace SteamEdgeHide
             }
         }
 
-        public static bool TryAddTaskbarTab(IntPtr hwnd)
+        private sealed class TaskbarListScope : IDisposable
         {
-            if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
-            {
-                return false;
-            }
+            private IntPtr _ptr;
+            private bool _comInitialized;
+            private bool _initialized;
 
-            Guid clsid = new Guid("56FDF344-FD6D-11d0-958A-006097C9A090");
-            Guid iid = new Guid("56FDF342-FD6D-11d0-958A-006097C9A090");
-
-            IntPtr ptr;
-            int hr = CoCreateInstance(ref clsid, IntPtr.Zero, 1, ref iid, out ptr);
-            if (hr == CO_E_NOTINITIALIZED)
+            public bool TryAddTab(IntPtr hwnd)
             {
-                int initHr = CoInitializeEx(IntPtr.Zero, COINIT_APARTMENTTHREADED);
-                if (initHr == 0 || initHr == 1 || initHr == RPC_E_CHANGED_MODE)
-                {
-                    hr = CoCreateInstance(ref clsid, IntPtr.Zero, 1, ref iid, out ptr);
-                }
-            }
-
-            if (hr != 0 || ptr == IntPtr.Zero)
-            {
-                return false;
-            }
-
-            try
-            {
-                IntPtr vtbl = Marshal.ReadIntPtr(ptr);
-                TaskbarHrInitDelegate hrInit = (TaskbarHrInitDelegate)Marshal.GetDelegateForFunctionPointer(
-                    Marshal.ReadIntPtr(vtbl, 3 * IntPtr.Size), typeof(TaskbarHrInitDelegate));
-                if (hrInit(ptr) != 0)
+                if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
                 {
                     return false;
                 }
 
-                // Slot 4 = ITaskbarList::AddTab
-                TaskbarTabDelegate addTab = (TaskbarTabDelegate)Marshal.GetDelegateForFunctionPointer(
-                    Marshal.ReadIntPtr(vtbl, 4 * IntPtr.Size), typeof(TaskbarTabDelegate));
-                return addTab(ptr, hwnd) == 0;
+                if (!_initialized)
+                {
+                    _initialized = true;
+                    InitCom();
+                }
+
+                if (_ptr == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                try
+                {
+                    IntPtr vtbl = Marshal.ReadIntPtr(_ptr);
+                    // Slot 4 = ITaskbarList::AddTab
+                    TaskbarTabDelegate addTab = (TaskbarTabDelegate)Marshal.GetDelegateForFunctionPointer(
+                        Marshal.ReadIntPtr(vtbl, 4 * IntPtr.Size), typeof(TaskbarTabDelegate));
+                    return addTab(_ptr, hwnd) == 0;
+                }
+                catch
+                {
+                    return false;
+                }
             }
-            catch
+
+            private void InitCom()
             {
-                return false;
+                Guid clsid = new Guid("56FDF344-FD6D-11d0-958A-006097C9A090");
+                Guid iid = new Guid("56FDF342-FD6D-11d0-958A-006097C9A090");
+
+                IntPtr ptr;
+                int hr = CoCreateInstance(ref clsid, IntPtr.Zero, 1, ref iid, out ptr);
+                if (hr == CO_E_NOTINITIALIZED)
+                {
+                    int initHr = CoInitializeEx(IntPtr.Zero, COINIT_APARTMENTTHREADED);
+                    if (initHr == 0 || initHr == 1)
+                    {
+                        _comInitialized = true;
+                    }
+                    if (initHr == 0 || initHr == 1 || initHr == RPC_E_CHANGED_MODE)
+                    {
+                        hr = CoCreateInstance(ref clsid, IntPtr.Zero, 1, ref iid, out ptr);
+                    }
+                }
+
+                if (hr != 0 || ptr == IntPtr.Zero)
+                {
+                    return;
+                }
+
+                try
+                {
+                    IntPtr vtbl = Marshal.ReadIntPtr(ptr);
+                    TaskbarHrInitDelegate hrInit = (TaskbarHrInitDelegate)Marshal.GetDelegateForFunctionPointer(
+                        Marshal.ReadIntPtr(vtbl, 3 * IntPtr.Size), typeof(TaskbarHrInitDelegate));
+                    if (hrInit(ptr) != 0)
+                    {
+                        ReleasePtr(ptr);
+                        return;
+                    }
+
+                    _ptr = ptr;
+                }
+                catch
+                {
+                    ReleasePtr(ptr);
+                }
             }
-            finally
+
+            private static void ReleasePtr(IntPtr ptr)
             {
-                IntPtr vtbl = Marshal.ReadIntPtr(ptr);
-                ComReleaseDelegate release = (ComReleaseDelegate)Marshal.GetDelegateForFunctionPointer(
-                    Marshal.ReadIntPtr(vtbl, 2 * IntPtr.Size), typeof(ComReleaseDelegate));
-                release(ptr);
+                if (ptr == IntPtr.Zero) return;
+                try
+                {
+                    IntPtr vtbl = Marshal.ReadIntPtr(ptr);
+                    ComReleaseDelegate release = (ComReleaseDelegate)Marshal.GetDelegateForFunctionPointer(
+                        Marshal.ReadIntPtr(vtbl, 2 * IntPtr.Size), typeof(ComReleaseDelegate));
+                    release(ptr);
+                }
+                catch
+                {
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_ptr != IntPtr.Zero)
+                {
+                    ReleasePtr(_ptr);
+                    _ptr = IntPtr.Zero;
+                }
+                if (_comInitialized)
+                {
+                    _comInitialized = false;
+                    try { CoUninitialize(); }
+                    catch { }
+                }
+            }
+        }
+
+        public static bool TryAddTaskbarTab(IntPtr hwnd)
+        {
+            using (var scope = new TaskbarListScope())
+            {
+                return scope.TryAddTab(hwnd);
             }
         }
 
@@ -513,6 +588,11 @@ namespace SteamEdgeHide
 
         public static void RestoreTransparentPassThrough(IntPtr hwnd)
         {
+            RestoreTransparentPassThrough(hwnd, false, false);
+        }
+
+        public static void RestoreTransparentPassThrough(IntPtr hwnd, bool hadLayeredBeforeHide, bool forceAsync)
+        {
             if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
             {
                 return;
@@ -538,7 +618,7 @@ namespace SteamEdgeHide
                     }
                 }
 
-                // 严格按顺序还原：先剥离点击穿透，再恢复不透明度，随后移除分层属性并触发帧重绘
+                // 严格按顺序还原：先剥离点击穿透，再恢复不透明度，随后按原窗状态决定是否移除分层属性并异步请求重绘
                 if (hasTransparent)
                 {
                     exStyle = exStyle & ~WS_EX_TRANSPARENT;
@@ -552,14 +632,17 @@ namespace SteamEdgeHide
 
                 if (hasTransparent || lowAlpha)
                 {
-                    int cleaned = exStyle & ~WS_EX_TRANSPARENT & ~WS_EX_LAYERED;
+                    int cleaned = hadLayeredBeforeHide
+                        ? (exStyle & ~WS_EX_TRANSPARENT)
+                        : (exStyle & ~WS_EX_TRANSPARENT & ~WS_EX_LAYERED);
                     if (cleaned != exStyle)
                     {
                         SetWindowLong(hwnd, GWL_EXSTYLE, cleaned);
                     }
-                    if (!IsHungAppWindow(hwnd))
+                    if (!forceAsync && !IsHungAppWindow(hwnd))
                     {
-                        RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_UPDATENOW | RDW_FRAME);
+                        // 仅异步标记失效区与框架重绘，严禁 RDW_UPDATENOW 跨进程同步发送 WM_PAINT 阻塞看门狗
+                        RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
                     }
                 }
             }
@@ -569,6 +652,18 @@ namespace SteamEdgeHide
         }
 
         public static bool RestoreSingleWindow(HiddenWindowRecord rec, bool forceAsync, out string note)
+        {
+            using (var scope = new TaskbarListScope())
+            {
+                return RestoreSingleWindowCore(rec, forceAsync, scope, out note);
+            }
+        }
+
+        private static bool RestoreSingleWindowCore(
+            HiddenWindowRecord rec,
+            bool forceAsync,
+            TaskbarListScope sharedTaskbarScope,
+            out string note)
         {
             note = string.Empty;
             if (rec == null || rec.Hwnd == 0)
@@ -586,11 +681,17 @@ namespace SteamEdgeHide
                 }
 
                 RestoreDwmTransitions(hwnd);
-                RestoreTransparentPassThrough(hwnd);
                 bool hung = forceAsync || IsWindowHung(hwnd, 300);
                 uint asyncBit = hung ? SWP_ASYNCWINDOWPOS : 0u;
+                RestoreTransparentPassThrough(hwnd, rec.HadLayeredBeforeHide, hung);
 
-                if (rec.WasEdgeHidden || rec.IsHiddenByEdgeStudio)
+                bool needReposition = rec.WasEdgeHidden || rec.IsHiddenByEdgeStudio || rec.WasOffscreenKeepAlive;
+                if (rec.WasOffscreenKeepAlive && IsIconic(hwnd))
+                {
+                    ShowWindow(hwnd, SW_RESTORE);
+                }
+
+                if (needReposition)
                 {
                     int safeX, safeY, safeW, safeH;
                     ComputeSafeVisibleRect(
@@ -621,6 +722,16 @@ namespace SteamEdgeHide
                             0,
                             SWP_NOSIZE | SWP_NOACTIVATE | asyncBit);
                     }
+
+                    // 脱离 HWND_BOTTOM 沉底态：先取消 TopMost，再以 HWND_TOP + SWP_NOACTIVATE 抬升出最底层
+                    SetWindowPos(
+                        hwnd,
+                        HWND_TOP,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | asyncBit);
                 }
                 else if (rec.WasTopMostApplied)
                 {
@@ -634,9 +745,9 @@ namespace SteamEdgeHide
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | asyncBit);
                 }
 
-                if (rec.IsHiddenByEdgeStudio || rec.WasHiddenForFullscreen || rec.WasEdgeHidden || !IsWindowVisible(hwnd))
+                if (rec.IsHiddenByEdgeStudio || rec.WasHiddenForFullscreen || rec.WasEdgeHidden || rec.WasOffscreenKeepAlive || !IsWindowVisible(hwnd))
                 {
-                    if (rec.IsHiddenByEdgeStudio || rec.WasEdgeHidden)
+                    if (rec.IsHiddenByEdgeStudio || rec.WasEdgeHidden || rec.WasOffscreenKeepAlive)
                     {
                         ShowWindow(hwnd, SW_SHOW);
                     }
@@ -646,9 +757,9 @@ namespace SteamEdgeHide
                     }
                 }
 
-                if (rec.WasTaskbarHidden || rec.IsHiddenByEdgeStudio || rec.WasEdgeHidden)
+                if (rec.WasTaskbarHidden || rec.IsHiddenByEdgeStudio || rec.WasEdgeHidden || rec.WasOffscreenKeepAlive)
                 {
-                    TryAddTaskbarTab(hwnd);
+                    sharedTaskbarScope.TryAddTab(hwnd);
                 }
 
                 if (hung)
@@ -793,30 +904,33 @@ namespace SteamEdgeHide
 
             if (snapshot.HiddenWindows != null)
             {
-                for (int i = 0; i < snapshot.HiddenWindows.Count; i++)
+                using (var taskbarScope = new TaskbarListScope())
                 {
-                    HiddenWindowRecord rec = snapshot.HiddenWindows[i];
-                    bool forceAsync = sw.ElapsedMilliseconds >= maxTotalMs;
-                    string note;
-                    if (RestoreSingleWindow(rec, forceAsync, out note))
+                    for (int i = 0; i < snapshot.HiddenWindows.Count; i++)
                     {
-                        if (note != null && note.StartsWith("skip ", StringComparison.Ordinal))
+                        HiddenWindowRecord rec = snapshot.HiddenWindows[i];
+                        bool forceAsync = sw.ElapsedMilliseconds >= maxTotalMs;
+                        string note;
+                        if (RestoreSingleWindowCore(rec, forceAsync, taskbarScope, out note))
                         {
-                            summary.WindowsSkipped++;
+                            if (note != null && note.StartsWith("skip ", StringComparison.Ordinal))
+                            {
+                                summary.WindowsSkipped++;
+                            }
+                            else
+                            {
+                                summary.WindowsRestored++;
+                            }
                         }
                         else
                         {
-                            summary.WindowsRestored++;
+                            summary.Failures++;
                         }
-                    }
-                    else
-                    {
-                        summary.Failures++;
-                    }
 
-                    if (!string.IsNullOrEmpty(note))
-                    {
-                        summary.Notes.Add(note);
+                        if (!string.IsNullOrEmpty(note))
+                        {
+                            summary.Notes.Add(note);
+                        }
                     }
                 }
             }

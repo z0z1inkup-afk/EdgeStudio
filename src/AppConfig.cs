@@ -1329,6 +1329,10 @@ public sealed class AppConfig
 
     private static void CleanupPortableLegacyConfig(string currentMachineId)
     {
+        // 指定 --config 隔离路径时跳过便携遗留配置清理，防止误扫或误删宿主机/测试配置
+        if (!string.IsNullOrWhiteSpace(s_customConfigFilePath))
+            return;
+
         try
         {
             if (!File.Exists(LegacyConfigFilePath))
@@ -1427,9 +1431,30 @@ public sealed class AppConfig
             WinUiLayoutUpgraded = true;
             TrayDeepHideDefaultUpgraded = true;
             Normalize();
-            Directory.CreateDirectory(ConfigDir);
+            string targetPath = ConfigFilePath;
+            string? targetDir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrWhiteSpace(targetDir))
+            {
+                Directory.CreateDirectory(targetDir);
+            }
             string json = JsonSerializer.Serialize(this, JsonOptions);
-            File.WriteAllText(ConfigFilePath, json);
+            string tmpPath = $"{targetPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(tmpPath, json);
+                File.Move(tmpPath, targetPath, overwrite: true);
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(tmpPath))
+                    {
+                        File.Delete(tmpPath);
+                    }
+                }
+                catch { }
+            }
             return json;
         }
         catch

@@ -320,7 +320,8 @@ public sealed class PoissonParticleCanvas : Grid
     private List<Color> _palette = [.. DefaultPaletteColors];
     private string _paletteSignature = string.Empty;
     private bool _isDark;
-    private bool _animationsActive = true;
+    private bool _requestedActive;
+    private bool _animationsActive;
     private double _lastBuildWidth;
     private double _lastBuildHeight;
     private long _lastPointerTick;
@@ -341,6 +342,35 @@ public sealed class PoissonParticleCanvas : Grid
 
         SizeChanged += OnCanvasSizeChanged;
         Unloaded += OnCanvasUnloaded;
+        InteractionMotionHelper.AnimationsEnabledChanged += OnSystemAnimationsEnabledChanged;
+    }
+
+    private void OnSystemAnimationsEnabledChanged(bool enabled)
+    {
+        if (_isUnloaded) return;
+        DispatcherQueue?.TryEnqueue(ApplyEffectiveAnimationState);
+    }
+
+    private void ApplyEffectiveAnimationState()
+    {
+        bool targetActive = !_isUnloaded && _requestedActive && InteractionMotionHelper.AnimationsEnabled;
+        if (_animationsActive == targetActive) return;
+        _animationsActive = targetActive;
+
+        foreach (var node in _nodes)
+        {
+            if (targetActive)
+            {
+                node.InnerShape.StartAnimation("Offset.Y", node.FloatAnimation);
+            }
+            else
+            {
+                node.InnerShape.StopAnimation("Offset.Y");
+                node.OuterVisual.StopAnimation("Offset");
+                node.OuterVisual.Offset = new Vector3(node.Anchor.X, node.Anchor.Y, 0f);
+                node.IsDisplaced = false;
+            }
+        }
     }
 
     public void UpdatePalette(IReadOnlyList<Color> sourceColors, bool isDark)
@@ -377,23 +407,8 @@ public sealed class PoissonParticleCanvas : Grid
 
     public void SetAnimationsActive(bool active)
     {
-        if (_animationsActive == active) return;
-        _animationsActive = active;
-
-        foreach (var node in _nodes)
-        {
-            if (active)
-            {
-                node.InnerShape.StartAnimation("Offset.Y", node.FloatAnimation);
-            }
-            else
-            {
-                node.InnerShape.StopAnimation("Offset.Y");
-                node.OuterVisual.StopAnimation("Offset");
-                node.OuterVisual.Offset = new Vector3(node.Anchor.X, node.Anchor.Y, 0f);
-                node.IsDisplaced = false;
-            }
-        }
+        _requestedActive = active;
+        ApplyEffectiveAnimationState();
     }
 
     public void HandlePointerMoved(Point pt)
@@ -486,6 +501,7 @@ public sealed class PoissonParticleCanvas : Grid
     private void OnCanvasUnloaded(object sender, RoutedEventArgs e)
     {
         _isUnloaded = true;
+        InteractionMotionHelper.AnimationsEnabledChanged -= OnSystemAnimationsEnabledChanged;
         SetAnimationsActive(false);
         SizeChanged -= OnCanvasSizeChanged;
         Unloaded -= OnCanvasUnloaded;

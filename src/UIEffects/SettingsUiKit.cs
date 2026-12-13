@@ -10,8 +10,8 @@ using Windows.UI;
 namespace SteamEdgeHide.UIEffects;
 
 /// <summary>
-/// EdgeStudio 设置弹窗统一 UI/UX 设计系统组件库（100% 兼容 Windows 10 19045+）。
-/// 规范令牌：外圆角 16px、卡片圆角 12px、控件圆角 8px、纯 Microsoft YaHei（零 SemiBold）。
+/// EdgeStudio 设置弹窗统一 UI/UX 设计系统组件库（100% 兼容 Windows 10 19045+ 与 Windows 11）。
+/// 规范令牌：外圆角 16px、卡片圆角 12px、控件圆角 8px、4px/8px 空间栅格、HarmonyOS Sans SC 双静态字重。
 /// </summary>
 public static class SettingsUiKit
 {
@@ -19,33 +19,104 @@ public static class SettingsUiKit
     public const double CardCornerRadius = 12.0;
     public const double ControlCornerRadius = 8.0;
 
+    public const double SpaceXs = 4.0;
+    public const double SpaceSm = 6.0;
+    public const double SpaceMd = 8.0;
+    public const double SpaceLg = 12.0;
+    public const double SpaceXl = 16.0;
+
+    public const double ControlHeightCompact = 28.0;
+    public const double ControlHeightDefault = 32.0;
+    public const double ControlHeightAction = 36.0;
+
     public const double TitleFontSize = 18.0;
     public const double GroupTitleFontSize = 14.0;
     public const double ItemTitleFontSize = 13.0;
     public const double SubtextFontSize = 12.0;
     public const double SliderValueWidth = 44.0;
 
-    public static FontFamily EditorialFont =>
-        Application.Current?.Resources?["EditorialFontFamily"] as FontFamily
-        ?? new FontFamily("Microsoft YaHei");
+    public static FontFamily FontRegular => ThemeManager.GetFontFamily("AppFontRegular");
+    public static FontFamily FontMedium => ThemeManager.GetFontFamily("AppFontMedium");
+    public static FontFamily EditorialFont => FontRegular;
 
     /// <summary>
-    /// 配置宽屏零滚动 ContentDialog 的容器尺寸、圆角与字体语义。
+    /// 根据当前窗口 XamlRoot 视口尺寸计算弹窗内部滚动区推荐最大高度，杜绝 125%~200% DPI 底部裁切。
+    /// </summary>
+    public static double ComputeResponsiveScrollMaxHeight(
+        XamlRoot? xamlRoot,
+        double chromeOverhead = 188,
+        double minHeight = 220,
+        double maxHeight = 480)
+    {
+        double hostH = xamlRoot?.Size.Height > 0 ? xamlRoot.Size.Height : 760;
+        double dlgMaxH = Math.Clamp(hostH - 56, 400, 680);
+        return Math.Clamp(dlgMaxH - chromeOverhead, minHeight, maxHeight);
+    }
+
+    /// <summary>
+    /// 配置响应式 ContentDialog 的容器尺寸、圆角与字体语义；自动结合 XamlRoot 视口动态钳制宽高防跨 DPI 裁切。
     /// </summary>
     public static void ConfigureDialog(
         ContentDialog dlg,
         double targetWidth,
         double minWidth,
         double maxWidth,
-        double maxHeight = 620)
+        double maxHeight = 620,
+        XamlRoot? xamlRoot = null)
     {
         dlg.CornerRadius = new CornerRadius(DialogCornerRadius);
-        dlg.FontFamily = EditorialFont;
+        dlg.FontFamily = FontRegular;
         dlg.Language = "zh-CN";
-        dlg.Resources["ContentDialogMaxWidth"] = maxWidth;
-        dlg.Resources["ContentDialogMinWidth"] = minWidth;
-        dlg.Resources["ContentDialogMaxHeight"] = maxHeight;
         dlg.Resources["ContentDialogPadding"] = new Thickness(20, 16, 20, 12);
+
+        void ApplyViewportBounds(XamlRoot? root)
+        {
+            double effMaxW = maxWidth;
+            double effMinW = minWidth;
+            double effMaxH = maxHeight;
+
+            if (root != null && root.Size.Width > 0 && root.Size.Height > 0)
+            {
+                double safeW = Math.Max(360, root.Size.Width - 40);
+                double safeH = Math.Max(380, root.Size.Height - 48);
+                effMaxW = Math.Min(maxWidth, safeW);
+                effMinW = Math.Min(minWidth, effMaxW);
+                effMaxH = Math.Min(maxHeight, safeH);
+            }
+
+            dlg.Resources["ContentDialogMaxWidth"] = effMaxW;
+            dlg.Resources["ContentDialogMinWidth"] = effMinW;
+            dlg.Resources["ContentDialogMaxHeight"] = effMaxH;
+        }
+
+        ApplyViewportBounds(xamlRoot ?? dlg.XamlRoot);
+        dlg.Loading += (sender, _) => ApplyViewportBounds(sender.XamlRoot);
+    }
+
+    /// <summary>
+    /// 计算弹窗内容根容器在当前视口下不会发生水平裁切的自适应宽度（兼顾 100%~200% DPI）。
+    /// </summary>
+    public static double ComputeResponsiveContentWidth(XamlRoot? xamlRoot, double desiredWidth, double minWidth = 340)
+    {
+        if (xamlRoot != null && xamlRoot.Size.Width > 0)
+        {
+            double safeContentW = Math.Max(minWidth, xamlRoot.Size.Width - 88);
+            return Math.Min(desiredWidth, safeContentW);
+        }
+        return desiredWidth;
+    }
+
+    /// <summary>
+    /// 应用 App.xaml 中冻结的命名按钮样式。
+    /// </summary>
+    public static void ApplyButtonStyle(Button btn, string styleKey)
+    {
+        if (Application.Current?.Resources != null &&
+            Application.Current.Resources.TryGetValue(styleKey, out object? obj) &&
+            obj is Style style)
+        {
+            btn.Style = style;
+        }
     }
 
     /// <summary>
@@ -68,10 +139,10 @@ public static class SettingsUiKit
         titleStack.Children.Add(new TextBlock
         {
             Text = title,
-            FontFamily = EditorialFont,
+            FontFamily = FontMedium,
             Language = "zh-CN",
             FontSize = TitleFontSize,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11))
         });
@@ -125,10 +196,10 @@ public static class SettingsUiKit
             stack.Children.Add(new TextBlock
             {
                 Text = groupTitle,
-                FontFamily = EditorialFont,
+                FontFamily = FontMedium,
                 Language = "zh-CN",
                 FontSize = GroupTitleFontSize,
-                FontWeight = FontWeights.Bold,
+                FontWeight = FontWeights.Normal,
                 Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11))
             });
         }
@@ -513,26 +584,22 @@ public sealed record SegmentedOption(
     string? Tooltip = null);
 
 /// <summary>
-/// 统一分段按钮组（Segmented Control），支持纯文本或矢量图标+文本，兼容浅/深色热更新。
+/// 统一分段按钮组（Segmented Control），采用独立底层物理滑块 + 无闪烁透明按钮，兼容浅/深色热更新。
 /// </summary>
 public sealed class SegmentedControlHost
 {
     public Border Root { get; }
     public int SelectedIndex { get; private set; }
-
-    public void SetSelectedIndex(int index)
-    {
-        if (index < 0 || index >= _buttons.Count) return;
-        SelectedIndex = index;
-        RefreshTheme();
-    }
     public event Action<int>? SelectionChanged;
 
     private readonly IReadOnlyList<SegmentedOption> _options;
+    private readonly Grid _itemsGrid;
+    private readonly Border _activeIndicator;
     private readonly List<Button> _buttons = [];
     private readonly List<TextBlock> _labels = [];
     private readonly List<ContentPresenter?> _iconSlots = [];
     private readonly bool _compact;
+    private const double SegmentSpacing = 4.0;
 
     public SegmentedControlHost(
         IReadOnlyList<SegmentedOption> options,
@@ -544,10 +611,23 @@ public sealed class SegmentedControlHost
         _compact = compact;
         SelectedIndex = Math.Clamp(initialIndex, 0, Math.Max(0, options.Count - 1));
 
-        var grid = new Grid { ColumnSpacing = 3 };
+        double itemHeight = compact ? 28 : 32;
+        double horizPad = options.Count >= 4 ? 6 : (compact ? 8 : 12);
+
+        _activeIndicator = new Border
+        {
+            Height = itemHeight,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            IsHitTestVisible = false
+        };
+
+        _itemsGrid = new Grid { ColumnSpacing = SegmentSpacing };
         for (int i = 0; i < options.Count; i++)
         {
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _itemsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             var opt = options[i];
             var inner = new StackPanel
@@ -555,7 +635,8 @@ public sealed class SegmentedControlHost
                 Orientation = Orientation.Horizontal,
                 Spacing = 6,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
             };
 
             ContentPresenter? iconSlot = null;
@@ -564,6 +645,7 @@ public sealed class SegmentedControlHost
                 iconSlot = new ContentPresenter
                 {
                     VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false,
                     Content = opt.IconFactory(i == SelectedIndex)
                 };
                 inner.Children.Add(iconSlot);
@@ -573,11 +655,13 @@ public sealed class SegmentedControlHost
             var tb = new TextBlock
             {
                 Text = opt.Label,
-                FontFamily = SettingsUiKit.EditorialFont,
+                FontFamily = i == SelectedIndex ? SettingsUiKit.FontMedium : SettingsUiKit.FontRegular,
                 Language = "zh-CN",
                 FontSize = compact ? 12 : SettingsUiKit.ItemTitleFontSize,
+                FontWeight = FontWeights.Normal,
                 VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsHitTestVisible = false
             };
             _labels.Add(tb);
             inner.Children.Add(tb);
@@ -587,14 +671,22 @@ public sealed class SegmentedControlHost
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Height = compact ? 28 : 32,
+                Height = itemHeight,
                 MinWidth = 0,
                 MinHeight = 0,
-                Padding = new Thickness(compact ? 10 : 12, 0, compact ? 10 : 12, 0),
+                Padding = new Thickness(horizPad, 0, horizPad, 0),
                 CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(0),
                 Content = inner
             };
+            SettingsUiKit.ApplyButtonStyle(btn, "SubtleGhostButtonStyle");
+            btn.CornerRadius = new CornerRadius(6);
+            btn.Height = itemHeight;
+            btn.Padding = new Thickness(horizPad, 0, horizPad, 0);
+            btn.MinWidth = 0;
+            btn.MinHeight = 0;
+            InteractionMotionHelper.AttachTactilePressFeedback(btn, hoverScale: 1.0f, pressScale: 0.975f);
+
             if (!string.IsNullOrWhiteSpace(opt.Tooltip))
                 ToolTipService.SetToolTip(btn, opt.Tooltip);
 
@@ -604,20 +696,27 @@ public sealed class SegmentedControlHost
                 if (SelectedIndex == idx) return;
                 SelectedIndex = idx;
                 RefreshTheme();
+                UpdateIndicatorPosition(immediate: false);
                 SelectionChanged?.Invoke(idx);
             };
 
             Grid.SetColumn(btn, i);
-            grid.Children.Add(btn);
+            _itemsGrid.Children.Add(btn);
             _buttons.Add(btn);
         }
+
+        var hostLayer = new Grid();
+        hostLayer.Children.Add(_activeIndicator);
+        hostLayer.Children.Add(_itemsGrid);
+        hostLayer.SizeChanged += (_, _) => UpdateIndicatorPosition(immediate: true);
+        hostLayer.Loaded += (_, _) => UpdateIndicatorPosition(immediate: true);
 
         Root = new Border
         {
             CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
             Padding = new Thickness(3),
             BorderThickness = new Thickness(1),
-            Child = grid
+            Child = hostLayer
         };
         if (fixedWidth.HasValue)
             Root.Width = fixedWidth.Value;
@@ -625,14 +724,33 @@ public sealed class SegmentedControlHost
         RefreshTheme();
     }
 
-    public void SetSelectedIndex(int index, bool silent = false)
+    public void SetSelectedIndex(int index, bool silent = true)
     {
         int clamped = Math.Clamp(index, 0, Math.Max(0, _options.Count - 1));
-        if (SelectedIndex == clamped) return;
+        if (SelectedIndex == clamped)
+        {
+            RefreshTheme();
+            UpdateIndicatorPosition(immediate: true);
+            return;
+        }
         SelectedIndex = clamped;
         RefreshTheme();
+        UpdateIndicatorPosition(immediate: silent);
         if (!silent)
             SelectionChanged?.Invoke(clamped);
+    }
+
+    private void UpdateIndicatorPosition(bool immediate)
+    {
+        int count = _buttons.Count;
+        if (count <= 0) return;
+        double totalW = _itemsGrid.ActualWidth;
+        if (totalW <= 1) return;
+
+        double segW = Math.Max(0, (totalW - SegmentSpacing * (count - 1)) / count);
+        _activeIndicator.Width = segW;
+        float targetX = (float)(SelectedIndex * (segW + SegmentSpacing));
+        InteractionMotionHelper.AnimateSlideIndicator(_activeIndicator, targetX, immediate: immediate);
     }
 
     public void RefreshTheme()
@@ -640,28 +758,21 @@ public sealed class SegmentedControlHost
         var trackBg = ThemeManager.GetBrush("HeroCanvasBgBrush", Color.FromArgb(255, 232, 237, 243));
         var trackBorder = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
         var cardBg = ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
-        var hoverBg = ThemeManager.GetBrush("HoverSurfaceBrush", Color.FromArgb(255, 240, 243, 247));
         var inkPrimary = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
         var inkMuted = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112));
-        var transparent = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
 
         Root.Background = trackBg;
         Root.BorderBrush = trackBorder;
+        _activeIndicator.Background = cardBg;
+        _activeIndicator.BorderBrush = trackBorder;
 
         for (int i = 0; i < _buttons.Count; i++)
         {
             bool selected = i == SelectedIndex;
-            var btn = _buttons[i];
-            btn.Background = selected ? cardBg : transparent;
-            btn.BorderBrush = selected ? trackBorder : transparent;
-            btn.Resources["ButtonBackgroundPointerOver"] = selected ? cardBg : hoverBg;
-            btn.Resources["ButtonBackgroundPressed"] = cardBg;
-            btn.Resources["ButtonBorderBrushPointerOver"] = selected ? trackBorder : transparent;
-            btn.Resources["ButtonBorderBrushPressed"] = trackBorder;
-
             var lbl = _labels[i];
             lbl.Foreground = selected ? inkPrimary : inkMuted;
-            lbl.FontWeight = selected ? FontWeights.Bold : FontWeights.Normal;
+            lbl.FontFamily = selected ? SettingsUiKit.FontMedium : SettingsUiKit.FontRegular;
+            lbl.FontWeight = FontWeights.Normal;
 
             if (_iconSlots[i] is { } slot && _options[i].IconFactory is { } factory)
             {
@@ -672,7 +783,7 @@ public sealed class SegmentedControlHost
 }
 
 /// <summary>
-/// 可视化卡片单选组（带左侧单选圆环与主副标题）。
+/// 可视化卡片单选组（带左侧单选圆环、主副标题、平滑悬停底色与中心缩放触感）。
 /// </summary>
 public sealed class OptionCardRadioGroup
 {
@@ -680,10 +791,11 @@ public sealed class OptionCardRadioGroup
     public int SelectedIndex { get; private set; }
     public event Action<int>? SelectionChanged;
 
-    private readonly List<Border> _cards = [];
+    private readonly List<InteractiveBorder> _cards = [];
     private readonly List<Border> _outerRings = [];
     private readonly List<Border> _innerDots = [];
     private readonly List<TextBlock> _titles = [];
+    private int _hoveredIndex = -1;
 
     public OptionCardRadioGroup(
         IReadOnlyList<(string Title, string Subtitle)> options,
@@ -705,7 +817,8 @@ public sealed class OptionCardRadioGroup
                 Height = 16,
                 CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1.5),
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
             };
             var dot = new Border
             {
@@ -713,23 +826,30 @@ public sealed class OptionCardRadioGroup
                 Height = 8,
                 CornerRadius = new CornerRadius(4),
                 HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
             };
             ring.Child = dot;
 
-            var texts = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            var texts = new StackPanel
+            {
+                Spacing = 2,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
             var tbTitle = new TextBlock
             {
                 Text = title,
-                FontFamily = SettingsUiKit.EditorialFont,
+                FontFamily = SettingsUiKit.FontRegular,
                 Language = "zh-CN",
                 FontSize = SettingsUiKit.ItemTitleFontSize,
+                FontWeight = FontWeights.Normal,
                 Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11))
             };
             var tbSub = new TextBlock
             {
                 Text = subtitle,
-                FontFamily = SettingsUiKit.EditorialFont,
+                FontFamily = SettingsUiKit.FontRegular,
                 Language = "zh-CN",
                 FontSize = SettingsUiKit.SubtextFontSize,
                 FontWeight = FontWeights.Normal,
@@ -739,7 +859,7 @@ public sealed class OptionCardRadioGroup
             texts.Children.Add(tbTitle);
             texts.Children.Add(tbSub);
 
-            var row = new Grid { ColumnSpacing = 12 };
+            var row = new Grid { ColumnSpacing = 12, IsHitTestVisible = false };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             Grid.SetColumn(ring, 0);
@@ -747,12 +867,35 @@ public sealed class OptionCardRadioGroup
             row.Children.Add(ring);
             row.Children.Add(texts);
 
-            var card = new Border
+            var card = new InteractiveBorder
             {
                 CornerRadius = new CornerRadius(SettingsUiKit.CardCornerRadius),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(14, 11, 14, 11),
+                Padding = new Thickness(14, 10, 14, 10),
+                BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(100) },
                 Child = row
+            };
+            InteractionMotionHelper.AttachTactilePressFeedback(card, hoverScale: 1.0f, pressScale: 0.985f);
+
+            card.PointerEntered += (_, _) =>
+            {
+                _hoveredIndex = idx;
+                RefreshTheme();
+            };
+            card.PointerExited += (_, _) =>
+            {
+                if (_hoveredIndex == idx) _hoveredIndex = -1;
+                RefreshTheme();
+            };
+            card.PointerCanceled += (_, _) =>
+            {
+                if (_hoveredIndex == idx) _hoveredIndex = -1;
+                RefreshTheme();
+            };
+            card.PointerCaptureLost += (_, _) =>
+            {
+                if (_hoveredIndex == idx) _hoveredIndex = -1;
+                RefreshTheme();
             };
             card.PointerPressed += (_, _) =>
             {
@@ -777,19 +920,23 @@ public sealed class OptionCardRadioGroup
         var accent = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 9, 9, 11));
         var cardSurface = ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
         var subtleSurface = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
+        var hoverSurface = ThemeManager.GetBrush("TileHoverBgBrush", Color.FromArgb(255, 238, 243, 248));
+        var hoverBorder = ThemeManager.GetBrush("TileHoverBorderBrush", Color.FromArgb(255, 186, 200, 216));
         var hairline = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
         var inkMuted = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112));
 
         for (int i = 0; i < _cards.Count; i++)
         {
             bool sel = i == SelectedIndex;
-            _cards[i].Background = sel ? cardSurface : subtleSurface;
-            _cards[i].BorderBrush = sel ? accent : hairline;
+            bool hov = i == _hoveredIndex;
+            _cards[i].Background = sel ? cardSurface : (hov ? hoverSurface : subtleSurface);
+            _cards[i].BorderBrush = sel ? accent : (hov ? hoverBorder : hairline);
             _cards[i].BorderThickness = new Thickness(sel ? 1.5 : 1);
             _outerRings[i].BorderBrush = sel ? accent : inkMuted;
             _innerDots[i].Background = accent;
             _innerDots[i].Visibility = sel ? Visibility.Visible : Visibility.Collapsed;
-            _titles[i].FontWeight = sel ? FontWeights.Bold : FontWeights.Normal;
+            _titles[i].FontFamily = sel ? SettingsUiKit.FontMedium : SettingsUiKit.FontRegular;
+            _titles[i].FontWeight = FontWeights.Normal;
         }
     }
 }
@@ -901,7 +1048,7 @@ public static class BookmarkThumbnailFactory
 }
 
 /// <summary>
-/// 整行可点设置导航行按钮：支持手型光标、浅/深色圆角悬停高亮与零边框直达体验。
+/// 整行可点设置导航行按钮：支持手型光标，悬停/按压视觉完全交由 PrefNavRowButtonStyle 模板单一驱动。
 /// </summary>
 public sealed class InteractiveNavRowButton : Button
 {
@@ -909,13 +1056,29 @@ public sealed class InteractiveNavRowButton : Button
     {
         DefaultStyleKey = typeof(Button);
         ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
+    }
+}
 
-        var transparent = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
-        Resources["ButtonBackgroundPointerOver"] = ThemeManager.GetBrush("HoverSurfaceBrush", Color.FromArgb(255, 240, 243, 247));
-        Resources["ButtonBackgroundPressed"] = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
-        Resources["ButtonBorderBrushPointerOver"] = transparent;
-        Resources["ButtonBorderBrushPressed"] = transparent;
-        Resources["ButtonForegroundPointerOver"] = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
-        Resources["ButtonForegroundPressed"] = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
+/// <summary>
+/// 带手型光标的可交互卡片/槽位容器（基于非密封 Grid，原生支持 BorderBrush/CornerRadius/Padding/BackgroundTransition）。
+/// </summary>
+public sealed class InteractiveBorder : Grid
+{
+    public InteractiveBorder()
+    {
+        ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
+    }
+
+    public UIElement? Child
+    {
+        get => Children.Count > 0 ? Children[0] : null;
+        set
+        {
+            Children.Clear();
+            if (value != null)
+            {
+                Children.Add(value);
+            }
+        }
     }
 }

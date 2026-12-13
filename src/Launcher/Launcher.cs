@@ -120,7 +120,36 @@ internal static class Launcher
         {
             if (i > 0) sb.Append(' ');
             string a = args[i] ?? string.Empty;
-            sb.Append('"').Append(a.Replace("\"", "\\\"")).Append('"');
+            sb.Append('"');
+            int backslashes = 0;
+            for (int j = 0; j < a.Length; j++)
+            {
+                char ch = a[j];
+                if (ch == '\\')
+                {
+                    backslashes++;
+                }
+                else if (ch == '"')
+                {
+                    sb.Append('\\', backslashes * 2 + 1);
+                    sb.Append('"');
+                    backslashes = 0;
+                }
+                else
+                {
+                    if (backslashes > 0)
+                    {
+                        sb.Append('\\', backslashes);
+                        backslashes = 0;
+                    }
+                    sb.Append(ch);
+                }
+            }
+            if (backslashes > 0)
+            {
+                sb.Append('\\', backslashes * 2);
+            }
+            sb.Append('"');
         }
         return sb.ToString();
     }

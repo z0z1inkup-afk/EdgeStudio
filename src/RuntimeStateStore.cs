@@ -53,6 +53,12 @@ namespace SteamEdgeHide
 
         [DataMember(Name = "isHiddenByEdgeStudio", Order = 12)]
         public bool IsHiddenByEdgeStudio { get; set; }
+
+        [DataMember(Name = "hadLayeredBeforeHide", Order = 13, EmitDefaultValue = false)]
+        public bool HadLayeredBeforeHide { get; set; }
+
+        [DataMember(Name = "wasOffscreenKeepAlive", Order = 14, EmitDefaultValue = false)]
+        public bool WasOffscreenKeepAlive { get; set; }
     }
 
     [DataContract]
@@ -205,38 +211,60 @@ namespace SteamEdgeHide
         {
             snapshot = new RuntimeStateSnapshot();
             string target = string.IsNullOrEmpty(path) ? StateFilePath : path;
-            try
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                if (!File.Exists(target))
+                try
                 {
-                    return false;
-                }
-                byte[] bytes = File.ReadAllBytes(target);
-                if (bytes == null || bytes.Length == 0)
-                {
-                    return false;
-                }
-                var serializer = new DataContractJsonSerializer(typeof(RuntimeStateSnapshot));
-                using (var ms = new MemoryStream(bytes))
-                {
-                    var obj = serializer.ReadObject(ms);
-                    if (!(obj is RuntimeStateSnapshot))
+                    if (!File.Exists(target))
                     {
                         return false;
                     }
-                    var parsed = (RuntimeStateSnapshot)obj;
-                    if (parsed.HiddenWindows == null) parsed.HiddenWindows = new List<HiddenWindowRecord>();
-                    if (parsed.HiddenTrayIcons == null) parsed.HiddenTrayIcons = new List<HiddenTrayIconRecord>();
-                    if (parsed.HiddenSystemTaskbars == null) parsed.HiddenSystemTaskbars = new List<long>();
-                    if (parsed.UpdatedAtUtc == null) parsed.UpdatedAtUtc = string.Empty;
-                    snapshot = parsed;
-                    return true;
+                    byte[] bytes = File.ReadAllBytes(target);
+                    if (bytes == null || bytes.Length == 0)
+                    {
+                        return false;
+                    }
+                    var serializer = new DataContractJsonSerializer(typeof(RuntimeStateSnapshot));
+                    using (var ms = new MemoryStream(bytes))
+                    {
+                        var obj = serializer.ReadObject(ms);
+                        if (!(obj is RuntimeStateSnapshot))
+                        {
+                            return false;
+                        }
+                        var parsed = (RuntimeStateSnapshot)obj;
+                        if (parsed.HiddenWindows == null) parsed.HiddenWindows = new List<HiddenWindowRecord>();
+                        if (parsed.HiddenTrayIcons == null) parsed.HiddenTrayIcons = new List<HiddenTrayIconRecord>();
+                        if (parsed.HiddenSystemTaskbars == null) parsed.HiddenSystemTaskbars = new List<long>();
+                        if (parsed.UpdatedAtUtc == null) parsed.UpdatedAtUtc = string.Empty;
+                        snapshot = parsed;
+                        return true;
+                    }
+                }
+                catch (IOException)
+                {
+                    if (attempt < 2)
+                    {
+                        System.Threading.Thread.Sleep(15);
+                        continue;
+                    }
+                    return false;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    if (attempt < 2)
+                    {
+                        System.Threading.Thread.Sleep(15);
+                        continue;
+                    }
+                    return false;
+                }
+                catch
+                {
+                    return false;
                 }
             }
-            catch
-            {
-                return false;
-            }
+            return false;
         }
 
         public static void Clear()

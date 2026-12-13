@@ -39,7 +39,8 @@ public static class OnboardingDialog
     public static async Task<bool> ShowAsync(XamlRoot xamlRoot, bool enforceCountdown)
     {
         var res = Application.Current.Resources;
-        var font = res["EditorialFontFamily"] as FontFamily ?? new FontFamily("Microsoft YaHei");
+        var font = SettingsUiKit.FontRegular;
+        var mediumFont = SettingsUiKit.FontMedium;
         var personalization = App.Current.Config.Personalization;
 
         var dlg = new ContentDialog
@@ -52,20 +53,20 @@ public static class OnboardingDialog
             DefaultButton = ContentDialogButton.Primary,
             Language = "zh-CN"
         };
-        double hostHeight = xamlRoot.Size.Height > 0 ? xamlRoot.Size.Height : 760;
-        double dialogMaxHeight = Math.Clamp(hostHeight - 56, 460, 680);
-        double scrollMaxHeight = Math.Clamp(dialogMaxHeight - 168, 280, 504);
-        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 660, maxWidth: 760, maxHeight: dialogMaxHeight);
+        double scrollMaxHeight = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 168, minHeight: 260, maxHeight: 504);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 620, maxWidth: 760, maxHeight: 680, xamlRoot: xamlRoot);
         ThemeManager.ApplyToDialog(dlg, personalization);
 
         if (res["PrimaryInkButtonStyle"] is Style priStyle)
             dlg.PrimaryButtonStyle = priStyle;
+        if (res["SubtleGhostButtonStyle"] is Style subStyle)
+            dlg.SecondaryButtonStyle = subStyle;
         if (res["SecondarySoftButtonStyle"] is Style secStyle)
             dlg.CloseButtonStyle = secStyle;
 
         var outerGrid = new Grid
         {
-            Width = 668,
+            Width = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 668, 460),
             RowSpacing = 10,
             Language = "zh-CN"
         };
@@ -85,10 +86,10 @@ public static class OnboardingDialog
         headerStack.Children.Add(new TextBlock
         {
             Text = "欢迎使用 EdgeStudio",
-            FontFamily = font,
+            FontFamily = mediumFont,
             Language = "zh-CN",
             FontSize = 20,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             Foreground = s_inkPrimary
         });
         headerStack.Children.Add(new TextBlock
@@ -112,10 +113,10 @@ public static class OnboardingDialog
         themeTexts.Children.Add(new TextBlock
         {
             Text = "选择界面外观",
-            FontFamily = font,
+            FontFamily = mediumFont,
             Language = "zh-CN",
             FontSize = 13,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             Foreground = s_inkPrimary
         });
         themeTexts.Children.Add(new TextBlock
@@ -216,10 +217,10 @@ public static class OnboardingDialog
         stepsSection.Children.Add(new TextBlock
         {
             Text = "3 步快速上手",
-            FontFamily = font,
+            FontFamily = mediumFont,
             Language = "zh-CN",
             FontSize = 13,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             Foreground = s_inkPrimary
         });
 
@@ -245,10 +246,10 @@ public static class OnboardingDialog
         featureSection.Children.Add(new TextBlock
         {
             Text = "核心功能速览",
-            FontFamily = font,
+            FontFamily = mediumFont,
             Language = "zh-CN",
             FontSize = 13,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             Foreground = s_inkPrimary
         });
 
@@ -313,10 +314,10 @@ public static class OnboardingDialog
         authorInfoStack.Children.Add(new TextBlock
         {
             Text = $"软件作者：{AuthorName}  ·  {UpdateService.CurrentVersionDisplay}",
-            FontFamily = font,
+            FontFamily = mediumFont,
             Language = "zh-CN",
             FontSize = 13,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             Foreground = s_inkPrimary
         });
         authorInfoStack.Children.Add(new TextBlock
@@ -335,15 +336,14 @@ public static class OnboardingDialog
         var btnCopyLink = new Button
         {
             Content = "复制链接",
-            Height = 30,
-            Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(8),
-            FontFamily = font,
-            FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center
         };
-        if (res["RowActionButtonStyle"] is Style copyStyle)
-            btnCopyLink.Style = copyStyle;
+        SettingsUiKit.ApplyButtonStyle(btnCopyLink, "RowActionButtonStyle");
+        btnCopyLink.Height = 32;
+        btnCopyLink.Padding = new Thickness(10, 0, 10, 0);
+        btnCopyLink.CornerRadius = new CornerRadius(8);
+        btnCopyLink.FontSize = 12;
+        InteractionMotionHelper.AttachTactilePressFeedback(btnCopyLink, hoverScale: 1.0f, pressScale: 0.96f);
         btnCopyLink.Click += (_, _) =>
         {
             try
@@ -364,15 +364,14 @@ public static class OnboardingDialog
         var btnOpenGitHub = new Button
         {
             Content = "GitHub",
-            Height = 30,
-            Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(8),
-            FontFamily = font,
-            FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center
         };
-        if (res["RowActionButtonStyle"] is Style ghStyle)
-            btnOpenGitHub.Style = ghStyle;
+        SettingsUiKit.ApplyButtonStyle(btnOpenGitHub, "RowActionButtonStyle");
+        btnOpenGitHub.Height = 32;
+        btnOpenGitHub.Padding = new Thickness(10, 0, 10, 0);
+        btnOpenGitHub.CornerRadius = new CornerRadius(8);
+        btnOpenGitHub.FontSize = 12;
+        InteractionMotionHelper.AttachTactilePressFeedback(btnOpenGitHub, hoverScale: 1.0f, pressScale: 0.96f);
         btnOpenGitHub.Click += (_, _) =>
         {
             try
@@ -390,17 +389,15 @@ public static class OnboardingDialog
         var btnOpenBili = new Button
         {
             Content = "B 站主页",
-            Height = 30,
-            Padding = new Thickness(12, 0, 12, 0),
-            CornerRadius = new CornerRadius(8),
-            Background = s_accent,
-            Foreground = s_onAccent,
-            BorderBrush = s_accent,
-            BorderThickness = new Thickness(1),
-            FontFamily = font,
-            FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center
         };
+        SettingsUiKit.ApplyButtonStyle(btnOpenBili, "TonalSoftButtonStyle");
+        btnOpenBili.Height = 32;
+        btnOpenBili.Padding = new Thickness(12, 0, 12, 0);
+        btnOpenBili.CornerRadius = new CornerRadius(8);
+        btnOpenBili.FontFamily = mediumFont;
+        btnOpenBili.FontSize = 12;
+        InteractionMotionHelper.AttachTactilePressFeedback(btnOpenBili, hoverScale: 1.0f, pressScale: 0.96f);
         btnOpenBili.Click += (_, _) =>
         {
             try
@@ -517,20 +514,20 @@ public static class OnboardingDialog
             Child = new TextBlock
             {
                 Text = stepNumber,
-                FontFamily = font,
+                FontFamily = SettingsUiKit.FontMedium,
                 Language = "zh-CN",
                 FontSize = 11,
-                FontWeight = FontWeights.Bold,
+                FontWeight = FontWeights.Normal,
                 Foreground = s_accent
             }
         });
         topRow.Children.Add(new TextBlock
         {
             Text = title,
-            FontFamily = font,
+            FontFamily = SettingsUiKit.FontMedium,
             Language = "zh-CN",
             FontSize = 12.5,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             Foreground = s_inkPrimary,
             VerticalAlignment = VerticalAlignment.Center
         });
@@ -591,10 +588,10 @@ public static class OnboardingDialog
         textStack.Children.Add(new TextBlock
         {
             Text = title,
-            FontFamily = font,
+            FontFamily = SettingsUiKit.FontMedium,
             Language = "zh-CN",
             FontSize = 12.5,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Normal,
             Foreground = s_inkPrimary
         });
         textStack.Children.Add(new TextBlock

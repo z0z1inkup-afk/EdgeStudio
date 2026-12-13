@@ -49,20 +49,21 @@ public static class Md3SurfaceHelper
         public bool IsDisposed;
     }
 
-    private sealed class SpringState
-    {
-        public required Visual Visual;
-        public required Compositor Compositor;
-        public float HoverLiftY;
-        public float PressScale;
-        public float MagnetRange;
-        public bool IsHovered;
-        public bool IsPressed;
-        public bool IsAttached;
-    }
-
     private static readonly ConditionalWeakTable<FrameworkElement, SurfaceState> s_surfaceStates = new();
-    private static readonly ConditionalWeakTable<FrameworkElement, SpringState> s_springStates = new();
+
+    private static FontFamily ResolveAppFont(bool medium)
+    {
+        var res = Application.Current?.Resources;
+        if (res != null)
+        {
+            string primaryKey = medium ? "AppFontMedium" : "AppFontRegular";
+            if (res.TryGetValue(primaryKey, out object? primaryObj) && primaryObj is FontFamily primaryFont)
+                return primaryFont;
+            if (res.TryGetValue("EditorialFontFamily", out object? legacyObj) && legacyObj is FontFamily legacyFont)
+                return legacyFont;
+        }
+        return new FontFamily("Microsoft YaHei UI");
+    }
 
     /// <summary>
     /// 生成基于三次贝塞尔曲线的超椭圆连续圆角几何路径（Squircle）。
@@ -380,8 +381,14 @@ public static class Md3SurfaceHelper
             {
                 host.PointerEntered -= OnEntered;
                 host.PointerExited -= OnExited;
+                host.PointerCanceled -= OnExited;
+                host.PointerCaptureLost -= OnExited;
             }
             host.Unloaded -= OnUnloaded;
+            ElementCompositionPreview.SetElementChildVisual(shadowHost, null);
+            host.Children.Remove(shadowHost);
+            host.Children.Remove(surfaceHost);
+            s_surfaceStates.Remove(host);
         }
 
         host.SizeChanged += OnSizeChanged;
@@ -390,6 +397,8 @@ public static class Md3SurfaceHelper
         {
             host.PointerEntered += OnEntered;
             host.PointerExited += OnExited;
+            host.PointerCanceled += OnExited;
+            host.PointerCaptureLost += OnExited;
         }
         host.Unloaded += OnUnloaded;
 
@@ -490,7 +499,7 @@ public static class Md3SurfaceHelper
             targetKeyOffset = hovered ? new Vector3(0f, 8f, 0f) : new Vector3(0f, 4f, 0f);
         }
 
-        if (!animate)
+        if (!animate || !InteractionMotionHelper.AnimationsEnabled)
         {
             state.AmbientShadow.Opacity = targetAmbOp;
             state.AmbientShadow.BlurRadius = targetAmbBlur;
@@ -530,131 +539,22 @@ public static class Md3SurfaceHelper
     }
 
     /// <summary>
-    /// 为交互控件附加 MD3 弹簧物理微交互（悬停微抬、按压缩放、鼠标磁吸偏移）。
+    /// 为交互控件附加轻快弹簧按压微交互（兼容旧调用签名；为消除边缘命中震荡，已禁用外层 Translation 抬升与磁吸偏移，
+    /// 统一交由 InteractionMotionHelper 驱动可中断中心点 Scale 弹簧并尊重系统动画开关）。
     /// </summary>
     public static void AttachSpringInteraction(
         FrameworkElement target,
-        float hoverLiftY = -2.5f,
-        float pressScale = 0.975f,
-        float magnetRange = 2.0f)
+        float hoverLiftY = 0f,
+        float pressScale = 0.97f,
+        float magnetRange = 0f)
     {
-        if (s_springStates.TryGetValue(target, out var existing))
-        {
-            existing.HoverLiftY = hoverLiftY;
-            existing.PressScale = pressScale;
-            existing.MagnetRange = magnetRange;
-            return;
-        }
-
-        ElementCompositionPreview.SetIsTranslationEnabled(target, true);
-        var visual = ElementCompositionPreview.GetElementVisual(target);
-        var comp = visual.Compositor;
-
-        var state = new SpringState
-        {
-            Visual = visual,
-            Compositor = comp,
-            HoverLiftY = hoverLiftY,
-            PressScale = pressScale,
-            MagnetRange = magnetRange,
-            IsAttached = true
-        };
-        s_springStates.Add(target, state);
-
-        void UpdateCenterPoint()
-        {
-            if (target.ActualWidth > 0 && target.ActualHeight > 0)
-            {
-                state.Visual.CenterPoint = new Vector3((float)target.ActualWidth * 0.5f, (float)target.ActualHeight * 0.5f, 0f);
-            }
-        }
-
-        void AnimateTranslation(Vector3 to)
-        {
-            var anim = state.Compositor.CreateSpringVector3Animation();
-            anim.DampingRatio = 0.72f;
-            anim.Period = TimeSpan.FromMilliseconds(45);
-            anim.FinalValue = to;
-            state.Visual.StartAnimation("Translation", anim);
-        }
-
-        void AnimateScale(float scale)
-        {
-            UpdateCenterPoint();
-            var anim = state.Compositor.CreateSpringVector3Animation();
-            anim.DampingRatio = 0.72f;
-            anim.Period = TimeSpan.FromMilliseconds(45);
-            anim.FinalValue = new Vector3(scale, scale, 1f);
-            state.Visual.StartAnimation("Scale", anim);
-        }
-
-        void OnSizeChanged(object s, SizeChangedEventArgs e) => UpdateCenterPoint();
-
-        void OnPointerEntered(object s, PointerRoutedEventArgs e)
-        {
-            state.IsHovered = true;
-            AnimateTranslation(new Vector3(0f, state.HoverLiftY, 0f));
-        }
-
-        void OnPointerMoved(object s, PointerRoutedEventArgs e)
-        {
-            if (!state.IsHovered || state.MagnetRange <= 0.01f) return;
-            double w = target.ActualWidth;
-            double h = target.ActualHeight;
-            if (w <= 4 || h <= 4) return;
-
-            var pt = e.GetCurrentPoint(target).Position;
-            float nx = Math.Clamp((float)((pt.X / w - 0.5) * 2.0), -1f, 1f);
-            float ny = Math.Clamp((float)((pt.Y / h - 0.5) * 2.0), -1f, 1f);
-            AnimateTranslation(new Vector3(nx * state.MagnetRange, state.HoverLiftY + ny * state.MagnetRange, 0f));
-        }
-
-        void OnPointerPressed(object s, PointerRoutedEventArgs e)
-        {
-            state.IsPressed = true;
-            AnimateScale(state.PressScale);
-        }
-
-        void RestoreScale(object s, PointerRoutedEventArgs e)
-        {
-            if (!state.IsPressed) return;
-            state.IsPressed = false;
-            AnimateScale(1f);
-        }
-
-        void OnPointerExited(object s, PointerRoutedEventArgs e)
-        {
-            state.IsHovered = false;
-            state.IsPressed = false;
-            AnimateTranslation(Vector3.Zero);
-            AnimateScale(1f);
-        }
-
-        void OnUnloaded(object s, RoutedEventArgs e)
-        {
-            if (!state.IsAttached) return;
-            state.IsAttached = false;
-            target.SizeChanged -= OnSizeChanged;
-            target.PointerEntered -= OnPointerEntered;
-            target.PointerMoved -= OnPointerMoved;
-            target.PointerPressed -= OnPointerPressed;
-            target.PointerReleased -= RestoreScale;
-            target.PointerCanceled -= RestoreScale;
-            target.PointerCaptureLost -= RestoreScale;
-            target.PointerExited -= OnPointerExited;
-            target.Unloaded -= OnUnloaded;
-        }
-
-        target.SizeChanged += OnSizeChanged;
-        target.PointerEntered += OnPointerEntered;
-        target.PointerMoved += OnPointerMoved;
-        target.PointerPressed += OnPointerPressed;
-        target.PointerReleased += RestoreScale;
-        target.PointerCanceled += RestoreScale;
-        target.PointerCaptureLost += RestoreScale;
-        target.PointerExited += OnPointerExited;
-        target.Unloaded += OnUnloaded;
-        UpdateCenterPoint();
+        _ = hoverLiftY;
+        _ = magnetRange;
+        float resolvedPressScale = target is Panel ? Math.Clamp(pressScale, 0.985f, 0.995f) : Math.Clamp(pressScale, 0.94f, 0.99f);
+        InteractionMotionHelper.AttachTactilePressFeedback(
+            target,
+            hoverScale: 1.0f,
+            pressScale: resolvedPressScale);
     }
 
     /// <summary>
@@ -767,8 +667,7 @@ public static class Md3SurfaceHelper
     /// </summary>
     public static Border CreateMetaPill(string initialText, out TextBlock textBlock)
     {
-        var font = Application.Current?.Resources?["EditorialFontFamily"] as FontFamily
-                   ?? new FontFamily("Microsoft YaHei");
+        var font = ResolveAppFont(medium: false);
         textBlock = new TextBlock
         {
             Text = initialText,
@@ -794,8 +693,7 @@ public static class Md3SurfaceHelper
     /// </summary>
     public static Grid CreateSectionModule(string sectionTitle, UIElement body, double cornerRadius = 16)
     {
-        var font = Application.Current?.Resources?["EditorialFontFamily"] as FontFamily
-                   ?? new FontFamily("Microsoft YaHei");
+        var font = ResolveAppFont(medium: true);
 
         var stack = new StackPanel { Spacing = 12 };
         if (!string.IsNullOrWhiteSpace(sectionTitle))
@@ -806,7 +704,7 @@ public static class Md3SurfaceHelper
                 FontFamily = font,
                 Language = "zh-CN",
                 FontSize = 13,
-                FontWeight = FontWeights.Bold,
+                FontWeight = FontWeights.Normal,
                 Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11))
             });
         }

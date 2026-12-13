@@ -25,6 +25,7 @@ public sealed class LyricProviderService : IDisposable
     private MediaTrackSnapshot? _currentSnapshot;
     private List<LyricLine> _currentLines = [];
     private string _activeQueryKey = "";
+    private string _inFlightQueryKey = "";
     private bool _miniPlayerVisible;
     private bool _desktopLyricsEnabled;
     private bool _disposed;
@@ -52,6 +53,9 @@ public sealed class LyricProviderService : IDisposable
     public void SetConsumerState(bool miniPlayerVisible, bool desktopLyricsEnabled)
     {
         if (_disposed) return;
+        if (_miniPlayerVisible == miniPlayerVisible && _desktopLyricsEnabled == desktopLyricsEnabled)
+            return;
+
         _miniPlayerVisible = miniPlayerVisible;
         _desktopLyricsEnabled = desktopLyricsEnabled;
 
@@ -112,9 +116,15 @@ public sealed class LyricProviderService : IDisposable
             return;
         }
 
+        if (string.Equals(_inFlightQueryKey, queryKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         CancelPendingFetch();
         var cts = new CancellationTokenSource();
         _fetchCts = cts;
+        _inFlightQueryKey = queryKey;
         _ = FetchAndApplyAsync(queryKey, snapshot.Title, snapshot.Artist, cts.Token);
     }
 
@@ -140,6 +150,13 @@ public sealed class LyricProviderService : IDisposable
         catch
         {
             // 静默降级
+        }
+        finally
+        {
+            if (string.Equals(_inFlightQueryKey, queryKey, StringComparison.Ordinal))
+            {
+                _inFlightQueryKey = "";
+            }
         }
     }
 
@@ -420,6 +437,7 @@ public sealed class LyricProviderService : IDisposable
 
     private void CancelPendingFetch()
     {
+        _inFlightQueryKey = "";
         try { _fetchCts?.Cancel(); } catch { }
         try { _fetchCts?.Dispose(); } catch { }
         _fetchCts = null;

@@ -35,6 +35,9 @@ internal sealed class BookmarkRenderContext
     public int OpacityPercent { get; set; } = 65;
     public List<BookmarkSlotInfo> Slots { get; set; } = [];
     public int HoveredSlotIndex { get; set; } = -1;
+    public int PrevHoveredSlotIndex { get; set; } = -1;
+    public float SlotHoverBlend { get; set; } = 1f;
+    public float DockHoverProgress { get; set; }
     public int DragSourceSlotIndex { get; set; } = -1;
     public int DragInsertSlotIndex { get; set; } = -1;
     public bool IsDraggingPosition { get; set; }
@@ -322,56 +325,26 @@ internal static class BookmarkGdiPlus
         float fontSizePx,
         uint argbColor,
         bool centerAlign,
-        bool bold = true)
+        bool bold = true,
+        float dpiScale = 1f)
     {
         if (string.IsNullOrEmpty(text) || w < 6f) return;
-        if (GdipCreateFontFamilyFromName("Microsoft YaHei", IntPtr.Zero, out IntPtr family) != 0 || family == IntPtr.Zero)
-            return;
 
-        try
-        {
-            if (GdipCreateFont(family, fontSizePx, bold ? 1 : 0, 2, out IntPtr font) != 0 || font == IntPtr.Zero)
-                return;
-
-            try
-            {
-                if (GdipCreateStringFormat(0, 0x0804, out IntPtr fmt) != 0 || fmt == IntPtr.Zero)
-                    return;
-
-                try
-                {
-                    GdipSetStringFormatFlags(fmt, 0x1000);
-                    GdipSetStringFormatTrimming(fmt, 3);
-                    GdipSetStringFormatAlign(fmt, centerAlign ? 1 : 0);
-                    GdipSetStringFormatLineAlign(fmt, 1);
-
-                    if (GdipCreateSolidFill(argbColor, out IntPtr brush) == 0 && brush != IntPtr.Zero)
-                    {
-                        try
-                        {
-                            var rect = new RectF { X = x, Y = y, Width = w, Height = h };
-                            GdipDrawString(g, text, text.Length, font, ref rect, fmt, brush);
-                        }
-                        finally
-                        {
-                            GdipDeleteBrush(brush);
-                        }
-                    }
-                }
-                finally
-                {
-                    GdipDeleteStringFormat(fmt);
-                }
-            }
-            finally
-            {
-                GdipDeleteFont(font);
-            }
-        }
-        finally
-        {
-            GdipDeleteFontFamily(family);
-        }
+        GdiFontProvider.DrawText(
+            g,
+            text,
+            x,
+            y,
+            w,
+            h,
+            fontSizePx,
+            argbColor,
+            weight: bold ? GdiFontWeight.Medium : GdiFontWeight.Regular,
+            singleLine: true,
+            horizontalAlign: centerAlign ? 1 : 0,
+            typographic: true,
+            dpiScale: dpiScale,
+            restoreGraphicsState: true);
     }
 
     public static void DrawCrispSingleLineText(
@@ -384,60 +357,26 @@ internal static class BookmarkGdiPlus
         float fontSizePx,
         uint argbColor,
         bool centerAlign,
-        bool bold = true)
+        bool bold = true,
+        float dpiScale = 1f)
     {
         if (string.IsNullOrEmpty(text) || w < 6f) return;
-        if (GdipCreateFontFamilyFromName("Microsoft YaHei", IntPtr.Zero, out IntPtr family) != 0 || family == IntPtr.Zero)
-            return;
 
-        IntPtr font = IntPtr.Zero;
-        IntPtr genericTypo = IntPtr.Zero;
-        IntPtr fmt = IntPtr.Zero;
-        IntPtr brush = IntPtr.Zero;
-
-        try
-        {
-            if (GdipCreateFont(family, fontSizePx, bold ? 1 : 0, 2 /* UnitPixel */, out font) != 0 || font == IntPtr.Zero)
-                return;
-
-            if (GdipStringFormatGetGenericTypographic(out genericTypo) != 0 || genericTypo == IntPtr.Zero ||
-                GdipCloneStringFormat(genericTypo, out fmt) != 0 || fmt == IntPtr.Zero)
-            {
-                if (GdipCreateStringFormat(0, 0x0804, out fmt) != 0 || fmt == IntPtr.Zero)
-                    return;
-            }
-
-            _ = GdipGetStringFormatFlags(fmt, out int baseFlags);
-            GdipSetStringFormatFlags(fmt, baseFlags | 0x1000 /* NoWrap */);
-            GdipSetStringFormatTrimming(fmt, 3 /* EllipsisCharacter */);
-            GdipSetStringFormatAlign(fmt, centerAlign ? 1 : 0);
-            GdipSetStringFormatLineAlign(fmt, 1 /* Center */);
-
-            if (GdipCreateSolidFill(argbColor, out brush) == 0 && brush != IntPtr.Zero)
-            {
-                GdipSetPixelOffsetMode(g, 0 /* Default */);
-                GdipSetTextRenderingHint(g, 3 /* AntiAliasGridFit */);
-                GdipSetTextContrast(g, 0);
-                var rect = new RectF
-                {
-                    X = MathF.Round(x),
-                    Y = MathF.Round(y),
-                    Width = MathF.Round(w),
-                    Height = MathF.Round(h)
-                };
-                GdipDrawString(g, text, text.Length, font, ref rect, fmt, brush);
-                GdipSetPixelOffsetMode(g, 2);
-                GdipSetTextRenderingHint(g, 4);
-            }
-        }
-        finally
-        {
-            if (brush != IntPtr.Zero) GdipDeleteBrush(brush);
-            if (fmt != IntPtr.Zero) GdipDeleteStringFormat(fmt);
-            if (genericTypo != IntPtr.Zero) GdipDeleteStringFormat(genericTypo);
-            if (font != IntPtr.Zero) GdipDeleteFont(font);
-            GdipDeleteFontFamily(family);
-        }
+        GdiFontProvider.DrawText(
+            g,
+            text,
+            x,
+            y,
+            w,
+            h,
+            fontSizePx,
+            argbColor,
+            weight: bold ? GdiFontWeight.Medium : GdiFontWeight.Regular,
+            singleLine: true,
+            horizontalAlign: centerAlign ? 1 : 0,
+            typographic: true,
+            dpiScale: dpiScale,
+            restoreGraphicsState: true);
     }
 
     public static void DrawVerticalText(
@@ -448,73 +387,24 @@ internal static class BookmarkGdiPlus
         float w,
         float h,
         float fontSizePx,
-        uint argbColor)
+        uint argbColor,
+        float dpiScale = 1f)
     {
         if (string.IsNullOrEmpty(text) || h < fontSizePx) return;
-        if (GdipCreateFontFamilyFromName("Microsoft YaHei", IntPtr.Zero, out IntPtr family) != 0 || family == IntPtr.Zero)
-            return;
 
-        try
-        {
-            if (GdipCreateFont(family, fontSizePx, 1, 2, out IntPtr font) != 0 || font == IntPtr.Zero)
-                return;
-
-            try
-            {
-                if (GdipCreateStringFormat(0, 0x0804, out IntPtr fmt) != 0 || fmt == IntPtr.Zero)
-                    return;
-
-                try
-                {
-                    GdipSetStringFormatFlags(fmt, 0x1000);
-                    GdipSetStringFormatAlign(fmt, 1);
-                    GdipSetStringFormatLineAlign(fmt, 1);
-
-                    if (GdipCreateSolidFill(argbColor, out IntPtr brush) == 0 && brush != IntPtr.Zero)
-                    {
-                        try
-                        {
-                            float step = fontSizePx * 1.18f;
-                            int maxChars = Math.Max(1, (int)Math.Floor(h / step));
-                            bool truncated = text.Length > maxChars;
-                            int drawCount = truncated ? Math.Max(1, maxChars - 1) : text.Length;
-
-                            float totalH = (truncated ? maxChars : drawCount) * step;
-                            float startY = y + Math.Max(0f, (h - totalH) * 0.5f);
-
-                            for (int i = 0; i < drawCount; i++)
-                            {
-                                string ch = text[i].ToString();
-                                var rect = new RectF { X = x, Y = startY + i * step, Width = w, Height = step };
-                                GdipDrawString(g, ch, ch.Length, font, ref rect, fmt, brush);
-                            }
-
-                            if (truncated && maxChars >= 2)
-                            {
-                                var rect = new RectF { X = x, Y = startY + drawCount * step, Width = w, Height = step };
-                                GdipDrawString(g, "…", 1, font, ref rect, fmt, brush);
-                            }
-                        }
-                        finally
-                        {
-                            GdipDeleteBrush(brush);
-                        }
-                    }
-                }
-                finally
-                {
-                    GdipDeleteStringFormat(fmt);
-                }
-            }
-            finally
-            {
-                GdipDeleteFont(font);
-            }
-        }
-        finally
-        {
-            GdipDeleteFontFamily(family);
-        }
+        GdiFontProvider.DrawVerticalText(
+            g,
+            text,
+            x,
+            y,
+            w,
+            h,
+            fontSizePx,
+            argbColor,
+            weight: GdiFontWeight.Medium,
+            stepFactor: 1.18f,
+            dpiScale: dpiScale,
+            restoreGraphicsState: true);
     }
 
     public static void DrawPinBadge(IntPtr g, float cx, float cy, float scale, byte r, byte gCol, byte b)
@@ -627,6 +517,9 @@ internal static class BookmarkGdiPlus
 
     [DllImport("gdiplus.dll")]
     public static extern int GdipDeleteGraphics(IntPtr graphics);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipGraphicsClear(IntPtr graphics, uint color);
 
     [DllImport("gdiplus.dll")]
     public static extern int GdipSetSmoothingMode(IntPtr graphics, int smoothingMode);
@@ -861,7 +754,8 @@ internal sealed class LiquidEarRenderer : IBookmarkRenderer
                         textLeft, 0, tw, heightPx,
                         (float)(ctx.Style.FontSize * sc),
                         BookmarkGdiPlus.ToArgb(txtA, txtR, txtG, txtB),
-                        centerAlign: !drawIcon);
+                        centerAlign: !drawIcon,
+                        dpiScale: sc);
                 }
             }
         }
@@ -984,7 +878,11 @@ internal sealed class LuminousThreadRenderer : IBookmarkRenderer
         var (bgR, bgG, bgB, bgA, txtR, txtG, txtB, barR, barG, barB) =
             BookmarkGdiPlus.ResolveSurfacePalette(ctx.Style, ctx.Visual, ctx.IsDarkTheme, ctx.ThemeAccent, ctx.OpacityPercent);
 
-        if (expandProgress < 0.25f)
+        // 消除 0.25 硬切跳变：光丝层(0..0.42 柔淡出) 与 胶囊层(0.10..0.55 平滑扩展淡入) 交叉融合
+        float threadBlend = Math.Clamp(1f - expandProgress / 0.42f, 0f, 1f);
+        float capsuleBlend = Math.Clamp((expandProgress - 0.10f) / 0.45f, 0f, 1f);
+
+        if (threadBlend > 0.01f)
         {
             // 静默光丝态：3.2px 主体（纯色醒目为 4.0px）+ 14px 透明热区外发光 + 双层描边
             bool solid = ctx.Style.ColorAccentMode == BookmarkColorAccentMode.SolidFill;
@@ -1024,7 +922,8 @@ internal sealed class LuminousThreadRenderer : IBookmarkRenderer
             for (int layer = 3; layer >= 1; layer--)
             {
                 float pad = layer * 2.2f * sc;
-                byte glowA = (byte)Math.Clamp(Math.Round((glowBase + 30 * hoverGlow) / layer), 10, 95);
+                byte glowA = (byte)Math.Clamp(Math.Round(((glowBase + 30 * hoverGlow) / layer) * threadBlend), 0, 95);
+                if (glowA == 0) continue;
                 IntPtr glowPath = BookmarkGdiPlus.CreateDockedRoundedPath(
                     Math.Max(0.5f, rx - pad), Math.Max(0.5f, ry - pad),
                     Math.Min(widthPx - 1f, rw + pad * 2f), Math.Min(heightPx - 1f, rh + pad * 2f),
@@ -1043,26 +942,31 @@ internal sealed class LuminousThreadRenderer : IBookmarkRenderer
             IntPtr corePath = BookmarkGdiPlus.CreateDockedRoundedPath(rx, ry, rw, rh, 2f * sc, 2f * sc, 2f * sc, 2f * sc);
             if (corePath != IntPtr.Zero)
             {
-                byte coreA = (byte)Math.Clamp(Math.Round((solid ? 245 : 225) + 25 * hoverGlow), 200, 255);
-                if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(coreA, barR, barG, barB), out IntPtr cb) == 0 && cb != IntPtr.Zero)
+                byte coreA = (byte)Math.Clamp(Math.Round(((solid ? 245 : 225) + 25 * hoverGlow) * threadBlend), 0, 255);
+                if (coreA > 0 && BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(coreA, barR, barG, barB), out IntPtr cb) == 0 && cb != IntPtr.Zero)
                 {
                     BookmarkGdiPlus.GdipFillPath(g, cb, corePath);
                     BookmarkGdiPlus.GdipDeleteBrush(cb);
                 }
-                BookmarkGdiPlus.DrawDualStrokePath(g, corePath, null, Math.Max(1f, sc), 1.15f);
+                if (threadBlend > 0.25f)
+                {
+                    BookmarkGdiPlus.DrawDualStrokePath(g, corePath, null, Math.Max(1f, sc), 1.15f * threadBlend);
+                }
                 BookmarkGdiPlus.GdipDeletePath(corePath);
             }
 
-            if (ctx.HasUnreadPulse)
+            if (ctx.HasUnreadPulse && capsuleBlend < 0.25f)
             {
                 float cx = ctx.DockEdge == DockEdge.Right ? rx - 3.5f * sc : (ctx.DockEdge == DockEdge.Left ? rx + rw + 3.5f * sc : widthPx * 0.5f);
                 float cy = ctx.DockEdge == DockEdge.Top ? ry + rh + 3.5f * sc : (ctx.DockEdge == DockEdge.Bottom ? ry - 3.5f * sc : heightPx * 0.5f);
                 BookmarkGdiPlus.DrawUnreadDot(g, cx, cy, sc, barR, barG, barB, ctx.UnreadPulseIntensity);
             }
-            return;
         }
 
-        // 展开态胶囊
+        if (capsuleBlend <= 0.01f)
+            return;
+
+        // 展开态胶囊（随 capsuleBlend 平滑显现）
         float rad = 10f * sc;
         float rTL = ctx.DockEdge is DockEdge.Left or DockEdge.Top ? 0f : rad;
         float rTR = ctx.DockEdge is DockEdge.Right or DockEdge.Top ? 0f : rad;
@@ -1073,7 +977,8 @@ internal sealed class LuminousThreadRenderer : IBookmarkRenderer
         IntPtr inner = BookmarkGdiPlus.CreateDockedRoundedPath(1.6f, 1.6f, widthPx - 3.2f, heightPx - 3.2f, Math.Max(0, rTL - 1f), Math.Max(0, rTR - 1f), Math.Max(0, rBR - 1f), Math.Max(0, rBL - 1f));
         if (outer != IntPtr.Zero)
         {
-            if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(bgA, bgR, bgG, bgB), out IntPtr bgBrush) == 0 && bgBrush != IntPtr.Zero)
+            byte effBgA = (byte)Math.Clamp(Math.Round(bgA * capsuleBlend), 0, 255);
+            if (effBgA > 0 && BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(effBgA, bgR, bgG, bgB), out IntPtr bgBrush) == 0 && bgBrush != IntPtr.Zero)
             {
                 BookmarkGdiPlus.GdipFillPath(g, bgBrush, outer);
                 BookmarkGdiPlus.GdipDeleteBrush(bgBrush);
@@ -1082,7 +987,8 @@ internal sealed class LuminousThreadRenderer : IBookmarkRenderer
             // 贴边 3px 主色微光脊
             BookmarkGdiPlus.GdipSetClipPath(g, outer, 0);
             float spine = Math.Max(2.5f, 3.0f * sc);
-            if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(235, barR, barG, barB), out IntPtr spineBrush) == 0 && spineBrush != IntPtr.Zero)
+            byte spineA = (byte)Math.Clamp(Math.Round(235 * capsuleBlend), 0, 255);
+            if (spineA > 0 && BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(spineA, barR, barG, barB), out IntPtr spineBrush) == 0 && spineBrush != IntPtr.Zero)
             {
                 switch (ctx.DockEdge)
                 {
@@ -1095,10 +1001,14 @@ internal sealed class LuminousThreadRenderer : IBookmarkRenderer
             }
             BookmarkGdiPlus.GdipResetClip(g);
 
-            BookmarkGdiPlus.DrawDualStrokePath(g, outer, inner, Math.Max(1f, sc));
+            BookmarkGdiPlus.DrawDualStrokePath(g, outer, inner, Math.Max(1f, sc), capsuleBlend);
             BookmarkGdiPlus.GdipDeletePath(outer);
         }
         if (inner != IntPtr.Zero) BookmarkGdiPlus.GdipDeletePath(inner);
+
+        float contentBlend = Math.Clamp((expandProgress - 0.32f) / 0.48f, 0f, 1f);
+        if (contentBlend <= 0.02f)
+            return;
 
         int iconSize = (int)Math.Round(16 * sc);
         int padMain = (int)Math.Round(10 * sc);
@@ -1107,17 +1017,23 @@ internal sealed class LuminousThreadRenderer : IBookmarkRenderer
         float leftOff = ctx.DockEdge == DockEdge.Left ? padMain + 2 * sc : padMain;
         float rightOff = ctx.DockEdge == DockEdge.Right ? padMain + 2 * sc : padMain;
         float textLeft = leftOff;
-        if (drawIcon && ctx.Visual != null)
+        if (drawIcon && ctx.Visual != null && widthPx >= iconSize + padMain)
         {
             int ix = !drawName ? (widthPx - iconSize) / 2 : (int)Math.Round(leftOff);
-            BookmarkGdiPlus.DrawIconPixels(g, ctx.Visual, ix, (heightPx - iconSize) / 2, iconSize, iconSize, BookmarkGdiPlus.GetSlotIconAlpha(ctx.SlotState));
+            BookmarkGdiPlus.DrawIconPixels(g, ctx.Visual, ix, (heightPx - iconSize) / 2, iconSize, iconSize, BookmarkGdiPlus.GetSlotIconAlpha(ctx.SlotState) * contentBlend);
             textLeft = ix + iconSize + 6 * sc;
         }
         if (drawName)
         {
-            BookmarkGdiPlus.DrawSingleLineText(
-                g, ctx.Title, textLeft, 0, Math.Max(8f, widthPx - textLeft - rightOff), heightPx,
-                (float)(ctx.Style.FontSize * sc), BookmarkGdiPlus.ToArgb(255, txtR, txtG, txtB), !drawIcon);
+            float availTextW = widthPx - textLeft - rightOff;
+            if (availTextW >= 12f)
+            {
+                byte effTxtA = (byte)Math.Clamp(Math.Round(255 * contentBlend), 0, 255);
+                BookmarkGdiPlus.DrawSingleLineText(
+                    g, ctx.Title, textLeft, 0, availTextW, heightPx,
+                    (float)(ctx.Style.FontSize * sc), BookmarkGdiPlus.ToArgb(effTxtA, txtR, txtG, txtB), !drawIcon,
+                    dpiScale: sc);
+            }
         }
         if (ctx.IsPinnedCompare)
         {
@@ -1225,7 +1141,7 @@ internal sealed class LuminousThreadRenderer : IBookmarkRenderer
                 float fontPx = Math.Clamp(12.5f * sc, 10f, Math.Max(10f, heightPx - 6f));
                 BookmarkGdiPlus.DrawCrispSingleLineText(
                     g, initial, 2f * sc, 0f, Math.Max(8f, widthPx - 4f * sc), heightPx,
-                    fontPx, BookmarkGdiPlus.ToArgb(255, txtR, txtG, txtB), centerAlign: true, bold: true);
+                    fontPx, BookmarkGdiPlus.ToArgb(255, txtR, txtG, txtB), centerAlign: true, bold: true, dpiScale: sc);
             }
         }
         else
@@ -1254,7 +1170,7 @@ internal sealed class LuminousThreadRenderer : IBookmarkRenderer
                 BookmarkGdiPlus.DrawCrispSingleLineText(
                     g, ctx.Title, textLeft, contentY, textW, contentH,
                     fontPx, BookmarkGdiPlus.ToArgb(255, txtR, txtG, txtB),
-                    centerAlign: !showIcon, bold: true);
+                    centerAlign: !showIcon, bold: true, dpiScale: sc);
             }
         }
 
@@ -1417,7 +1333,8 @@ internal sealed class IndexTabRenderer : IBookmarkRenderer
             {
                 BookmarkGdiPlus.DrawSingleLineText(
                     g, ctx.Title, textLeft, 0, Math.Max(8f, widthPx - textLeft - pad), heightPx,
-                    (float)(ctx.Style.FontSize * sc), BookmarkGdiPlus.ToArgb(255, txtR, txtG, txtB), !(ctx.Style.ShowIcon && ctx.Visual != null));
+                    (float)(ctx.Style.FontSize * sc), BookmarkGdiPlus.ToArgb(255, txtR, txtG, txtB), !(ctx.Style.ShowIcon && ctx.Visual != null),
+                    dpiScale: sc);
             }
         }
 
@@ -1488,6 +1405,7 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
 
         IntPtr outer = BookmarkGdiPlus.CreateDockedRoundedPath(0.6f, 0.6f, widthPx - 1.2f, heightPx - 1.2f, rTL, rTR, rBR, rBL);
         IntPtr inner = BookmarkGdiPlus.CreateDockedRoundedPath(1.6f, 1.6f, widthPx - 3.2f, heightPx - 3.2f, Math.Max(0, rTL - 1f), Math.Max(0, rTR - 1f), Math.Max(0, rBR - 1f), Math.Max(0, rBL - 1f));
+        float dockHover = Math.Clamp(Math.Max(ctx.DockHoverProgress, hoverGlow), 0f, 1f);
         if (outer != IntPtr.Zero)
         {
             if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(bgA, bgR, bgG, bgB), out IntPtr bgBrush) == 0 && bgBrush != IntPtr.Zero)
@@ -1495,7 +1413,7 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
                 BookmarkGdiPlus.GdipFillPath(g, bgBrush, outer);
                 BookmarkGdiPlus.GdipDeleteBrush(bgBrush);
             }
-            BookmarkGdiPlus.DrawDualStrokePath(g, outer, inner, Math.Max(1f, sc));
+            BookmarkGdiPlus.DrawDualStrokePath(g, outer, inner, Math.Max(1f, sc), 1f + 0.22f * dockHover);
             BookmarkGdiPlus.GdipDeletePath(outer);
         }
         if (inner != IntPtr.Zero) BookmarkGdiPlus.GdipDeletePath(inner);
@@ -1521,26 +1439,37 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
             float sh = horizontal ? heightPx - 4f * sc : slotExtPx;
 
             bool isVisibleState = slot.SlotState == BookmarkSlotState.Visible;
-            bool highlighted = i == ctx.HoveredSlotIndex || isVisibleState || slot.IsActiveLocked || slot.IsPinnedCompare;
+            bool isPersistentActive = isVisibleState || slot.IsActiveLocked || slot.IsPinnedCompare;
+            float hoverWeight = 0f;
+            if (i == ctx.HoveredSlotIndex)
+                hoverWeight = Math.Clamp(ctx.SlotHoverBlend * dockHover, 0f, 1f);
+            else if (i == ctx.PrevHoveredSlotIndex && ctx.PrevHoveredSlotIndex != ctx.HoveredSlotIndex)
+                hoverWeight = Math.Clamp((1f - ctx.SlotHoverBlend) * Math.Max(dockHover, 0.35f), 0f, 1f);
+
+            float activeStrength = isPersistentActive ? 1f : hoverWeight;
             var (ar, ag, ab) = slot.AccentRgb == (0, 0, 0) ? (themeBarR, themeBarG, themeBarB) : slot.AccentRgb;
 
-            if (highlighted || solidFill)
+            if (activeStrength > 0.02f || solidFill)
             {
-                byte hiA = highlighted
-                    ? (solidFill ? (byte)96 : ((isVisibleState || slot.IsActiveLocked || slot.IsPinnedCompare) ? (byte)64 : (byte)44))
-                    : (byte)36;
-                IntPtr hiPath = BookmarkGdiPlus.CreateDockedRoundedPath(sx + 1 * sc, sy + 1 * sc, sw - 2 * sc, sh - 2 * sc, 7 * sc, 7 * sc, 7 * sc, 7 * sc);
-                if (hiPath != IntPtr.Zero)
+                float targetHiA = solidFill ? 96f : (isPersistentActive ? 64f : 44f);
+                float baseSolidA = solidFill ? 36f : 0f;
+                byte hiA = (byte)Math.Clamp(Math.Round(baseSolidA + (targetHiA - baseSolidA) * activeStrength), 0, 255);
+                if (hiA > 0)
                 {
-                    if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(hiA, ar, ag, ab), out IntPtr hb) == 0 && hb != IntPtr.Zero)
+                    IntPtr hiPath = BookmarkGdiPlus.CreateDockedRoundedPath(sx + 1 * sc, sy + 1 * sc, sw - 2 * sc, sh - 2 * sc, 7 * sc, 7 * sc, 7 * sc, 7 * sc);
+                    if (hiPath != IntPtr.Zero)
                     {
-                        BookmarkGdiPlus.GdipFillPath(g, hb, hiPath);
-                        BookmarkGdiPlus.GdipDeleteBrush(hb);
+                        if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(hiA, ar, ag, ab), out IntPtr hb) == 0 && hb != IntPtr.Zero)
+                        {
+                            BookmarkGdiPlus.GdipFillPath(g, hb, hiPath);
+                            BookmarkGdiPlus.GdipDeleteBrush(hb);
+                        }
+                        BookmarkGdiPlus.GdipDeletePath(hiPath);
                     }
-                    BookmarkGdiPlus.GdipDeletePath(hiPath);
                 }
 
-                if (highlighted && BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(238, ar, ag, ab), out IntPtr indBrush) == 0 && indBrush != IntPtr.Zero)
+                byte indA = (byte)Math.Clamp(Math.Round(238f * activeStrength), 0, 255);
+                if (indA > 4 && BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(indA, ar, ag, ab), out IntPtr indBrush) == 0 && indBrush != IntPtr.Zero)
                 {
                     float barT = 3f * sc;
                     switch (ctx.DockEdge)
@@ -1587,7 +1516,8 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
                         sh,
                         12f * sc,
                         BookmarkGdiPlus.ToArgb(255, txtR, txtG, txtB),
-                        centerAlign: !hasIcon);
+                        centerAlign: !hasIcon,
+                        dpiScale: sc);
                 }
             }
             else if (slot.Visual != null)
@@ -1680,7 +1610,7 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
         BookmarkGdiPlus.DrawSingleLineText(
             g, label,
             8f * sc, 0f, Math.Max(8f, widthPx - 16f * sc), heightPx,
-            12f * sc, BookmarkGdiPlus.ToArgb(255, txtR, txtG, txtB), centerAlign: true);
+            12f * sc, BookmarkGdiPlus.ToArgb(255, txtR, txtG, txtB), centerAlign: true, dpiScale: sc);
     }
 }
 
@@ -1766,7 +1696,7 @@ internal sealed class ClassicCapsuleRenderer : IBookmarkRenderer
             {
                 BookmarkGdiPlus.DrawVerticalText(
                     g, ctx.Title, 0, curY, widthPx, Math.Max(10, heightPx - curY - padMain / 2),
-                    (float)(ctx.Style.FontSize * sc), BookmarkGdiPlus.ToArgb(255, textR, textG, textB));
+                    (float)(ctx.Style.FontSize * sc), BookmarkGdiPlus.ToArgb(255, textR, textG, textB), dpiScale: sc);
             }
         }
         else if (drawIcon && !drawName && ctx.Visual != null)
@@ -1789,7 +1719,7 @@ internal sealed class ClassicCapsuleRenderer : IBookmarkRenderer
             {
                 BookmarkGdiPlus.DrawSingleLineText(
                     g, ctx.Title, textLeft, 0f, Math.Max(8f, widthPx - textLeft - rightPad), heightPx,
-                    (float)(ctx.Style.FontSize * sc), BookmarkGdiPlus.ToArgb(255, textR, textG, textB), !drawIcon);
+                    (float)(ctx.Style.FontSize * sc), BookmarkGdiPlus.ToArgb(255, textR, textG, textB), !drawIcon, dpiScale: sc);
             }
         }
 
@@ -2002,11 +1932,11 @@ internal static class BookmarkContextMenuRenderer
             }
             BookmarkGdiPlus.GdipDeletePath(pillPath);
         }
-        BookmarkGdiPlus.DrawSingleLineText(g, statusText, pillX, pillY, pillW, pillH, 10f * sc, pillText, centerAlign: true, bold: false);
+        BookmarkGdiPlus.DrawSingleLineText(g, statusText, pillX, pillY, pillW, pillH, 10f * sc, pillText, centerAlign: true, bold: false, dpiScale: sc);
 
         uint inkPrimary = dark ? BookmarkGdiPlus.ToArgb(255, 244, 244, 245) : BookmarkGdiPlus.ToArgb(255, 9, 9, 11);
         float titleMaxW = Math.Max(20f, pillX - 6f * sc - titleLeft);
-        BookmarkGdiPlus.DrawSingleLineText(g, model.AppTitle, titleLeft, cardY, titleMaxW, headerH, 12f * sc, inkPrimary, centerAlign: false, bold: true);
+        BookmarkGdiPlus.DrawSingleLineText(g, model.AppTitle, titleLeft, cardY, titleMaxW, headerH, 12f * sc, inkPrimary, centerAlign: false, bold: true, dpiScale: sc);
 
         uint divColor = dark ? BookmarkGdiPlus.ToArgb(255, 41, 48, 44) : BookmarkGdiPlus.ToArgb(255, 223, 229, 238);
         DrawHorizontalLine(g, cardX + hPad * 0.7f, cardY + headerH - 0.5f, cardX + cardW - hPad * 0.7f, divColor, Math.Max(1f, sc * 0.9f));
@@ -2084,7 +2014,7 @@ internal static class BookmarkContextMenuRenderer
 
             float textX = rx + 30f * sc;
             float textW = Math.Max(20f, rowW - 30f * sc - (item.IsChecked ? 24f * sc : 8f * sc));
-            BookmarkGdiPlus.DrawSingleLineText(g, item.Label, textX, ry, textW, rh, 12f * sc, fgCol, centerAlign: false, bold: false);
+            BookmarkGdiPlus.DrawSingleLineText(g, item.Label, textX, ry, textW, rh, 12f * sc, fgCol, centerAlign: false, bold: false, dpiScale: sc);
 
             if (item.IsChecked)
             {

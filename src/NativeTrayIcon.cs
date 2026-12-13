@@ -26,8 +26,10 @@ public sealed class NativeTrayIcon : IDisposable
     private const uint NIIF_INFO = 0x00000001;
     private const uint NIIF_WARNING = 0x00000002;
 
+    private const uint WM_NCDESTROY = 0x0082;
     private static bool s_classRegistered;
     private static NativeMethods.WndProcDelegate? s_staticDefProc;
+    private static IntPtr s_staticDefProcPtr;
 
     private readonly NativeMethods.WndProcDelegate _wndProc;
     private readonly uint _wmTaskbarCreated;
@@ -123,10 +125,11 @@ public sealed class NativeTrayIcon : IDisposable
         if (!s_classRegistered)
         {
             s_staticDefProc = NativeMethods.DefWindowProcW;
+            s_staticDefProcPtr = Marshal.GetFunctionPointerForDelegate(s_staticDefProc);
             var wc = new NativeMethods.WNDCLASSEXW
             {
                 cbSize = (uint)Marshal.SizeOf<NativeMethods.WNDCLASSEXW>(),
-                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(s_staticDefProc),
+                lpfnWndProc = s_staticDefProcPtr,
                 hInstance = hInst,
                 lpszClassName = WindowClassName
             };
@@ -277,6 +280,18 @@ public sealed class NativeTrayIcon : IDisposable
             SystemTrayManager.NotifyTaskbarCreated();
             return IntPtr.Zero;
         }
+        if (msg == WM_NCDESTROY)
+        {
+            if (s_staticDefProcPtr != IntPtr.Zero)
+            {
+                NativeMethods.SetWindowLongPtr(hWnd, NativeMethods.GWLP_WNDPROC, s_staticDefProcPtr);
+            }
+            if (_hwnd == hWnd)
+            {
+                _hwnd = IntPtr.Zero;
+            }
+            return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
+        }
         return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
@@ -401,6 +416,11 @@ public sealed class NativeTrayIcon : IDisposable
         {
             IntPtr hwnd = _hwnd;
             _hwnd = IntPtr.Zero;
+            // 销毁前恢复静态默认窗口过程，杜绝非 UI 线程延迟销毁时触发悬空委托回调
+            if (s_staticDefProcPtr != IntPtr.Zero && NativeMethods.IsWindow(hwnd))
+            {
+                NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWLP_WNDPROC, s_staticDefProcPtr);
+            }
             if (!NativeMethods.DestroyWindow(hwnd))
             {
                 NativeMethods.PostMessageW(hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);

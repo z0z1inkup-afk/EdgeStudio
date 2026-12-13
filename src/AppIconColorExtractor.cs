@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 
 namespace SteamEdgeHide;
@@ -21,10 +20,27 @@ public static class AppIconColorExtractor
         public required byte DominantB { get; init; }
     }
 
-    private const int MaxCacheEntries = 128;
-    private static readonly ConcurrentDictionary<string, CachedAppVisual?> s_cache = new(StringComparer.OrdinalIgnoreCase);
+    private sealed class CacheEntry
+    {
+        public required string Key { get; init; }
+        public CachedAppVisual? Visual { get; set; }
+        public long NegativeExpiresTick { get; set; }
+    }
 
-    public static void ClearCache() => s_cache.Clear();
+    private const int MaxCacheEntries = 128;
+    private const long NegativeCacheTtlMs = 20_000;
+    private static readonly object s_cacheGate = new();
+    private static readonly Dictionary<string, LinkedListNode<CacheEntry>> s_cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly LinkedList<CacheEntry> s_lruOrder = new();
+
+    public static void ClearCache()
+    {
+        lock (s_cacheGate)
+        {
+            s_cache.Clear();
+            s_lruOrder.Clear();
+        }
+    }
 
     public static CachedAppVisual? GetVisual(IntPtr hwnd, uint pid, string? processName, string? explicitExePath = null)
     {
@@ -40,17 +56,62 @@ public static class AppIconColorExtractor
         if (string.IsNullOrWhiteSpace(cacheKey))
             return null;
 
-        if (s_cache.TryGetValue(cacheKey, out var cached))
-            return cached;
+        long now = Environment.TickCount64;
+        lock (s_cacheGate)
+        {
+            if (s_cache.TryGetValue(cacheKey, out var node))
+            {
+                if (node.Value.Visual != null)
+                {
+                    s_lruOrder.Remove(node);
+                    s_lruOrder.AddFirst(node);
+                    return node.Value.Visual;
+                }
 
-        if (s_cache.Count >= MaxCacheEntries)
-            s_cache.Clear();
+                if (now < node.Value.NegativeExpiresTick)
+                {
+                    s_lruOrder.Remove(node);
+                    s_lruOrder.AddFirst(node);
+                    return null;
+                }
+
+                // 负缓存已过期：移除后允许重新尝试提取
+                s_lruOrder.Remove(node);
+                s_cache.Remove(cacheKey);
+            }
+        }
 
         CachedAppVisual? extracted = ExtractVisualCore(hwnd, exePath);
-        if (extracted != null)
+        long writeNow = Environment.TickCount64;
+
+        lock (s_cacheGate)
         {
-            s_cache[cacheKey] = extracted;
+            if (s_cache.TryGetValue(cacheKey, out var existing))
+            {
+                existing.Value.Visual = extracted;
+                existing.Value.NegativeExpiresTick = extracted == null ? writeNow + NegativeCacheTtlMs : 0;
+                s_lruOrder.Remove(existing);
+                s_lruOrder.AddFirst(existing);
+            }
+            else
+            {
+                var entry = new CacheEntry
+                {
+                    Key = cacheKey,
+                    Visual = extracted,
+                    NegativeExpiresTick = extracted == null ? writeNow + NegativeCacheTtlMs : 0
+                };
+                var newNode = s_lruOrder.AddFirst(entry);
+                s_cache[cacheKey] = newNode;
+
+                while (s_cache.Count > MaxCacheEntries && s_lruOrder.Last is { } oldest)
+                {
+                    s_lruOrder.RemoveLast();
+                    s_cache.Remove(oldest.Value.Key);
+                }
+            }
         }
+
         return extracted;
     }
 

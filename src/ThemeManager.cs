@@ -128,6 +128,40 @@ public static class ThemeManager
         return Color.FromArgb(c.A, Scale(c.R), Scale(c.G), Scale(c.B));
     }
 
+    private static (Color Hover, Color Pressed) ComputeAccentStateColors(Color accent, bool dark)
+    {
+        // 极深强调色（如极简黑 #09090B）若按比例乘 0.88 几乎无肉眼变化，改为柔和提亮反馈
+        if (accent.R + accent.G + accent.B < 60)
+        {
+            return (
+                Color.FromArgb(255, (byte)Math.Min(255, accent.R + 30), (byte)Math.Min(255, accent.G + 30), (byte)Math.Min(255, accent.B + 31)),
+                Color.FromArgb(255, (byte)Math.Min(255, accent.R + 54), (byte)Math.Min(255, accent.G + 54), (byte)Math.Min(255, accent.B + 59))
+            );
+        }
+
+        if (dark)
+        {
+            byte Lift(byte ch) => (byte)Math.Clamp(Math.Round(ch + (255 - ch) * 0.14), 0, 255);
+            return (
+                Color.FromArgb(255, Lift(accent.R), Lift(accent.G), Lift(accent.B)),
+                ShiftColor(accent, 0.86)
+            );
+        }
+
+        return (ShiftColor(accent, 0.88), ShiftColor(accent, 0.76));
+    }
+
+    public static FontFamily GetFontFamily(string key)
+    {
+        if (Application.Current?.Resources != null &&
+            Application.Current.Resources.TryGetValue(key, out object? obj) &&
+            obj is FontFamily font)
+        {
+            return font;
+        }
+        return new FontFamily("Microsoft YaHei UI");
+    }
+
     public static SolidColorBrush GetBrush(string key, Color fallback)
     {
         if (Application.Current?.Resources != null &&
@@ -223,7 +257,14 @@ public static class ThemeManager
             SetResourceBrushColor(res, "HairlineBorderBrush", Color.FromArgb(255, 52, 60, 55));
             SetResourceBrushColor(res, "SoftDividerBrush", Color.FromArgb(255, 41, 48, 44));
             SetResourceBrushColor(res, "FavoriteStarBrush", Color.FromArgb(255, 199, 174, 118));
+            SetResourceBrushColor(res, "SubtleHoverBgBrush", Color.FromArgb(255, 44, 52, 47));
+            SetResourceBrushColor(res, "SubtlePressedBgBrush", Color.FromArgb(255, 53, 62, 56));
+            SetResourceBrushColor(res, "SubtleHoverBorderBrush", Color.FromArgb(255, 72, 83, 76));
             SetResourceBrushColor(res, "GhostHoverBgBrush", Color.FromArgb(28, 255, 255, 255));
+            SetResourceBrushColor(res, "GhostPressedBgBrush", Color.FromArgb(44, 255, 255, 255));
+            SetResourceBrushColor(res, "TileHoverBgBrush", Color.FromArgb(255, 36, 43, 39));
+            SetResourceBrushColor(res, "TilePressedBgBrush", Color.FromArgb(255, 45, 54, 49));
+            SetResourceBrushColor(res, "TileHoverBorderBrush", Color.FromArgb(255, 74, 86, 79));
 
             SetResourceBrushColor(res, "InkPrimaryBrush", Color.FromArgb(255, 244, 244, 245));
             SetResourceBrushColor(res, "InkSecondaryBrush", Color.FromArgb(255, 212, 212, 216));
@@ -234,6 +275,9 @@ public static class ThemeManager
             SetResourceBrushColor(res, "DangerTextBrush", Color.FromArgb(255, 248, 113, 113));
             SetResourceBrushColor(res, "DangerBorderBrush", Color.FromArgb(255, 127, 29, 29));
             SetResourceBrushColor(res, "DangerSurfaceBrush", Color.FromArgb(255, 69, 10, 10));
+            SetResourceBrushColor(res, "DangerHoverBgBrush", Color.FromArgb(255, 84, 20, 20));
+            SetResourceBrushColor(res, "DangerPressedBgBrush", Color.FromArgb(255, 102, 24, 24));
+            SetResourceBrushColor(res, "DangerHoverBorderBrush", Color.FromArgb(255, 185, 28, 28));
             SetResourceBrushColor(res, "DangerTitleBrush", Color.FromArgb(255, 252, 165, 165));
             SetResourceBrushColor(res, "DangerBodyBrush", Color.FromArgb(255, 254, 202, 202));
 
@@ -241,6 +285,8 @@ public static class ThemeManager
             SetResourceBrushColor(res, "ExitButtonBgBrush", Color.FromArgb(255, 41, 33, 35));
             SetResourceBrushColor(res, "ExitButtonHoverBgBrush", Color.FromArgb(255, 52, 39, 42));
             SetResourceBrushColor(res, "ExitButtonPressedBgBrush", Color.FromArgb(255, 62, 46, 50));
+            SetResourceBrushColor(res, "ExitHoverBgBrush", Color.FromArgb(255, 52, 39, 42));
+            SetResourceBrushColor(res, "ExitPressedBgBrush", Color.FromArgb(255, 62, 46, 50));
             SetResourceBrushColor(res, "ExitButtonBorderBrush", Color.FromArgb(255, 71, 53, 57));
             SetResourceBrushColor(res, "ExitButtonHoverBorderBrush", Color.FromArgb(255, 92, 65, 71));
             SetResourceBrushColor(res, "ExitButtonForegroundBrush", Color.FromArgb(255, 223, 154, 161));
@@ -286,7 +332,14 @@ public static class ThemeManager
             SetResourceBrushColor(res, "HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
             SetResourceBrushColor(res, "SoftDividerBrush", Color.FromArgb(255, 223, 229, 238));
             SetResourceBrushColor(res, "FavoriteStarBrush", Color.FromArgb(255, 184, 155, 94));
+            SetResourceBrushColor(res, "SubtleHoverBgBrush", Color.FromArgb(255, 223, 230, 239));
+            SetResourceBrushColor(res, "SubtlePressedBgBrush", Color.FromArgb(255, 210, 220, 232));
+            SetResourceBrushColor(res, "SubtleHoverBorderBrush", Color.FromArgb(255, 184, 198, 214));
             SetResourceBrushColor(res, "GhostHoverBgBrush", Color.FromArgb(20, 9, 9, 11));
+            SetResourceBrushColor(res, "GhostPressedBgBrush", Color.FromArgb(36, 9, 9, 11));
+            SetResourceBrushColor(res, "TileHoverBgBrush", Color.FromArgb(255, 238, 243, 248));
+            SetResourceBrushColor(res, "TilePressedBgBrush", Color.FromArgb(255, 226, 234, 242));
+            SetResourceBrushColor(res, "TileHoverBorderBrush", Color.FromArgb(255, 186, 200, 216));
 
             SetResourceBrushColor(res, "InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
             SetResourceBrushColor(res, "InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42));
@@ -297,6 +350,9 @@ public static class ThemeManager
             SetResourceBrushColor(res, "DangerTextBrush", Color.FromArgb(255, 220, 38, 38));
             SetResourceBrushColor(res, "DangerBorderBrush", Color.FromArgb(255, 248, 180, 180));
             SetResourceBrushColor(res, "DangerSurfaceBrush", Color.FromArgb(255, 254, 242, 242));
+            SetResourceBrushColor(res, "DangerHoverBgBrush", Color.FromArgb(255, 254, 226, 226));
+            SetResourceBrushColor(res, "DangerPressedBgBrush", Color.FromArgb(255, 254, 202, 202));
+            SetResourceBrushColor(res, "DangerHoverBorderBrush", Color.FromArgb(255, 248, 113, 113));
             SetResourceBrushColor(res, "DangerTitleBrush", Color.FromArgb(255, 185, 28, 28));
             SetResourceBrushColor(res, "DangerBodyBrush", Color.FromArgb(255, 127, 29, 29));
 
@@ -304,6 +360,8 @@ public static class ThemeManager
             SetResourceBrushColor(res, "ExitButtonBgBrush", Color.FromArgb(255, 242, 236, 238));
             SetResourceBrushColor(res, "ExitButtonHoverBgBrush", Color.FromArgb(255, 235, 221, 225));
             SetResourceBrushColor(res, "ExitButtonPressedBgBrush", Color.FromArgb(255, 227, 207, 213));
+            SetResourceBrushColor(res, "ExitHoverBgBrush", Color.FromArgb(255, 235, 221, 225));
+            SetResourceBrushColor(res, "ExitPressedBgBrush", Color.FromArgb(255, 227, 207, 213));
             SetResourceBrushColor(res, "ExitButtonBorderBrush", Color.FromArgb(255, 222, 206, 211));
             SetResourceBrushColor(res, "ExitButtonHoverBorderBrush", Color.FromArgb(255, 210, 185, 193));
             SetResourceBrushColor(res, "ExitButtonForegroundBrush", Color.FromArgb(255, 154, 59, 70));
@@ -337,12 +395,15 @@ public static class ThemeManager
         }
 
         // Accent & Primary Action Tokens
-        Color hoverAccent = dark ? ShiftColor(accent, 1.12) : ShiftColor(accent, 0.88);
-        Color pressAccent = dark ? ShiftColor(accent, 0.90) : ShiftColor(accent, 0.76);
+        var (hoverAccent, pressAccent) = ComputeAccentStateColors(accent, dark);
 
         SetResourceBrushColor(res, "AccentBrush", accent);
         SetResourceBrushColor(res, "OnAccentBrush", onAccent);
+        SetResourceBrushColor(res, "AccentHoverBrush", hoverAccent);
+        SetResourceBrushColor(res, "AccentPressedBrush", pressAccent);
         SetResourceBrushColor(res, "TonalBgBrush", Color.FromArgb((byte)(dark ? 44 : 24), ar, ag, ab));
+        SetResourceBrushColor(res, "TonalHoverBgBrush", Color.FromArgb((byte)(dark ? 64 : 38), ar, ag, ab));
+        SetResourceBrushColor(res, "TonalPressedBgBrush", Color.FromArgb((byte)(dark ? 84 : 54), ar, ag, ab));
         SetResourceBrushColor(res, "TonalForegroundBrush", dark
             ? Color.FromArgb(255, 244, 244, 245)
             : (ar + ag + ab < 380 ? accent : Color.FromArgb(255, 9, 9, 11)));
@@ -436,24 +497,27 @@ public static class ThemeManager
 
     public static void RefreshDialogButtonsTheme(ContentDialog dlg)
     {
-        // 利用依赖属性 Local Value 优先级高于 PrimaryAsDefaultButton VisualState Setters 的特性，
-        // 在不修改密封 VisualState.Setters 的前提下，确保「保存并应用」与「取消/恢复默认」样式完全统一
+        // 建立清晰的三级弹窗按钮权重：
+        // PrimaryButton（主操作：强调色填充 + AppFontMedium）
+        // CloseButton（标准次操作：柔和浅底描边 + AppFontRegular）
+        // SecondaryButton（轻量辅助操作：透明幽灵悬停 + AppFontRegular）
         try
         {
-            var editorialFont = Application.Current?.Resources?["EditorialFontFamily"] as FontFamily
-                                ?? new FontFamily("Microsoft YaHei");
+            var regularFont = GetFontFamily("AppFontRegular");
+            var mediumFont = GetFontFamily("AppFontMedium");
 
             if (FindDescendant<Button>(dlg, "PrimaryButton") is { } primaryBtn)
             {
                 var accent = GetBrush("AccentBrush", Color.FromArgb(255, 9, 9, 11));
                 var onAccent = GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255));
-                var hoverBg = GetBrush("ToggleSwitchFillOnPointerOver", Color.FromArgb(255, 39, 39, 42));
-                var pressBg = GetBrush("ToggleSwitchFillOnPressed", Color.FromArgb(255, 63, 63, 70));
+                var hoverBg = GetBrush("AccentHoverBrush", Color.FromArgb(255, 39, 39, 42));
+                var pressBg = GetBrush("AccentPressedBrush", Color.FromArgb(255, 63, 63, 70));
 
+                ApplyButtonStyleIfAvailable(primaryBtn, "PrimaryInkButtonStyle");
                 primaryBtn.Height = 36;
                 primaryBtn.CornerRadius = new CornerRadius(8);
                 primaryBtn.Padding = new Thickness(16, 0, 16, 0);
-                primaryBtn.FontFamily = editorialFont;
+                primaryBtn.FontFamily = mediumFont;
                 primaryBtn.FontSize = 13;
                 primaryBtn.FontWeight = FontWeights.Normal;
                 primaryBtn.BorderThickness = new Thickness(1);
@@ -472,11 +536,11 @@ public static class ThemeManager
 
             if (FindDescendant<Button>(dlg, "SecondaryButton") is { } secondaryBtn)
             {
-                SyncSecondaryDialogButtonMetrics(secondaryBtn, editorialFont);
+                SyncLightweightSecondaryButtonMetrics(secondaryBtn, regularFont);
             }
             if (FindDescendant<Button>(dlg, "CloseButton") is { } closeBtn)
             {
-                SyncSecondaryDialogButtonMetrics(closeBtn, editorialFont);
+                SyncCloseDialogButtonMetrics(closeBtn, regularFont);
             }
         }
         catch
@@ -485,15 +549,74 @@ public static class ThemeManager
         }
     }
 
-    private static void SyncSecondaryDialogButtonMetrics(Button btn, FontFamily editorialFont)
+    private static void SyncLightweightSecondaryButtonMetrics(Button btn, FontFamily regularFont)
     {
+        var inkSecondary = GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42));
+        var inkPrimary = GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
+        var ghostHover = GetBrush("GhostHoverBgBrush", Color.FromArgb(20, 9, 9, 11));
+        var ghostPressed = GetBrush("GhostPressedBgBrush", Color.FromArgb(36, 9, 9, 11));
+        var transparent = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+
+        ApplyButtonStyleIfAvailable(btn, "SubtleGhostButtonStyle");
         btn.Height = 36;
         btn.CornerRadius = new CornerRadius(8);
-        btn.Padding = new Thickness(16, 0, 16, 0);
-        btn.FontFamily = editorialFont;
+        btn.Padding = new Thickness(14, 0, 14, 0);
+        btn.FontFamily = regularFont;
         btn.FontSize = 13;
         btn.FontWeight = FontWeights.Normal;
         btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        btn.Background = transparent;
+        btn.BorderBrush = transparent;
+        btn.BorderThickness = new Thickness(0);
+        btn.Foreground = inkSecondary;
+
+        btn.Resources["ButtonBackgroundPointerOver"] = ghostHover;
+        btn.Resources["ButtonBackgroundPressed"] = ghostPressed;
+        btn.Resources["ButtonForegroundPointerOver"] = inkPrimary;
+        btn.Resources["ButtonForegroundPressed"] = inkPrimary;
+        btn.Resources["ButtonBorderBrushPointerOver"] = transparent;
+        btn.Resources["ButtonBorderBrushPressed"] = transparent;
+    }
+
+    private static void SyncCloseDialogButtonMetrics(Button btn, FontFamily regularFont)
+    {
+        var subtleBg = GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
+        var subtleHover = GetBrush("SubtleHoverBgBrush", Color.FromArgb(255, 223, 230, 239));
+        var subtlePressed = GetBrush("SubtlePressedBgBrush", Color.FromArgb(255, 210, 220, 232));
+        var hairline = GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
+        var hoverBorder = GetBrush("SubtleHoverBorderBrush", Color.FromArgb(255, 184, 198, 214));
+        var inkPrimary = GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
+
+        ApplyButtonStyleIfAvailable(btn, "SecondarySoftButtonStyle");
+        btn.Height = 36;
+        btn.CornerRadius = new CornerRadius(8);
+        btn.Padding = new Thickness(16, 0, 16, 0);
+        btn.FontFamily = regularFont;
+        btn.FontSize = 13;
+        btn.FontWeight = FontWeights.Normal;
+        btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        btn.Background = subtleBg;
+        btn.BorderBrush = hairline;
+        btn.BorderThickness = new Thickness(1);
+        btn.Foreground = inkPrimary;
+
+        btn.Resources["ButtonBackgroundPointerOver"] = subtleHover;
+        btn.Resources["ButtonBackgroundPressed"] = subtlePressed;
+        btn.Resources["ButtonForegroundPointerOver"] = inkPrimary;
+        btn.Resources["ButtonForegroundPressed"] = inkPrimary;
+        btn.Resources["ButtonBorderBrushPointerOver"] = hoverBorder;
+        btn.Resources["ButtonBorderBrushPressed"] = hoverBorder;
+    }
+
+    private static void ApplyButtonStyleIfAvailable(Button btn, string styleKey)
+    {
+        if (Application.Current?.Resources != null &&
+            Application.Current.Resources.TryGetValue(styleKey, out object? obj) &&
+            obj is Style style &&
+            !ReferenceEquals(btn.Style, style))
+        {
+            btn.Style = style;
+        }
     }
 
     private static T? FindDescendant<T>(DependencyObject root, string name) where T : FrameworkElement
