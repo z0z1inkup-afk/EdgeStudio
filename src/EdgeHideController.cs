@@ -173,6 +173,7 @@ public sealed class EdgeHideController : IDisposable
     private long _lastPopupScanTick;
     private long _lastTaskbarSyncTick;
     private readonly HashSet<IntPtr> _promotedPopups = [];
+    private bool _pendingPopupMaintenance;
     private bool? _bookmarkTopmostPreviewOverride;
     private long _nextVirtualSessionId = -1;
     private long _lastProcessDiscoveryTick = long.MinValue;
@@ -1170,6 +1171,7 @@ public sealed class EdgeHideController : IDisposable
 
         var (fsMonOn, fsHwndOn) = _config.BlockOnFullscreen ? GetActiveFullscreenMonitor() : (IntPtr.Zero, IntPtr.Zero);
         _pinOverlayManager.SyncOverlays(_pinnedWindows, _config.PinBorder, fsMonOn, fsHwndOn, IsPaused);
+        MaintainAuxiliaryPopups(Environment.TickCount64, fsMonOn, forceImmediate: true);
         SyncRuntimeSnapshot();
         StateChanged?.Invoke();
         return (true, true, $"已钉在最前端：{shortTitle}");
@@ -2644,6 +2646,7 @@ public sealed class EdgeHideController : IDisposable
                             NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_MAXIMIZE);
                             BringWindowToFrontReliably(s.Hwnd, activateInput: true, keepTopMost: _pinnedWindows.Contains(s.Hwnd));
                         }
+                        MaintainAuxiliaryPopups(now, fullscreenMon, forceImmediate: true);
                     }
                     stateChangedFlag = true;
                 }
@@ -3252,6 +3255,7 @@ public sealed class EdgeHideController : IDisposable
         var rootNames = new HashSet<string>(
             roots.Values.Select(v => v.ProcessName).Where(n => n.Length > 0),
             StringComparer.OrdinalIgnoreCase);
+        var rootSeenHwnds = new HashSet<IntPtr>();
         var rootSeenPids = new HashSet<uint>();
         var rootSeenGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var eligible = new HashSet<IntPtr>();
@@ -3269,6 +3273,7 @@ public sealed class EdgeHideController : IDisposable
             {
                 if (NativeMethods.IsWindowVisible(h))
                 {
+                    rootSeenHwnds.Add(h);
                     if (rootInfo.Pid != 0) rootSeenPids.Add(rootInfo.Pid);
                     if (rootInfo.ProcessName.Length > 0) rootSeenGroups.Add(rootInfo.ProcessName);
                 }
@@ -3314,17 +3319,20 @@ public sealed class EdgeHideController : IDisposable
             string cls = NativeMethods.GetWindowClass(h);
             string title = NativeMethods.GetWindowTitle(h);
             if (NativeMethods.IsSystemIgnoredClass(cls) ||
-                IsKnownMessageHostWindow(cls, title) ||
+                IsPureMessageHostWindow(cls, title) ||
                 IsExternalDesktopLyricsWindow(cls) ||
                 NativeMethods.IsWindowCloaked(h))
                 return true;
 
             eligible.Add(h);
             bool isTop = (ex & NativeMethods.WS_EX_TOPMOST) != 0;
-            bool belowRoot = rootSeenPids.Contains(pid) || (!string.IsNullOrEmpty(name) && rootSeenGroups.Contains(name));
+            bool belowOwnerRoot = ownedByManagedRoot && rootSeenHwnds.Any(rootHwnd => IsOwnedByWindow(h, rootHwnd));
+            bool belowRoot = rootSeenPids.Contains(pid) ||
+                             (!string.IsNullOrEmpty(name) && rootSeenGroups.Contains(name)) ||
+                             belowOwnerRoot;
 
             bool shouldRaise = !isTop ||
-                               (isAuxPopup && (belowRoot || (ownedByManagedRoot && rootSeenGroups.Count > 0))) ||
+                               (isAuxPopup && belowRoot) ||
                                (isSamePidSecondaryWindow && belowRoot && h == fgRoot);
             if (shouldRaise)
             {
@@ -3353,6 +3361,61 @@ public sealed class EdgeHideController : IDisposable
                 _promotedPopups.Remove(h);
             }
         }
+    }
+
+    private bool HasVisibleTopMostRootForProcess(uint pid, string? procName)
+    {
+        foreach (var s in _sessions.Values)
+        {
+            if (s.IsHiddenForFullscreen || s.State is not (DockState.Visible or DockState.SlidingToVisible))
+                continue;
+            if (!s.HasValidHwnd || s.Hwnd.ToInt64() <= 0 || !NativeMethods.IsWindow(s.Hwnd))
+                continue;
+            bool isRootTopMost = s.IsTopMostApplied ||
+                                 _pinnedWindows.Contains(s.Hwnd) ||
+                                 (NativeMethods.GetWindowLong(s.Hwnd, NativeMethods.GWL_EXSTYLE) & NativeMethods.WS_EX_TOPMOST) != 0;
+            if (!isRootTopMost)
+                continue;
+            if ((pid != 0 && s.Pid == pid) ||
+                (!string.IsNullOrEmpty(procName) && string.Equals(s.ProcessName, procName, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        foreach (IntPtr pinHwnd in _pinnedWindows)
+        {
+            if (!NativeMethods.IsWindow(pinHwnd) || !NativeMethods.IsWindowVisible(pinHwnd))
+                continue;
+            NativeMethods.GetWindowThreadProcessId(pinHwnd, out uint pinPid);
+            if (pid != 0 && pinPid == pid)
+                return true;
+            if (!string.IsNullOrEmpty(procName))
+            {
+                string? pinProc = GetProcessExeNameCached(pinPid);
+                if (!string.IsNullOrEmpty(pinProc) && string.Equals(pinProc, procName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void RequestImmediateAuxiliaryPopupMaintenance()
+    {
+        // 重置节流时间戳，确保下一次 OnTick 也会复扫，兜底 Qt 先 ShowWindow 后再调整真实尺寸的场景
+        _lastPopupScanTick = 0;
+        if (_pendingPopupMaintenance)
+            return;
+        _pendingPopupMaintenance = true;
+        _dispatcher.TryEnqueue(() =>
+        {
+            _pendingPopupMaintenance = false;
+            if (IsPaused)
+                return;
+            var (fsMon, _) = _config.BlockOnFullscreen ? GetActiveFullscreenMonitor() : (IntPtr.Zero, IntPtr.Zero);
+            MaintainAuxiliaryPopups(Environment.TickCount64, fsMon, forceImmediate: true);
+        });
     }
 
     private bool IsCursorInteractingWithSession(
@@ -3958,6 +4021,7 @@ public sealed class EdgeHideController : IDisposable
                 s.State = DockState.Visible;
                 s.SlotState = BookmarkSlotState.Visible;
                 BringWindowToFrontReliably(s.Hwnd, activateInput: activateInput, keepTopMost: _pinnedWindows.Contains(s.Hwnd) || !s.WasMaximizedBeforeHide);
+                RequestImmediateAuxiliaryPopupMaintenance();
                 SyncRuntimeSnapshot();
                 StateChanged?.Invoke();
                 return;
@@ -4918,24 +4982,35 @@ public sealed class EdgeHideController : IDisposable
             StateChanged?.Invoke();
         }
 
+        IntPtr fgRoot = NativeMethods.GetAncestor(fgHwnd, NativeMethods.GA_ROOT);
+        if (fgRoot == IntPtr.Zero) fgRoot = fgHwnd;
+        uint fgPid = 0;
+        string? fgProc = null;
+        if (NativeMethods.IsWindow(fgRoot) && NativeMethods.IsWindowVisible(fgRoot))
+        {
+            NativeMethods.GetWindowThreadProcessId(fgRoot, out fgPid);
+            fgProc = fgPid != 0 ? GetProcessExeNameCached(fgPid) : null;
+            if (!_sessions.ContainsKey(fgRoot) &&
+                !_pinnedWindows.Contains(fgRoot) &&
+                HasVisibleTopMostRootForProcess(fgPid, fgProc))
+            {
+                RequestImmediateAuxiliaryPopupMaintenance();
+            }
+        }
+
         bool allowNormalAutoHide = _config.Bookmark.TriggerMode is BookmarkTriggerMode.ClickAutoHide or BookmarkTriggerMode.EdgeBump;
         if (!allowNormalAutoHide && !_sessions.Values.Any(x => x.IsFullscreenOverrideActive))
             return;
 
         long now = Environment.TickCount64;
-        IntPtr fgRoot = NativeMethods.GetAncestor(fgHwnd, NativeMethods.GA_ROOT);
-        if (fgRoot == IntPtr.Zero) fgRoot = fgHwnd;
         if (!NativeMethods.IsWindow(fgRoot) || !NativeMethods.IsWindowVisible(fgRoot))
             return;
         string fgCls = NativeMethods.GetWindowClass(fgRoot);
         string fgTitle = NativeMethods.GetWindowTitle(fgRoot);
-        if (IsKnownMessageHostWindow(fgCls, fgTitle))
+        if (IsPureMessageHostWindow(fgCls, fgTitle))
             return;
         if (!NativeMethods.GetWindowRect(fgRoot, out var fgRect) || fgRect.Width <= 1 || fgRect.Height <= 1)
             return;
-
-        NativeMethods.GetWindowThreadProcessId(fgRoot, out uint fgPid);
-        string? fgProc = fgPid != 0 ? GetProcessExeNameCached(fgPid) : null;
 
         bool changed = false;
         foreach (var s in _sessions.Values)
@@ -5601,36 +5676,50 @@ public sealed class EdgeHideController : IDisposable
         string.Equals(cls, "Intermediate D3D Window", StringComparison.OrdinalIgnoreCase) ||
         cls.Contains("TrayIconMessageWindow", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsKnownMessageHostWindow(string cls, string title)
+    /// <summary>
+    /// 纯后台消息宿主窗判定（不包含 Qt 交互弹窗/浮层）：用于随动置顶过滤与前景事件过滤。
+    /// </summary>
+    private static bool IsPureMessageHostWindow(string cls, string title)
     {
         if (IsAuxiliaryOrMessageWindowClass(cls))
             return true;
 
-        if (!string.IsNullOrEmpty(cls))
+        if (!string.IsNullOrEmpty(cls) &&
+            (cls.Contains("WxTrayIconMessageWindow", StringComparison.OrdinalIgnoreCase) ||
+             cls.Contains("MessageWindow", StringComparison.OrdinalIgnoreCase)))
         {
-            if (cls.Contains("WxTrayIconMessageWindow", StringComparison.OrdinalIgnoreCase) ||
-                cls.Contains("MessageWindow", StringComparison.OrdinalIgnoreCase))
-                return true;
-
-            if (cls.StartsWith("Qt", StringComparison.OrdinalIgnoreCase) &&
-                cls.EndsWith("QWindowToolSaveBits", StringComparison.OrdinalIgnoreCase) &&
-                (string.IsNullOrWhiteSpace(title) ||
-                 title.Contains("Message", StringComparison.OrdinalIgnoreCase) ||
-                 title.Contains("Tray", StringComparison.OrdinalIgnoreCase) ||
-                 title.Contains("Menu", StringComparison.OrdinalIgnoreCase) ||
-                 (!string.Equals(title, "微信", StringComparison.Ordinal) &&
-                  !string.Equals(title, "WeChat", StringComparison.OrdinalIgnoreCase))))
-            {
-                return true;
-            }
+            return true;
         }
 
-        if (!string.IsNullOrEmpty(title))
+        if (!string.IsNullOrEmpty(title) &&
+            (title.Contains("WxTrayIconMessageWindow", StringComparison.OrdinalIgnoreCase) ||
+             title.Contains("TrayIconMessageWindow", StringComparison.OrdinalIgnoreCase) ||
+             title.EndsWith("MessageWindow", StringComparison.OrdinalIgnoreCase)))
         {
-            if (title.Contains("WxTrayIconMessageWindow", StringComparison.OrdinalIgnoreCase) ||
-                title.Contains("TrayIconMessageWindow", StringComparison.OrdinalIgnoreCase) ||
-                title.EndsWith("MessageWindow", StringComparison.OrdinalIgnoreCase))
-                return true;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 防分身非主窗拦截判定（仅用于书签抓取/重绑/清理）：在纯消息宿主窗基础上额外拦截 Qt 非主窗浮层，避免误抓成新书签会话。
+    /// </summary>
+    private static bool IsKnownMessageHostWindow(string cls, string title)
+    {
+        if (IsPureMessageHostWindow(cls, title))
+            return true;
+
+        if (!string.IsNullOrEmpty(cls) &&
+            cls.StartsWith("Qt", StringComparison.OrdinalIgnoreCase) &&
+            (cls.EndsWith("QWindowToolSaveBits", StringComparison.OrdinalIgnoreCase) ||
+             cls.EndsWith("QWindowToolDropShadowSaveBits", StringComparison.OrdinalIgnoreCase) ||
+             cls.EndsWith("QWindowPopupSaveBits", StringComparison.OrdinalIgnoreCase) ||
+             cls.EndsWith("QWindowPopupDropShadowSaveBits", StringComparison.OrdinalIgnoreCase)) &&
+            !string.Equals(title, "微信", StringComparison.Ordinal) &&
+            !string.Equals(title, "WeChat", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
         }
 
         return false;
@@ -5805,6 +5894,7 @@ public sealed class EdgeHideController : IDisposable
         }
         bool keepTop = _pinnedWindows.Contains(s.Hwnd) || !s.WasMaximizedBeforeHide;
         BringWindowToFrontReliably(s.Hwnd, activateInput: true, keepTopMost: keepTop);
+        RequestImmediateAuxiliaryPopupMaintenance();
     }
 
     private List<DockedSession> GetOrderedEdgeSessions(IntPtr monitorHandle, DockEdge edge, bool includeFullscreenHidden = false)
@@ -7095,7 +7185,7 @@ public sealed class EdgeHideController : IDisposable
     {
         if (IsPaused || idObject != NativeMethods.OBJID_WINDOW || idChild != NativeMethods.CHILDID_SELF || hwnd == IntPtr.Zero)
             return;
-        if (_managedProcessNames.Count == 0 || _bookmarkManager.IsBookmarkWindow(hwnd))
+        if ((_managedProcessNames.Count == 0 && _pinnedWindows.Count == 0) || _bookmarkManager.IsBookmarkWindow(hwnd))
             return;
 
         try
@@ -7106,10 +7196,20 @@ public sealed class EdgeHideController : IDisposable
             if (pid == 0 || pid == (uint)Environment.ProcessId)
                 return;
             string? procName = GetProcessExeNameCached(pid);
-            if (string.IsNullOrWhiteSpace(procName) || !_managedProcessNames.Contains(procName))
+            if (string.IsNullOrWhiteSpace(procName))
                 return;
 
-            HandleManagedWindowShownFirstFrame(hwnd, pid, procName);
+            if (_managedProcessNames.Contains(procName))
+            {
+                HandleManagedWindowShownFirstFrame(hwnd, pid, procName);
+            }
+
+            if (!_sessions.ContainsKey(hwnd) &&
+                !_pinnedWindows.Contains(hwnd) &&
+                HasVisibleTopMostRootForProcess(pid, procName))
+            {
+                RequestImmediateAuxiliaryPopupMaintenance();
+            }
         }
         catch
         {

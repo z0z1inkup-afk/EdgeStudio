@@ -28,6 +28,21 @@ public sealed class TrayIconActionService : IDisposable
     private DispatcherQueueTimer? _win11RehideDelayTimer;
     private DispatcherQueueTimer? _win11SafetyTimeoutTimer;
 
+    private uint _menuClampTargetPid;
+    private IntPtr _menuClampTargetMainHwnd;
+    private IntPtr _menuClampTargetOwnerHwnd;
+    private NativeMethods.RECT _menuClampWorkArea;
+    private NativeMethods.WinEventDelegate? _menuClampHookDelegate;
+    private IntPtr _menuClampShowHook;
+    private IntPtr _menuClampLocHook;
+    private IntPtr _menuClampPopupHook;
+    private DispatcherQueueTimer? _menuClampTimeoutTimer;
+    private DispatcherQueueTimer? _menuClampEndDelayTimer;
+    private bool _menuClampSawMenu;
+    private long _menuClampStartTick;
+    private int _menuClampSessionId;
+    private readonly Dictionary<IntPtr, (int X, int Y)> _clampedMenuPositions = [];
+
     private sealed class PendingAutoRehide
     {
         public required SecondaryTrayItem Item { get; init; }
@@ -115,9 +130,11 @@ public sealed class TrayIconActionService : IDisposable
         // 分支 A：Windows 10 原地零延迟消息转发
         if (Environment.OSVersion.Version.Build < 22621)
         {
+            StartMenuPositionClamp(item, screenCursor);
             if (TryForwardWin10ContextMenu(item, screenCursor))
                 return;
 
+            StopMenuPositionClamp();
             // UIPI 拦截或句柄失效：降级走分支 C（单图标临时放出 + 离开 5s 自动收回）
             StartFallbackTempRelease(item, $"「{item.DisplayName}」已临时放回系统托盘，操作完成后自动收回。");
             return;
@@ -162,6 +179,7 @@ public sealed class TrayIconActionService : IDisposable
 
         InstallWin11MenuCloseHook();
         NativeMethods.SetCursorPos(iconPt.X, iconPt.Y);
+        StartMenuPositionClamp(item, iconPt);
         SendRightClickInput();
     }
 
@@ -446,6 +464,291 @@ public sealed class TrayIconActionService : IDisposable
         }
     }
 
+    private void StartMenuPositionClamp(SecondaryTrayItem item, NativeMethods.POINT anchorPoint)
+    {
+        StopMenuPositionClamp();
+        if (item.Pid == 0)
+            return;
+
+        var areas = NativeMethods.GetWorkAreaFromPoint(anchorPoint);
+        if (areas == null)
+            return;
+
+        _menuClampSessionId++;
+        _menuClampTargetPid = item.Pid;
+        _menuClampTargetMainHwnd = FindProcessMainWindow(item.Pid, item.ProcessName);
+        _menuClampTargetOwnerHwnd = item.OwnerHwnd;
+        _menuClampWorkArea = areas.Value.WorkArea;
+        _menuClampSawMenu = false;
+        _menuClampStartTick = Environment.TickCount64;
+        _clampedMenuPositions.Clear();
+
+        _menuClampHookDelegate ??= OnMenuClampWinEvent;
+        const uint hookFlags = NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS;
+        _menuClampShowHook = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_OBJECT_SHOW,
+            NativeMethods.EVENT_OBJECT_SHOW,
+            IntPtr.Zero,
+            _menuClampHookDelegate,
+            item.Pid, 0,
+            hookFlags);
+        _menuClampLocHook = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+            NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+            IntPtr.Zero,
+            _menuClampHookDelegate,
+            item.Pid, 0,
+            hookFlags);
+        _menuClampPopupHook = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_SYSTEM_MENUPOPUPSTART,
+            NativeMethods.EVENT_SYSTEM_MENUPOPUPEND,
+            IntPtr.Zero,
+            _menuClampHookDelegate,
+            item.Pid, 0,
+            hookFlags);
+
+        if (_menuClampTimeoutTimer == null)
+        {
+            _menuClampTimeoutTimer = _dispatcher.CreateTimer();
+            _menuClampTimeoutTimer.IsRepeating = false;
+            _menuClampTimeoutTimer.Interval = TimeSpan.FromSeconds(10);
+            _menuClampTimeoutTimer.Tick += (_, _) => StopMenuPositionClamp();
+        }
+        _menuClampTimeoutTimer.Stop();
+        _menuClampTimeoutTimer.Start();
+    }
+
+    private void StopMenuPositionClamp()
+    {
+        _menuClampSessionId++;
+        _menuClampTimeoutTimer?.Stop();
+        _menuClampEndDelayTimer?.Stop();
+
+        if (_menuClampShowHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_menuClampShowHook);
+            _menuClampShowHook = IntPtr.Zero;
+        }
+        if (_menuClampLocHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_menuClampLocHook);
+            _menuClampLocHook = IntPtr.Zero;
+        }
+        if (_menuClampPopupHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_menuClampPopupHook);
+            _menuClampPopupHook = IntPtr.Zero;
+        }
+
+        _menuClampTargetPid = 0;
+        _menuClampTargetMainHwnd = IntPtr.Zero;
+        _menuClampTargetOwnerHwnd = IntPtr.Zero;
+        _menuClampSawMenu = false;
+        _menuClampStartTick = 0;
+        _clampedMenuPositions.Clear();
+    }
+
+    private void OnMenuClampWinEvent(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime)
+    {
+        if (_menuClampTargetPid == 0 || App.Current.IsExiting)
+            return;
+
+        if (eventType == NativeMethods.EVENT_SYSTEM_MENUPOPUPEND)
+        {
+            if (_menuClampSawMenu || Environment.TickCount64 - _menuClampStartTick > 200)
+            {
+                int endSessionId = _menuClampSessionId;
+                _dispatcher.TryEnqueue(() =>
+                {
+                    if (endSessionId != _menuClampSessionId || _menuClampTargetPid == 0)
+                        return;
+
+                    if (_menuClampEndDelayTimer == null)
+                    {
+                        _menuClampEndDelayTimer = _dispatcher.CreateTimer();
+                        _menuClampEndDelayTimer.IsRepeating = false;
+                        _menuClampEndDelayTimer.Interval = TimeSpan.FromMilliseconds(300);
+                        _menuClampEndDelayTimer.Tick += (_, _) =>
+                        {
+                            if (!HasAnyVisibleClampableMenuForTargetPid())
+                            {
+                                StopMenuPositionClamp();
+                            }
+                        };
+                    }
+                    _menuClampEndDelayTimer.Stop();
+                    _menuClampEndDelayTimer.Start();
+                });
+            }
+            return;
+        }
+
+        if (idObject != NativeMethods.OBJID_WINDOW || hwnd == IntPtr.Zero)
+            return;
+
+        if (eventType is NativeMethods.EVENT_SYSTEM_MENUPOPUPSTART
+            or NativeMethods.EVENT_OBJECT_SHOW
+            or NativeMethods.EVENT_OBJECT_LOCATIONCHANGE)
+        {
+            int sessionId = _menuClampSessionId;
+            TryClampPopupWindow(hwnd);
+
+            if (eventType is NativeMethods.EVENT_OBJECT_SHOW or NativeMethods.EVENT_SYSTEM_MENUPOPUPSTART)
+            {
+                _ = ScheduleMenuClampRecheckAsync(hwnd, sessionId, 35);
+                _ = ScheduleMenuClampRecheckAsync(hwnd, sessionId, 90);
+            }
+        }
+    }
+
+    private async Task ScheduleMenuClampRecheckAsync(IntPtr hwnd, int sessionId, int delayMs)
+    {
+        await Task.Delay(delayMs);
+        if (sessionId != _menuClampSessionId || App.Current.IsExiting)
+            return;
+
+        _dispatcher.TryEnqueue(() =>
+        {
+            if (sessionId != _menuClampSessionId || App.Current.IsExiting)
+                return;
+            TryClampPopupWindow(hwnd);
+        });
+    }
+
+    private bool IsClampableMenuWindow(IntPtr hwnd, out NativeMethods.RECT rect, out string cls)
+    {
+        rect = default;
+        cls = string.Empty;
+
+        if (_menuClampTargetPid == 0 ||
+            hwnd == IntPtr.Zero ||
+            !NativeMethods.IsWindow(hwnd) ||
+            !NativeMethods.IsWindowVisible(hwnd))
+        {
+            return false;
+        }
+
+        if (hwnd == _menuClampTargetMainHwnd || hwnd == _menuClampTargetOwnerHwnd)
+            return false;
+
+        NativeMethods.GetWindowThreadProcessId(hwnd, out uint winPid);
+        if (winPid != _menuClampTargetPid)
+            return false;
+
+        if (!NativeMethods.GetWindowRect(hwnd, out rect))
+            return false;
+
+        if (rect.Width < 60 || rect.Height < 36)
+            return false;
+
+        long workAreaSize = (long)Math.Max(1, _menuClampWorkArea.Width) * Math.Max(1, _menuClampWorkArea.Height);
+        long winAreaSize = (long)rect.Width * rect.Height;
+        if (winAreaSize > workAreaSize * 85 / 100)
+            return false;
+
+        cls = NativeMethods.GetWindowClass(hwnd);
+        int style = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_STYLE);
+        int exStyle = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
+
+        bool classMatched =
+            string.Equals(cls, "#32768", StringComparison.Ordinal) ||
+            string.Equals(cls, "Xaml_WindowedPopupClass", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(cls, "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase) ||
+            cls.Contains("Popup", StringComparison.OrdinalIgnoreCase) ||
+            cls.Contains("DropShadow", StringComparison.OrdinalIgnoreCase) ||
+            cls.Contains("Menu", StringComparison.OrdinalIgnoreCase);
+
+        bool styleMatched =
+            ((uint)style & NativeMethods.WS_POPUP) != 0 ||
+            (exStyle & (NativeMethods.WS_EX_TOPMOST | NativeMethods.WS_EX_TOOLWINDOW)) != 0;
+
+        return classMatched || styleMatched;
+    }
+
+    private void TryClampPopupWindow(IntPtr hwnd)
+    {
+        if (!IsClampableMenuWindow(hwnd, out var rect, out var cls))
+            return;
+
+        _menuClampSawMenu = true;
+        const int margin = 8;
+        var rcWork = _menuClampWorkArea;
+
+        if (rect.Bottom <= rcWork.Bottom - margin &&
+            rect.Top >= rcWork.Top + margin &&
+            rect.Left >= rcWork.Left + margin &&
+            rect.Right <= rcWork.Right - margin)
+        {
+            return;
+        }
+
+        int maxLeft = Math.Max(rcWork.Left + margin, rcWork.Right - rect.Width - margin);
+        int newX = Math.Clamp(rect.Left, rcWork.Left + margin, maxLeft);
+        int newY = rect.Top;
+        if (rect.Bottom > rcWork.Bottom - margin)
+        {
+            newY = Math.Max(rcWork.Top + margin, rcWork.Bottom - rect.Height - margin);
+        }
+        if (newY < rcWork.Top + margin)
+        {
+            newY = rcWork.Top + margin;
+        }
+
+        if (newX == rect.Left && newY == rect.Top)
+            return;
+
+        if (_clampedMenuPositions.TryGetValue(hwnd, out var prev) && prev.X == newX && prev.Y == newY)
+            return;
+
+        _clampedMenuPositions[hwnd] = (newX, newY);
+
+        bool isStdMenu = string.Equals(cls, "#32768", StringComparison.Ordinal);
+        uint flags = NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_ASYNCWINDOWPOS;
+        IntPtr zOrder;
+        if (isStdMenu)
+        {
+            flags |= NativeMethods.SWP_NOZORDER;
+            zOrder = IntPtr.Zero;
+        }
+        else
+        {
+            zOrder = NativeMethods.HWND_TOPMOST;
+        }
+
+        try
+        {
+            NativeMethods.SetWindowPos(hwnd, zOrder, newX, newY, 0, 0, flags);
+        }
+        catch
+        {
+        }
+    }
+
+    private bool HasAnyVisibleClampableMenuForTargetPid()
+    {
+        if (_menuClampTargetPid == 0)
+            return false;
+
+        bool found = false;
+        NativeMethods.EnumWindows((h, lParam) =>
+        {
+            if (IsClampableMenuWindow(h, out _, out _))
+            {
+                found = true;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
     private static void SendRightClickInput()
     {
         var inputs = new NativeMethods.INPUT[2];
@@ -549,5 +852,6 @@ public sealed class TrayIconActionService : IDisposable
     {
         _fallbackWatchTimer.Stop();
         CleanupWin11Hook();
+        StopMenuPositionClamp();
     }
 }

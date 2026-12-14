@@ -4,6 +4,19 @@
 
 ---
 
+## [v3.6.1] - 2026-12-14
+
+### 🐛 问题修复与体验优化
+- **置顶 / 贴边主窗交互弹窗事件驱动零延迟随动置顶**（`src/EdgeHideController.cs`）
+  - 拆分 `IsPureMessageHostWindow`（仅拦截纯后台消息宿主窗，不再误过滤 Qt 交互弹窗/浮层）与 `IsKnownMessageHostWindow`（防分身书签抓取/重绑/清理专用，补全 `QWindowToolDropShadowSaveBits`、`QWindowPopupSaveBits`、`QWindowPopupDropShadowSaveBits` 识别）；
+  - 在 `MaintainAuxiliaryPopups` 中新增 `rootSeenHwnds` 与 `belowOwnerRoot` 精确属主 Z 序判定，并在 `TogglePinWindow`、展开完成及 `BringWindowToFrontReliably` 后即时维护随动置顶；
+  - 新增 `HasVisibleTopMostRootForProcess` 与 `RequestImmediateAuxiliaryPopupMaintenance`（合并防重入并重置 `_lastPopupScanTick = 0` 兜底 Qt 先 `ShowWindow` 后调尺寸场景），接入 `EVENT_OBJECT_SHOW`（同时覆盖独立置顶窗 `_pinnedWindows`）与 `OnForegroundChanged`，解决微信 4.0 等软件交互菜单、下拉浮层或弹窗被置顶主窗遮挡的问题。
+- **二级托盘区右键菜单防越界自动钳位**（`src/TrayIconActionService.cs`）
+  - 新增按目标进程隔离的 WinEvent 菜单位置钳位守卫（`StartMenuPositionClamp` / `StopMenuPositionClamp` / `TryClampPopupWindow` 等），覆盖 Win10 原地消息转发与 Win11 单图标放出右键链路，并在回退及 `Dispose` 时安全回收 Hook；
+  - 精准匹配 `#32768`、`Xaml_WindowedPopupClass`、`Windows.UI.Core.CoreWindow` 及 `Popup`/`DropShadow`/`Menu` 弹窗，过滤主窗与异常尺寸窗口，当菜单越出工作区或被任务栏遮挡时自动保留 `8px` 安全边距移回屏幕可视区，并附带 `35ms`/`90ms` 异步排版复检、300ms 关闭收尾与 10s 超时释放。
+
+---
+
 ## [v3.6.0] - 2026-12-13
 
 ### ✨ 全栈字体与视觉体系升级
