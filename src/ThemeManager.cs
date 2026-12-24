@@ -17,6 +17,7 @@ namespace SteamEdgeHide;
 public static class ThemeManager
 {
     private static readonly ConditionalWeakTable<ContentDialog, object> s_fixedDialogs = new();
+    private static readonly ConditionalWeakTable<Button, object> s_guardedDialogButtons = new();
 
     public static bool IsMicaSupported
     {
@@ -181,6 +182,47 @@ public static class ThemeManager
         }
     }
 
+    private static void SetThemeDictionaryBrushColor(ResourceDictionary res, string dictKey, string key, Color color)
+    {
+        if (res.ThemeDictionaries != null &&
+            res.ThemeDictionaries.TryGetValue(dictKey, out object? dictObj) &&
+            dictObj is ResourceDictionary dict)
+        {
+            SetResourceBrushColor(dict, key, color);
+        }
+    }
+
+    /// <summary>
+    /// 同步根字典与 ThemeDictionaries（Default/Light）中的 AccentButton* 画刷，
+    /// 防止 WinUI 3 ContentDialog 默认 DefaultButton="Primary" 触发系统浅蓝直角 AccentButtonStyle。
+    /// </summary>
+    private static void SyncAccentButtonThemeBrushes(ResourceDictionary res, Color accent, Color hoverAccent, Color pressAccent, Color onAccent)
+    {
+        var accentDisabled = Color.FromArgb(102, accent.R, accent.G, accent.B);
+        var onAccentDisabled = Color.FromArgb(153, onAccent.R, onAccent.G, onAccent.B);
+        var borderDisabled = Color.FromArgb(68, accent.R, accent.G, accent.B);
+
+        void ApplyTo(Action<string, Color> setter)
+        {
+            setter("AccentButtonBackground", accent);
+            setter("AccentButtonBackgroundPointerOver", hoverAccent);
+            setter("AccentButtonBackgroundPressed", pressAccent);
+            setter("AccentButtonBackgroundDisabled", accentDisabled);
+            setter("AccentButtonForeground", onAccent);
+            setter("AccentButtonForegroundPointerOver", onAccent);
+            setter("AccentButtonForegroundPressed", onAccent);
+            setter("AccentButtonForegroundDisabled", onAccentDisabled);
+            setter("AccentButtonBorderBrush", accent);
+            setter("AccentButtonBorderBrushPointerOver", hoverAccent);
+            setter("AccentButtonBorderBrushPressed", pressAccent);
+            setter("AccentButtonBorderBrushDisabled", borderDisabled);
+        }
+
+        ApplyTo((k, c) => SetResourceBrushColor(res, k, c));
+        ApplyTo((k, c) => SetThemeDictionaryBrushColor(res, "Default", k, c));
+        ApplyTo((k, c) => SetThemeDictionaryBrushColor(res, "Light", k, c));
+    }
+
     public static void ApplyApplicationTheme(PersonalizationSettings p)
     {
         var res = Application.Current?.Resources;
@@ -252,11 +294,9 @@ public static class ThemeManager
             SetResourceBrushColor(res, "SubtleSurfaceBrush", Color.FromArgb(255, 35, 41, 37));
             SetResourceBrushColor(res, "HoverSurfaceBrush", Color.FromArgb(255, 40, 48, 43));
             SetResourceBrushColor(res, "HeroCanvasBgBrush", Color.FromArgb(255, 23, 28, 25));
-            SetResourceBrushColor(res, "DotPatternBrush", Color.FromArgb(34, 244, 244, 245));
             SetResourceBrushColor(res, "PanelBorderBrush", Color.FromArgb(255, 61, 71, 66));
             SetResourceBrushColor(res, "HairlineBorderBrush", Color.FromArgb(255, 52, 60, 55));
             SetResourceBrushColor(res, "SoftDividerBrush", Color.FromArgb(255, 41, 48, 44));
-            SetResourceBrushColor(res, "FavoriteStarBrush", Color.FromArgb(255, 199, 174, 118));
             SetResourceBrushColor(res, "SubtleHoverBgBrush", Color.FromArgb(255, 44, 52, 47));
             SetResourceBrushColor(res, "SubtlePressedBgBrush", Color.FromArgb(255, 53, 62, 56));
             SetResourceBrushColor(res, "SubtleHoverBorderBrush", Color.FromArgb(255, 72, 83, 76));
@@ -270,7 +310,6 @@ public static class ThemeManager
             SetResourceBrushColor(res, "InkSecondaryBrush", Color.FromArgb(255, 212, 212, 216));
             SetResourceBrushColor(res, "InkMutedBrush", Color.FromArgb(255, 161, 161, 170));
             SetResourceBrushColor(res, "InkSubtleBrush", Color.FromArgb(255, 113, 113, 122));
-            SetResourceBrushColor(res, "OnInkPrimaryBrush", onAccent);
 
             SetResourceBrushColor(res, "DangerTextBrush", Color.FromArgb(255, 248, 113, 113));
             SetResourceBrushColor(res, "DangerBorderBrush", Color.FromArgb(255, 127, 29, 29));
@@ -283,8 +322,6 @@ public static class ThemeManager
 
             SetResourceBrushColor(res, "SectionBadgeBgBrush", Color.FromArgb(44, ar, ag, ab));
             SetResourceBrushColor(res, "ExitButtonBgBrush", Color.FromArgb(255, 41, 33, 35));
-            SetResourceBrushColor(res, "ExitButtonHoverBgBrush", Color.FromArgb(255, 52, 39, 42));
-            SetResourceBrushColor(res, "ExitButtonPressedBgBrush", Color.FromArgb(255, 62, 46, 50));
             SetResourceBrushColor(res, "ExitHoverBgBrush", Color.FromArgb(255, 52, 39, 42));
             SetResourceBrushColor(res, "ExitPressedBgBrush", Color.FromArgb(255, 62, 46, 50));
             SetResourceBrushColor(res, "ExitButtonBorderBrush", Color.FromArgb(255, 71, 53, 57));
@@ -327,11 +364,9 @@ public static class ThemeManager
             SetResourceBrushColor(res, "SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
             SetResourceBrushColor(res, "HoverSurfaceBrush", Color.FromArgb(255, 240, 243, 247));
             SetResourceBrushColor(res, "HeroCanvasBgBrush", Color.FromArgb(255, 232, 237, 243));
-            SetResourceBrushColor(res, "DotPatternBrush", Color.FromArgb(28, 17, 20, 18));
             SetResourceBrushColor(res, "PanelBorderBrush", Color.FromArgb(255, 201, 211, 223));
             SetResourceBrushColor(res, "HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
             SetResourceBrushColor(res, "SoftDividerBrush", Color.FromArgb(255, 223, 229, 238));
-            SetResourceBrushColor(res, "FavoriteStarBrush", Color.FromArgb(255, 184, 155, 94));
             SetResourceBrushColor(res, "SubtleHoverBgBrush", Color.FromArgb(255, 223, 230, 239));
             SetResourceBrushColor(res, "SubtlePressedBgBrush", Color.FromArgb(255, 210, 220, 232));
             SetResourceBrushColor(res, "SubtleHoverBorderBrush", Color.FromArgb(255, 184, 198, 214));
@@ -345,7 +380,6 @@ public static class ThemeManager
             SetResourceBrushColor(res, "InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42));
             SetResourceBrushColor(res, "InkMutedBrush", Color.FromArgb(255, 90, 99, 112));
             SetResourceBrushColor(res, "InkSubtleBrush", Color.FromArgb(255, 161, 161, 170));
-            SetResourceBrushColor(res, "OnInkPrimaryBrush", onAccent);
 
             SetResourceBrushColor(res, "DangerTextBrush", Color.FromArgb(255, 220, 38, 38));
             SetResourceBrushColor(res, "DangerBorderBrush", Color.FromArgb(255, 248, 180, 180));
@@ -358,8 +392,6 @@ public static class ThemeManager
 
             SetResourceBrushColor(res, "SectionBadgeBgBrush", Color.FromArgb(28, ar, ag, ab));
             SetResourceBrushColor(res, "ExitButtonBgBrush", Color.FromArgb(255, 242, 236, 238));
-            SetResourceBrushColor(res, "ExitButtonHoverBgBrush", Color.FromArgb(255, 235, 221, 225));
-            SetResourceBrushColor(res, "ExitButtonPressedBgBrush", Color.FromArgb(255, 227, 207, 213));
             SetResourceBrushColor(res, "ExitHoverBgBrush", Color.FromArgb(255, 235, 221, 225));
             SetResourceBrushColor(res, "ExitPressedBgBrush", Color.FromArgb(255, 227, 207, 213));
             SetResourceBrushColor(res, "ExitButtonBorderBrush", Color.FromArgb(255, 222, 206, 211));
@@ -413,6 +445,9 @@ public static class ThemeManager
         SetResourceBrushColor(res, "ToggleSwitchStrokeOn", accent);
         SetResourceBrushColor(res, "ToggleSwitchStrokeOnPointerOver", hoverAccent);
         SetResourceBrushColor(res, "ToggleSwitchStrokeOnPressed", pressAccent);
+
+        // 同步 WinUI 3 内置 AccentButton* 主题键（根字典 + Default/Light ThemeDictionaries），彻底根治弹窗主按钮浅蓝直角回退
+        SyncAccentButtonThemeBrushes(res, accent, hoverAccent, pressAccent, onAccent);
     }
 
     public static void ApplyToWindow(
@@ -483,11 +518,61 @@ public static class ThemeManager
     public static void ApplyToDialog(FrameworkElement element, PersonalizationSettings p)
     {
         element.RequestedTheme = ResolveIsDark(p) ? ElementTheme.Dark : ElementTheme.Light;
-        if (element is ContentDialog dlg && !s_fixedDialogs.TryGetValue(dlg, out _))
+        if (element is ContentDialog dlg)
         {
-            s_fixedDialogs.Add(dlg, new object());
-            dlg.Opened += OnContentDialogOpened;
+            // 在 Opened 之前先注入资源覆写与默认样式，消除首次打开瞬间的浅蓝直角闪烁
+            InjectDialogAccentOverrides(dlg);
+            if (Application.Current?.Resources is { } res)
+            {
+                if (dlg.PrimaryButtonStyle == null && res.TryGetValue("PrimaryInkButtonStyle", out object? priObj) && priObj is Style priStyle)
+                    dlg.PrimaryButtonStyle = priStyle;
+                if (res.TryGetValue("SecondarySoftButtonStyle", out object? softObj) && softObj is Style softStyle)
+                {
+                    dlg.SecondaryButtonStyle = softStyle;
+                    if (dlg.CloseButtonStyle == null)
+                        dlg.CloseButtonStyle = softStyle;
+                }
+            }
+
+            if (!s_fixedDialogs.TryGetValue(dlg, out _))
+            {
+                s_fixedDialogs.Add(dlg, new object());
+                dlg.Loaded += OnContentDialogLoaded;
+                dlg.Opened += OnContentDialogOpened;
+            }
         }
+    }
+
+    private static void InjectDialogAccentOverrides(ContentDialog dlg)
+    {
+        var accent = GetBrush("AccentBrush", Color.FromArgb(255, 9, 9, 11));
+        var onAccent = GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255));
+        var hoverBg = GetBrush("AccentHoverBrush", Color.FromArgb(255, 39, 39, 42));
+        var pressBg = GetBrush("AccentPressedBrush", Color.FromArgb(255, 63, 63, 70));
+        var accentDisabled = new SolidColorBrush(Color.FromArgb(102, accent.Color.R, accent.Color.G, accent.Color.B));
+        var onAccentDisabled = new SolidColorBrush(Color.FromArgb(153, onAccent.Color.R, onAccent.Color.G, onAccent.Color.B));
+        var borderDisabled = new SolidColorBrush(Color.FromArgb(68, accent.Color.R, accent.Color.G, accent.Color.B));
+
+        var r = dlg.Resources;
+        r["ContentDialogButtonCornerRadius"] = new CornerRadius(8);
+        r["AccentButtonBackground"] = accent;
+        r["AccentButtonBackgroundPointerOver"] = hoverBg;
+        r["AccentButtonBackgroundPressed"] = pressBg;
+        r["AccentButtonBackgroundDisabled"] = accentDisabled;
+        r["AccentButtonForeground"] = onAccent;
+        r["AccentButtonForegroundPointerOver"] = onAccent;
+        r["AccentButtonForegroundPressed"] = onAccent;
+        r["AccentButtonForegroundDisabled"] = onAccentDisabled;
+        r["AccentButtonBorderBrush"] = accent;
+        r["AccentButtonBorderBrushPointerOver"] = hoverBg;
+        r["AccentButtonBorderBrushPressed"] = pressBg;
+        r["AccentButtonBorderBrushDisabled"] = borderDisabled;
+    }
+
+    private static void OnContentDialogLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContentDialog dlg)
+            RefreshDialogButtonsTheme(dlg);
     }
 
     private static void OnContentDialogOpened(ContentDialog dlg, ContentDialogOpenedEventArgs args)
@@ -497,51 +582,35 @@ public static class ThemeManager
 
     public static void RefreshDialogButtonsTheme(ContentDialog dlg)
     {
-        // 建立清晰的三级弹窗按钮权重：
-        // PrimaryButton（主操作：强调色填充 + AppFontMedium）
-        // CloseButton（标准次操作：柔和浅底描边 + AppFontRegular）
-        // SecondaryButton（轻量辅助操作：透明幽灵悬停 + AppFontRegular）
+        // 统一弹窗底部按钮视觉规范与比例：
+        // PrimaryButton（主操作：强调色填充 + AppFontMedium，主视觉宽度）
+        // SecondaryButton（重置默认等次操作：柔和底色描边 SecondarySoftButtonStyle）
+        // CloseButton（取消等次操作：柔和底色描边 SecondarySoftButtonStyle）
         try
         {
+            InjectDialogAccentOverrides(dlg);
             var regularFont = GetFontFamily("AppFontRegular");
             var mediumFont = GetFontFamily("AppFontMedium");
 
-            if (FindDescendant<Button>(dlg, "PrimaryButton") is { } primaryBtn)
+            var primaryBtn = FindDescendant<Button>(dlg, "PrimaryButton");
+            var secondaryBtn = FindDescendant<Button>(dlg, "SecondaryButton");
+            var closeBtn = FindDescendant<Button>(dlg, "CloseButton");
+
+            if (primaryBtn != null)
             {
-                var accent = GetBrush("AccentBrush", Color.FromArgb(255, 9, 9, 11));
-                var onAccent = GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255));
-                var hoverBg = GetBrush("AccentHoverBrush", Color.FromArgb(255, 39, 39, 42));
-                var pressBg = GetBrush("AccentPressedBrush", Color.FromArgb(255, 63, 63, 70));
-
-                ApplyButtonStyleIfAvailable(primaryBtn, "PrimaryInkButtonStyle");
-                primaryBtn.Height = 36;
-                primaryBtn.CornerRadius = new CornerRadius(8);
-                primaryBtn.Padding = new Thickness(16, 0, 16, 0);
-                primaryBtn.FontFamily = mediumFont;
-                primaryBtn.FontSize = 13;
-                primaryBtn.FontWeight = FontWeights.Normal;
-                primaryBtn.BorderThickness = new Thickness(1);
-                primaryBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
-                primaryBtn.Background = accent;
-                primaryBtn.Foreground = onAccent;
-                primaryBtn.BorderBrush = accent;
-
-                primaryBtn.Resources["ButtonBackgroundPointerOver"] = hoverBg;
-                primaryBtn.Resources["ButtonBackgroundPressed"] = pressBg;
-                primaryBtn.Resources["ButtonForegroundPointerOver"] = onAccent;
-                primaryBtn.Resources["ButtonForegroundPressed"] = onAccent;
-                primaryBtn.Resources["ButtonBorderBrushPointerOver"] = hoverBg;
-                primaryBtn.Resources["ButtonBorderBrushPressed"] = pressBg;
+                SyncPrimaryDialogButtonMetrics(primaryBtn, mediumFont);
+                AttachPrimaryButtonGuard(primaryBtn);
+            }
+            if (secondaryBtn != null)
+            {
+                SyncSoftSecondaryDialogButtonMetrics(secondaryBtn, regularFont);
+            }
+            if (closeBtn != null)
+            {
+                SyncSoftSecondaryDialogButtonMetrics(closeBtn, regularFont);
             }
 
-            if (FindDescendant<Button>(dlg, "SecondaryButton") is { } secondaryBtn)
-            {
-                SyncLightweightSecondaryButtonMetrics(secondaryBtn, regularFont);
-            }
-            if (FindDescendant<Button>(dlg, "CloseButton") is { } closeBtn)
-            {
-                SyncCloseDialogButtonMetrics(closeBtn, regularFont);
-            }
+            ApplyDialogCommandSpaceProportions(dlg, primaryBtn, secondaryBtn, closeBtn);
         }
         catch
         {
@@ -549,36 +618,73 @@ public static class ThemeManager
         }
     }
 
-    private static void SyncLightweightSecondaryButtonMetrics(Button btn, FontFamily regularFont)
+    private static void SyncPrimaryDialogButtonMetrics(Button primaryBtn, FontFamily mediumFont)
     {
-        var inkSecondary = GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42));
-        var inkPrimary = GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
-        var ghostHover = GetBrush("GhostHoverBgBrush", Color.FromArgb(20, 9, 9, 11));
-        var ghostPressed = GetBrush("GhostPressedBgBrush", Color.FromArgb(36, 9, 9, 11));
-        var transparent = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+        var accent = GetBrush("AccentBrush", Color.FromArgb(255, 9, 9, 11));
+        var onAccent = GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255));
+        var hoverBg = GetBrush("AccentHoverBrush", Color.FromArgb(255, 39, 39, 42));
+        var pressBg = GetBrush("AccentPressedBrush", Color.FromArgb(255, 63, 63, 70));
 
-        ApplyButtonStyleIfAvailable(btn, "SubtleGhostButtonStyle");
-        btn.Height = 36;
-        btn.CornerRadius = new CornerRadius(8);
-        btn.Padding = new Thickness(14, 0, 14, 0);
-        btn.FontFamily = regularFont;
-        btn.FontSize = 13;
-        btn.FontWeight = FontWeights.Normal;
-        btn.HorizontalAlignment = HorizontalAlignment.Stretch;
-        btn.Background = transparent;
-        btn.BorderBrush = transparent;
-        btn.BorderThickness = new Thickness(0);
-        btn.Foreground = inkSecondary;
+        ApplyButtonStyleIfAvailable(primaryBtn, "PrimaryInkButtonStyle");
+        primaryBtn.Height = 36;
+        primaryBtn.MinWidth = 0;
+        primaryBtn.CornerRadius = new CornerRadius(8);
+        primaryBtn.Padding = new Thickness(18, 0, 18, 0);
+        primaryBtn.FontFamily = mediumFont;
+        primaryBtn.FontSize = 13;
+        primaryBtn.FontWeight = FontWeights.Normal;
+        primaryBtn.BorderThickness = new Thickness(1);
+        primaryBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        primaryBtn.VerticalAlignment = VerticalAlignment.Center;
+        primaryBtn.UseSystemFocusVisuals = false;
+        primaryBtn.Background = accent;
+        primaryBtn.Foreground = onAccent;
+        primaryBtn.BorderBrush = accent;
 
-        btn.Resources["ButtonBackgroundPointerOver"] = ghostHover;
-        btn.Resources["ButtonBackgroundPressed"] = ghostPressed;
-        btn.Resources["ButtonForegroundPointerOver"] = inkPrimary;
-        btn.Resources["ButtonForegroundPressed"] = inkPrimary;
-        btn.Resources["ButtonBorderBrushPointerOver"] = transparent;
-        btn.Resources["ButtonBorderBrushPressed"] = transparent;
+        primaryBtn.Resources["ButtonBackgroundPointerOver"] = hoverBg;
+        primaryBtn.Resources["ButtonBackgroundPressed"] = pressBg;
+        primaryBtn.Resources["ButtonForegroundPointerOver"] = onAccent;
+        primaryBtn.Resources["ButtonForegroundPressed"] = onAccent;
+        primaryBtn.Resources["ButtonBorderBrushPointerOver"] = hoverBg;
+        primaryBtn.Resources["ButtonBorderBrushPressed"] = pressBg;
+        primaryBtn.Resources["AccentButtonBackground"] = accent;
+        primaryBtn.Resources["AccentButtonBackgroundPointerOver"] = hoverBg;
+        primaryBtn.Resources["AccentButtonBackgroundPressed"] = pressBg;
+        primaryBtn.Resources["AccentButtonForeground"] = onAccent;
+        primaryBtn.Resources["AccentButtonForegroundPointerOver"] = onAccent;
+        primaryBtn.Resources["AccentButtonForegroundPressed"] = onAccent;
+        primaryBtn.Resources["AccentButtonBorderBrush"] = accent;
+        primaryBtn.Resources["AccentButtonBorderBrushPointerOver"] = hoverBg;
+        primaryBtn.Resources["AccentButtonBorderBrushPressed"] = pressBg;
     }
 
-    private static void SyncCloseDialogButtonMetrics(Button btn, FontFamily regularFont)
+    private static void AttachPrimaryButtonGuard(Button primaryBtn)
+    {
+        if (s_guardedDialogButtons.TryGetValue(primaryBtn, out _))
+            return;
+
+        s_guardedDialogButtons.Add(primaryBtn, new object());
+
+        void EnsureConsistent()
+        {
+            if (Application.Current?.Resources != null &&
+                Application.Current.Resources.TryGetValue("PrimaryInkButtonStyle", out object? obj) &&
+                obj is Style style &&
+                !ReferenceEquals(primaryBtn.Style, style))
+            {
+                SyncPrimaryDialogButtonMetrics(primaryBtn, GetFontFamily("AppFontMedium"));
+            }
+            else if (primaryBtn.CornerRadius.TopLeft < 7)
+            {
+                primaryBtn.CornerRadius = new CornerRadius(8);
+            }
+        }
+
+        primaryBtn.GotFocus += (_, _) => EnsureConsistent();
+        primaryBtn.LostFocus += (_, _) => EnsureConsistent();
+    }
+
+    private static void SyncSoftSecondaryDialogButtonMetrics(Button btn, FontFamily regularFont)
     {
         var subtleBg = GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
         var subtleHover = GetBrush("SubtleHoverBgBrush", Color.FromArgb(255, 223, 230, 239));
@@ -589,12 +695,15 @@ public static class ThemeManager
 
         ApplyButtonStyleIfAvailable(btn, "SecondarySoftButtonStyle");
         btn.Height = 36;
+        btn.MinWidth = 0;
         btn.CornerRadius = new CornerRadius(8);
-        btn.Padding = new Thickness(16, 0, 16, 0);
+        btn.Padding = new Thickness(14, 0, 14, 0);
         btn.FontFamily = regularFont;
         btn.FontSize = 13;
         btn.FontWeight = FontWeights.Normal;
         btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        btn.VerticalAlignment = VerticalAlignment.Center;
+        btn.UseSystemFocusVisuals = false;
         btn.Background = subtleBg;
         btn.BorderBrush = hairline;
         btn.BorderThickness = new Thickness(1);
@@ -606,6 +715,76 @@ public static class ThemeManager
         btn.Resources["ButtonForegroundPressed"] = inkPrimary;
         btn.Resources["ButtonBorderBrushPointerOver"] = hoverBorder;
         btn.Resources["ButtonBorderBrushPressed"] = hoverBorder;
+    }
+
+    /// <summary>
+    /// 按可见按钮数量动态分配 CommandSpace 列宽比例，使「保存并应用」保持主视觉宽度，「重置默认」与「取消」匀称协调。
+    /// </summary>
+    private static void ApplyDialogCommandSpaceProportions(
+        ContentDialog dlg,
+        Button? primaryBtn,
+        Button? secondaryBtn,
+        Button? closeBtn)
+    {
+        if (FindDescendant<Grid>(dlg, "CommandSpace") is not { } commandSpace)
+            return;
+
+        int colCount = commandSpace.ColumnDefinitions.Count;
+        if (colCount <= 0)
+            return;
+
+        commandSpace.ColumnSpacing = 10;
+
+        bool hasPrimary = primaryBtn != null && !string.IsNullOrEmpty(dlg.PrimaryButtonText) && primaryBtn.Visibility == Visibility.Visible;
+        bool hasSecondary = secondaryBtn != null && !string.IsNullOrEmpty(dlg.SecondaryButtonText) && secondaryBtn.Visibility == Visibility.Visible;
+        bool hasClose = closeBtn != null && !string.IsNullOrEmpty(dlg.CloseButtonText) && closeBtn.Visibility == Visibility.Visible;
+
+        // 先把无用列清零，再按实际 Grid.GetColumn 写入比例
+        for (int i = 0; i < colCount; i++)
+            commandSpace.ColumnDefinitions[i].Width = new GridLength(0);
+
+        void SetColWidth(Button? btn, GridLength width)
+        {
+            if (btn == null) return;
+            int col = Grid.GetColumn(btn);
+            if (col >= 0 && col < colCount)
+                commandSpace.ColumnDefinitions[col].Width = width;
+        }
+
+        if (hasPrimary && hasSecondary && hasClose)
+        {
+            // 三按钮：主按钮突出，重置默认与取消匀称协调
+            SetColWidth(primaryBtn, new GridLength(1.65, GridUnitType.Star));
+            SetColWidth(secondaryBtn, new GridLength(1.05, GridUnitType.Star));
+            SetColWidth(closeBtn, new GridLength(0.95, GridUnitType.Star));
+        }
+        else if (hasPrimary && hasClose)
+        {
+            SetColWidth(primaryBtn, new GridLength(1.5, GridUnitType.Star));
+            SetColWidth(closeBtn, new GridLength(1.0, GridUnitType.Star));
+        }
+        else if (hasPrimary && hasSecondary)
+        {
+            SetColWidth(primaryBtn, new GridLength(1.5, GridUnitType.Star));
+            SetColWidth(secondaryBtn, new GridLength(1.0, GridUnitType.Star));
+        }
+        else if (hasSecondary && hasClose)
+        {
+            SetColWidth(secondaryBtn, new GridLength(1.0, GridUnitType.Star));
+            SetColWidth(closeBtn, new GridLength(1.0, GridUnitType.Star));
+        }
+        else if (hasPrimary)
+        {
+            SetColWidth(primaryBtn, new GridLength(1, GridUnitType.Star));
+        }
+        else if (hasClose)
+        {
+            SetColWidth(closeBtn, new GridLength(1, GridUnitType.Star));
+        }
+        else if (hasSecondary)
+        {
+            SetColWidth(secondaryBtn, new GridLength(1, GridUnitType.Star));
+        }
     }
 
     private static void ApplyButtonStyleIfAvailable(Button btn, string styleKey)

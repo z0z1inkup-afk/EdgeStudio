@@ -4,6 +4,37 @@
 
 ---
 
+## [v3.7.0] - 2026-12-25
+
+### ✨ UI/UX 全面升级与交互统一
+- **主界面「全局偏好与控制」栏全面统一与分组分层**（`src/MainWindow.xaml`、`src/MainWindow.xaml.cs`、`src/App.xaml.cs`、`src/PreferenceDialogs.cs`、`src/TrayPrivacyDialogs.cs`）
+  - 将「隐藏系统托盘」「桌面双击控制」「置顶窗口高亮」「桌面消息通知区」「书签设置」全部统一为 **左点击进二级弹窗 + 右侧统一 `ToggleSwitch`** 布局（默认开启托盘深度隐藏），移除二级弹窗内重复总开关，开关与详情配置互不干扰；
+  - 「书签设置」右侧开关联动全局贴边引擎启停（与托盘菜单实时双向同步），将形态名合并至副标题摘要；
+  - 为「全局偏好与控制」一级标题栏增加独立衬底与徽标，为 `01 · 交互方式`、`02 · 显示与外观`、`03 · 系统与自动化` 增加分组卡片底色与柔和边框；
+  - 统一左下三按钮（立即呼出 / 收起贴边窗口、快捷键设置、退出程序）为克制中性胶囊风格并删除「快捷键设置...」省略号；
+  - 左右两栏 `ScrollViewer` 右侧均留足 `20px` 安全边距，滚动条 hover 展开不挤压开关；右侧软件行操作图标组（删除 | 置顶钉住 · 隐藏任务栏）加入独立底色与边框并提升未运行图标可见度，全面优化新手中文 ToolTip 与引导文案。
+- **二级弹窗按钮系统修复与三按钮比例重构**（`src/App.xaml`、`src/ThemeManager.cs`、`src/HotkeyDialog.xaml`、`src/RuleEditDialog.xaml`、`src/OnboardingDialog.cs`、`src/UIEffects/SettingsUiKit.cs`）
+  - 彻底根治 `ContentDialog` 默认 `Primary` 焦点机制引发的「保存并应用」浅蓝直角闪烁回退问题（双主题及根字典覆写 `AccentButton*` 与 `ContentDialogButtonCornerRadius=8`，移除闪烁过渡并补充圆角键盘焦点环）；
+  - 将「重置默认」等次按钮统一升级为带底色与边框的 `SecondarySoftButtonStyle`，并按主次动态调整 `CommandSpace` 列宽比例（3 按钮 `1.65*:1.05*:0.95*`，2 按钮 `1.5*:1.0*`）；统一拉宽弹窗滚动条右侧间距至 `18px`。
+- **桌面消息通知卡片抗锯齿重绘与外观自定义**（`src/AppConfig.cs`、`src/NotificationToastOverlay.cs`、`src/PreferenceDialogs.cs`）
+  - 升级为 **2x 超采样离屏渲染** + `TextRenderingHintAntiAlias (4)` + 默认对比度 `GdipSetTextContrast(g, 4)` + 精确 `2×2` Premultiplied BGRA Box Filter 降采样，彻底消除中英文、时间戳与未读角标的锯齿与黑边；
+  - 修复 `NotificationToastOverlay` 中 `gdiplus.dll` 导出函数名（`GdipCreateLineGradient` → `GdipCreateLineBrush`），并加固多尺寸切换槽位重烘焙一致性校验；
+  - 新增 `CardSize`（紧凑 `274×64` / 标准 `318×78` / 宽大 `368×90`）、`CardStyle`（亚克力毛玻璃 / 磨砂玻璃 / 极简纯色）、`OpacityPercent`（`55%~100%`）配置（兼容旧配置自动回退默认值），在弹窗中支持点击「发送测试通知」即时预览。
+- **右键托盘菜单、二级托盘浮窗与托盘隐私弹窗打磨**（`src/TrayFlyoutWindow.xaml(.cs)`、`src/SecondaryTrayFlyout.xaml(.cs)`、`src/TrayPrivacyDialogs.cs`）
+  - 强化右键托盘菜单顶栏、4 格快捷操作、已收纳托盘区与快捷偏好区的卡片分区层级，将「主题外观」改为带图标与边框的胶囊按钮，统一底部按钮配色并优化「后台运行状态监控」等通俗文案与滚动条间距。
+
+### 🐛 问题修复与体验优化
+- **Win10 `NIF_GUID` 托盘图标漏读修复与自动反闪烁保护**（`src/SystemTrayManager.cs`、`src/TrayPrivacyDialogs.cs`）
+  - 完整读取 Win10 `TRAYDATA` 并提取 `+0x444` 处 16 字节 `GuidItem`（兼容溢出区 `Shell_NotifyIconGetRect >= 0` 校验）；新增自动反闪烁保护（15s 窗口内重显 ≥2 次自动抑制并记入诊断日志，UI 清晰标注「防闪烁已跳过」），解决 ThrottleStop 等高频刷新托盘软件隐藏后反复闪烁问题。
+- **EdgeStudio 自身任务栏托盘图标 1:1 锐利重绘**（`src/NativeTrayIcon.cs`）
+  - 按任务栏真实 DPI（100% 为 `16×16`）1:1 像素对齐 + `4×4` 超采样 + Straight BGRA + 显式 1bpp `hbmMask` 绘制，响应 `TaskbarCreated` / `WM_DPICHANGED` / `WM_DISPLAYCHANGE` 动态重建，彻底告别图标发糊。
+- **悬停迷你音乐控件与 `HoverClassic` 冲突修复**（`src/EdgeBookmarkManager.cs`、`src/EdgeHideController.cs`、`src/App.xaml.cs`）
+  - 修复鼠标悬停 MiniDock 网易云等音乐槽位时主窗闪出又收回、名称气泡与迷你音乐卡片重叠穿帮的问题，优化悬停响应延迟（`280ms` → `160ms`）。
+- **右键菜单「一键还原」语义与状态同步修复**（`src/EdgeHideController.cs`、`src/App.xaml.cs`、`src/TrayFlyoutWindow.xaml`、`src/TrayPrivacyDialogs.cs`）
+  - 「一键还原」现同时彻底还原全部贴边窗口、恢复任务栏图标、关闭托盘深度隐藏并禁用已启用规则（保留配置与窗口记忆），同步修复弹窗内状态标签误显问题。
+
+---
+
 ## [v3.6.1] - 2026-12-14
 
 ### 🐛 问题修复与体验优化

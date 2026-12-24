@@ -460,36 +460,21 @@ public partial class App : Application
         UiStateChanged?.Invoke();
     }
 
-    public void ToggleFavoritePreference(string? key)
+    public void SetFullscreenBlock(bool enabled)
     {
-        if (!PreferenceKeys.IsValid(key)) return;
-        string canonical = PreferenceKeys.DefaultMainOrder.First(
-            k => string.Equals(k, key!.Trim(), StringComparison.OrdinalIgnoreCase));
-
-        int existingIdx = _config.FavoritePreferences.FindIndex(
-            k => string.Equals(k, canonical, StringComparison.OrdinalIgnoreCase));
-
-        if (existingIdx >= 0)
-        {
-            _config.FavoritePreferences.RemoveAt(existingIdx);
-        }
-        else
-        {
-            _config.FavoritePreferences.Add(canonical);
-        }
-
+        if (_config.BlockOnFullscreen == enabled) return;
+        _config.BlockOnFullscreen = enabled;
         SaveConfigInternal();
+        _controller.UpdateConfig(_config);
         UiStateChanged?.Invoke();
     }
-
-    public bool IsPreferenceFavorite(string key) =>
-        _config.FavoritePreferences.Any(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
 
     public void SetDesktopDoubleClickEnabled(bool enabled)
     {
         if (_config.DesktopDoubleClick.Enabled == enabled) return;
         _config.DesktopDoubleClick.Enabled = enabled;
         SaveConfigInternal();
+        _controller.UpdateConfig(_config);
         _desktopDblClickWatcher.SetEnabled(enabled);
         UiStateChanged?.Invoke();
     }
@@ -503,11 +488,14 @@ public partial class App : Application
         UiStateChanged?.Invoke();
     }
 
-    public void SetFullscreenBlock(bool enabled)
+    public void SetNotificationHubEnabled(bool enabled)
     {
-        if (_config.BlockOnFullscreen == enabled) return;
-        _config.BlockOnFullscreen = enabled;
+        if (_config.NotificationHub.Enabled == enabled) return;
+        _config.NotificationHub.Enabled = enabled;
         SaveConfigInternal();
+        _notificationOverlay?.UpdateSettings(_config.NotificationHub);
+        _notificationWatcher?.UpdateSettings(_config.NotificationHub);
+        _controller.SyncWeChatOffscreenHideMode();
         _controller.UpdateConfig(_config);
         UiStateChanged?.Invoke();
     }
@@ -798,15 +786,6 @@ public partial class App : Application
         }
     }
 
-    public async void OpenDesktopDblDialogFromTray()
-    {
-        ShowMainWindow();
-        if (_mainWindow != null)
-        {
-            await _mainWindow.OpenDesktopDblDialogAsync();
-        }
-    }
-
     public async void OpenPinBorderDialogFromTray()
     {
         ShowMainWindow();
@@ -838,6 +817,22 @@ public partial class App : Application
     {
         if (IsExiting) return;
 
+        bool rulesDisabled = false;
+        foreach (var rule in _config.Targets)
+        {
+            if (rule.Enabled)
+            {
+                rule.Enabled = false;
+                rulesDisabled = true;
+            }
+        }
+
+        if (rulesDisabled)
+        {
+            SaveConfigInternal();
+            _controller.UpdateConfig(_config);
+        }
+
         _controller.RestoreAllHiddenNow();
 
         if (_config.TrayDeepHide.Enabled)
@@ -849,10 +844,13 @@ public partial class App : Application
             _trayManager.RestoreAll();
         }
 
+        RefreshTrayStatusAndBadge();
         UiStateChanged?.Invoke();
         if (_trayIcon.IsVisible)
         {
-            _trayIcon.ShowNotification("一键还原完成", "已展开全部贴边窗口并恢复隐藏的任务栏与托盘图标。");
+            _trayIcon.ShowNotification(
+                "一键还原完成",
+                "已还原全部贴边窗口、任务栏图标与深度隐藏的系统托盘图标（规则配置已保留）。");
         }
     }
 
@@ -1008,6 +1006,12 @@ public partial class App : Application
 
         _controller.MediaHoverTick += HandleMediaHoverTick;
         _controller.MediaFlyoutDismissRequested += () => HideMediaMiniPlayer(animated: false);
+        _controller.HasActiveMediaSessionForProcess = proc =>
+            _config.Bookmark.EnableHoverMediaWidget &&
+            !string.IsNullOrWhiteSpace(proc) &&
+            _mediaControlService != null &&
+            _mediaControlService.TryMatchSessionForProcess(proc, out var snap) &&
+            snap != null;
 
         _desktopLyricOverlay.ApplySettings(_config.Bookmark, _config.Personalization);
         _mediaControlService.Start();
@@ -1045,7 +1049,7 @@ public partial class App : Application
             bool matched = _mediaControlService.TryMatchSessionForProcess(hov.ProcessName, out var snap) && snap != null;
             if (matched && (!flyoutVisible || _activeMediaTargetHwnd != hov.TargetHwnd))
             {
-                if (info.NowTick - _mediaHoverCandidateSinceTick >= 280)
+                if (info.NowTick - _mediaHoverCandidateSinceTick >= 160)
                 {
                     ShowMediaMiniPlayer(hov, snap!);
                 }
@@ -1146,6 +1150,7 @@ public partial class App : Application
             _activeMediaExePath,
             _config.Bookmark.EnableDesktopLyrics,
             _config.Bookmark.DesktopLyricsLocked);
+        _controller.SetActiveMediaFlyoutTarget(hov.TargetHwnd);
         _mediaMiniPlayerOverlay.ShowForAnchor(hov);
     }
 
@@ -1154,6 +1159,7 @@ public partial class App : Application
         _mediaLeaveSinceTick = 0;
         _activeMediaTargetHwnd = IntPtr.Zero;
         _activeMediaProcessName = string.Empty;
+        _controller.SetActiveMediaFlyoutTarget(IntPtr.Zero);
         if (animated)
             _mediaMiniPlayerOverlay?.HideFlyoutAnimated();
         else

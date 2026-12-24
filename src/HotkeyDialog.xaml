@@ -12,7 +12,7 @@
     CloseButtonText="取消"
     DefaultButton="Primary"
     PrimaryButtonStyle="{StaticResource PrimaryInkButtonStyle}"
-    SecondaryButtonStyle="{StaticResource SubtleGhostButtonStyle}"
+    SecondaryButtonStyle="{StaticResource SecondarySoftButtonStyle}"
     CloseButtonStyle="{StaticResource SecondarySoftButtonStyle}"
     PrimaryButtonClick="OnPrimarySaveClick"
     SecondaryButtonClick="OnSecondaryResetClick"
@@ -45,7 +45,7 @@
             MaxHeight="460"
             VerticalScrollBarVisibility="Auto"
             HorizontalScrollBarVisibility="Disabled"
-            Padding="0,0,6,0">
+            Padding="0,0,18,0">
         <StackPanel Spacing="12">
         <!-- Card 1: 窗口贴边与置顶 -->
         <Border

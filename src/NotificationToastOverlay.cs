@@ -17,20 +17,115 @@ internal sealed class NotificationToastOverlay : IDisposable
     private const string OverlayClassName = "EdgeStudio_NotificationToast_CardWnd";
     private const int PixelFormat32bppPARGB = 0xE200B;
     private const int PixelFormat32bppARGB = 0x26200A;
-
-    private const float CardDipW = 308f;
-    private const float CardDipH = 74f;
-    private const float CardGapDip = 10f;
-    private const float PadX = 12f;
-    private const float PadTop = 8f;
-    private const float PadBottom = 14f;
-    private const float CanvasDipW = PadX + CardDipW + PadX;      // 332
-    private const float CanvasDipH = PadTop + CardDipH + PadBottom; // 96
+    private const int SupersampleFactor = 2;
+    private const int NoiseTileSize = 96;
 
     private const float EnterDurationSec = 0.220f;
     private const float ExitDurationSec = 0.180f;
     private const float ReflowExpRate = 14f;
     private const int InitialPoolCapacity = 7;
+
+    /// <summary>
+    /// 桌面通知卡片尺寸预设对应的布局与排版参数（单位：DIP）。
+    /// </summary>
+    private readonly record struct CardMetrics(
+        float CardW,
+        float CardH,
+        float GapY,
+        float PadX,
+        float PadTop,
+        float PadBottom,
+        float CornerRadius,
+        float IconSize,
+        float IconRadius,
+        float InnerPadX,
+        float TextGapX,
+        float TitleFontDip,
+        float BodyFontDip,
+        float TimeFontDip,
+        float BadgeHeightDip,
+        float BadgeFontDip,
+        float CloseBtnSizeDip,
+        float TitleYOffsetDip,
+        float BodyYOffsetDip,
+        float BodyHeightDip,
+        float TimeAreaWidthDip)
+    {
+        public float CanvasW => PadX + CardW + PadX;
+        public float CanvasH => PadTop + CardH + PadBottom;
+    }
+
+    private static CardMetrics ResolveCardMetrics(NotificationCardSizePreset preset) => preset switch
+    {
+        NotificationCardSizePreset.Compact => new CardMetrics(
+            CardW: 274f,
+            CardH: 64f,
+            GapY: 8f,
+            PadX: 12f,
+            PadTop: 8f,
+            PadBottom: 14f,
+            CornerRadius: 12f,
+            IconSize: 32f,
+            IconRadius: 8f,
+            InnerPadX: 12f,
+            TextGapX: 10f,
+            TitleFontDip: 12.5f,
+            BodyFontDip: 11f,
+            TimeFontDip: 10f,
+            BadgeHeightDip: 14f,
+            BadgeFontDip: 9.5f,
+            CloseBtnSizeDip: 18f,
+            TitleYOffsetDip: 9f,
+            BodyYOffsetDip: 27.5f,
+            BodyHeightDip: 31f,
+            TimeAreaWidthDip: 36f),
+
+        NotificationCardSizePreset.Large => new CardMetrics(
+            CardW: 368f,
+            CardH: 90f,
+            GapY: 12f,
+            PadX: 14f,
+            PadTop: 9f,
+            PadBottom: 16f,
+            CornerRadius: 16f,
+            IconSize: 44f,
+            IconRadius: 11f,
+            InnerPadX: 16f,
+            TextGapX: 14f,
+            TitleFontDip: 14.5f,
+            BodyFontDip: 12.5f,
+            TimeFontDip: 11f,
+            BadgeHeightDip: 17f,
+            BadgeFontDip: 10.5f,
+            CloseBtnSizeDip: 22f,
+            TitleYOffsetDip: 13f,
+            BodyYOffsetDip: 36f,
+            BodyHeightDip: 44f,
+            TimeAreaWidthDip: 42f),
+
+        _ => new CardMetrics(
+            CardW: 318f,
+            CardH: 78f,
+            GapY: 10f,
+            PadX: 13f,
+            PadTop: 8f,
+            PadBottom: 15f,
+            CornerRadius: 14f,
+            IconSize: 38f,
+            IconRadius: 9.5f,
+            InnerPadX: 14f,
+            TextGapX: 12f,
+            TitleFontDip: 13.5f,
+            BodyFontDip: 11.5f,
+            TimeFontDip: 10.5f,
+            BadgeHeightDip: 15.5f,
+            BadgeFontDip: 10f,
+            CloseBtnSizeDip: 20f,
+            TitleYOffsetDip: 11f,
+            BodyYOffsetDip: 32f,
+            BodyHeightDip: 38f,
+            TimeAreaWidthDip: 40f)
+    };
 
     private static bool s_classRegistered;
     private static NativeMethods.WndProcDelegate? s_wndProcDelegate;
@@ -104,6 +199,15 @@ internal sealed class NotificationToastOverlay : IDisposable
     [DllImport("gdiplus.dll")]
     private static extern int GdipTranslateTextureTransform(IntPtr brush, float dx, float dy, int order);
 
+    [DllImport("gdiplus.dll")]
+    private static extern int GdipCreateLineBrush(
+        ref BookmarkGdiPlus.PointF point1,
+        ref BookmarkGdiPlus.PointF point2,
+        uint color1,
+        uint color2,
+        int wrapMode,
+        out IntPtr lineGradient);
+
     private enum ToastPhase
     {
         Entering,
@@ -163,6 +267,13 @@ internal sealed class NotificationToastOverlay : IDisposable
     private readonly Stack<CardWindowSlot> _slotPool = new();
     private readonly List<CardWindowSlot> _allSlots = [];
     private readonly Dictionary<string, IntPtr> _scaledIconCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(bool SingleLine, int HorizontalAlign), IntPtr> _textFormatCache = new();
+    private IntPtr _noiseBmpDark;
+    private IntPtr _noiseBmpLight;
+    private GCHandle _noiseHandleDark;
+    private GCHandle _noiseHandleLight;
+    private byte[] _ssPixels = [];
+    private byte[] _dstPixels = [];
 
     private NotificationHubSettings _settings = new();
     private bool _isDarkTheme;
@@ -279,7 +390,23 @@ internal sealed class NotificationToastOverlay : IDisposable
 
         var preview = previewSettings.Clone();
         preview.Normalize();
+        bool visualChanged = _settings.CardSize != preview.CardSize ||
+                             _settings.CardStyle != preview.CardStyle ||
+                             _settings.OpacityPercent != preview.OpacityPercent ||
+                             _settings.PrivacyMode != preview.PrivacyMode ||
+                             _settings.AnchorCorner != preview.AnchorCorner ||
+                             _settings.MarginRight != preview.MarginRight ||
+                             _settings.MarginTop != preview.MarginTop;
         _settings = preview;
+
+        if (visualChanged && _cards.Count > 0)
+        {
+            for (int i = 0; i < _cards.Count; i++)
+            {
+                _cards[i].SurfaceDirty = true;
+            }
+            RelayoutCards(immediate: false);
+        }
 
         _testSequence++;
         bool useQq = (_testSequence % 2) == 1;
@@ -445,13 +572,14 @@ internal sealed class NotificationToastOverlay : IDisposable
         double scale = NativeMethods.GetMonitorDpi(hMon) / 96.0;
         _scale = scale;
 
-        int slotW = Math.Max(1, (int)Math.Ceiling(CanvasDipW * scale));
-        int slotH = Math.Max(1, (int)Math.Ceiling(CanvasDipH * scale));
+        var m = ResolveCardMetrics(cfg.CardSize);
+        int slotW = Math.Max(1, (int)Math.Ceiling(m.CanvasW * scale));
+        int slotH = Math.Max(1, (int)Math.Ceiling(m.CanvasH * scale));
         int mx = (int)Math.Round(cfg.MarginRight * scale);
         int my = (int)Math.Round(cfg.MarginTop * scale);
-        int padX = (int)Math.Round(PadX * scale);
-        int padT = (int)Math.Round(PadTop * scale);
-        int padB = (int)Math.Round(PadBottom * scale);
+        int padX = (int)Math.Round(m.PadX * scale);
+        int padT = (int)Math.Round(m.PadTop * scale);
+        int padB = (int)Math.Round(m.PadBottom * scale);
 
         bool isLeft = IsLeftAnchored(cfg.AnchorCorner);
         bool isBottom = IsBottomAnchored(cfg.AnchorCorner);
@@ -471,7 +599,8 @@ internal sealed class NotificationToastOverlay : IDisposable
         if (_cards.Count == 0) return;
 
         var layout = ComputeLayoutMetrics(_settings);
-        float stepY = (CardDipH + CardGapDip) * (float)layout.Scale;
+        var m = ResolveCardMetrics(_settings.CardSize);
+        float stepY = (m.CardH + m.GapY) * (float)layout.Scale;
         float enterOffset = layout.IsLeft
             ? -18f * (float)layout.Scale
             : 18f * (float)layout.Scale;
@@ -695,13 +824,14 @@ internal sealed class NotificationToastOverlay : IDisposable
     {
         if (_cards.Count == 0) return;
 
-        int slotW = Math.Max(1, (int)Math.Ceiling(CanvasDipW * _scale));
-        int slotH = Math.Max(1, (int)Math.Ceiling(CanvasDipH * _scale));
+        var m = ResolveCardMetrics(_settings.CardSize);
+        int slotW = Math.Max(1, (int)Math.Ceiling(m.CanvasW * _scale));
+        int slotH = Math.Max(1, (int)Math.Ceiling(m.CanvasH * _scale));
 
         for (int i = 0; i < _cards.Count; i++)
         {
             var card = _cards[i];
-            if (card.SurfaceDirty)
+            if (card.SurfaceDirty || card.Slot.DibW != slotW || card.Slot.DibH != slotH)
             {
                 BakeCardSurface(card, _scale, slotW, slotH);
             }
@@ -783,66 +913,139 @@ internal sealed class NotificationToastOverlay : IDisposable
         BookmarkGdiPlus.EnsureInitialized();
         if (!BookmarkGdiPlus.IsInitialized) return;
 
-        if (Math.Abs(_cachedIconScale - scale) > 0.001)
+        // 2x 超采样比例：图标缓存与绘制均按超采样分辨率烘焙，降采样后消除中文/数字/圆角边缘锯齿
+        float ssScale = (float)(scale * SupersampleFactor);
+        if (Math.Abs(_cachedIconScale - ssScale) > 0.001f)
         {
             ClearScaledIconCache();
-            _cachedIconScale = scale;
+            _cachedIconScale = ssScale;
         }
 
+        int renderW = slotW * SupersampleFactor;
+        int renderH = slotH * SupersampleFactor;
+        int ssByteCount = renderW * renderH * 4;
+        int dstByteCount = slotW * slotH * 4;
+
+        if (_ssPixels.Length < ssByteCount)
+            _ssPixels = new byte[ssByteCount];
+        else
+            Array.Clear(_ssPixels, 0, ssByteCount);
+
+        if (_dstPixels.Length < dstByteCount)
+            _dstPixels = new byte[dstByteCount];
+
+        var metrics = ResolveCardMetrics(_settings.CardSize);
+        GCHandle ssHandle = GCHandle.Alloc(_ssPixels, GCHandleType.Pinned);
         IntPtr gdipBmp = IntPtr.Zero;
         IntPtr g = IntPtr.Zero;
         try
         {
-            if (GdipCreateBitmapFromScan0(slotW, slotH, slotW * 4, PixelFormat32bppPARGB, slot.DibBits, out gdipBmp) != 0 || gdipBmp == IntPtr.Zero)
+            if (GdipCreateBitmapFromScan0(renderW, renderH, renderW * 4, PixelFormat32bppPARGB, ssHandle.AddrOfPinnedObject(), out gdipBmp) != 0 || gdipBmp == IntPtr.Zero)
                 return;
             if (GdipGetImageGraphicsContext(gdipBmp, out g) != 0 || g == IntPtr.Zero)
                 return;
 
             GdipGraphicsClear(g, 0x00000000);
-            BookmarkGdiPlus.GdipSetSmoothingMode(g, 2);      // HighQuality
+            BookmarkGdiPlus.GdipSetSmoothingMode(g, 4);      // AntiAlias / HighQuality
             BookmarkGdiPlus.GdipSetInterpolationMode(g, 7);  // HighQualityBicubic
             GdipSetPixelOffsetMode(g, 2);                    // HighQuality
-            BookmarkGdiPlus.GdipSetTextRenderingHint(g, 3);  // AntiAliasGridFit
-            GdipSetTextContrast(g, 0);
+            // 灰度平滑抗锯齿 + 默认 gamma 对比度 4（修复原 AntiAliasGridFit + Contrast=0 导致笔画发虚毛刺）
+            BookmarkGdiPlus.GdipSetTextRenderingHint(g, 4);  // TextRenderingHintAntiAlias
+            GdipSetTextContrast(g, 4);
 
-            DrawCardAtFullOpacity(g, card, (float)scale);
+            DrawCardAtFullOpacity(g, card, ssScale, metrics);
             card.SurfaceDirty = false;
         }
         finally
         {
             if (g != IntPtr.Zero) BookmarkGdiPlus.GdipDeleteGraphics(g);
             if (gdipBmp != IntPtr.Zero) BookmarkGdiPlus.GdipDisposeImage(gdipBmp);
+            ssHandle.Free();
+        }
+
+        // 严格数学正确的 2x2 Premultiplied BGRA Box Filter 降采样至 1x DIB（零黑边、零振铃）
+        Downsample2xPremultipliedBgra(_ssPixels, renderW, _dstPixels, slotW, slotH);
+        Marshal.Copy(_dstPixels, 0, slot.DibBits, dstByteCount);
+    }
+
+    private static void Downsample2xPremultipliedBgra(byte[] src, int srcW, byte[] dst, int dstW, int dstH)
+    {
+        int srcStride = srcW * 4;
+        int dstStride = dstW * 4;
+
+        for (int y = 0; y < dstH; y++)
+        {
+            int sy0 = y * 2 * srcStride;
+            int sy1 = sy0 + srcStride;
+            int dy = y * dstStride;
+
+            for (int x = 0; x < dstW; x++)
+            {
+                int sx = x * 8;
+                int i00 = sy0 + sx;
+                int i10 = i00 + 4;
+                int i01 = sy1 + sx;
+                int i11 = i01 + 4;
+
+                int b = (src[i00] + src[i10] + src[i01] + src[i11] + 2) >> 2;
+                int g = (src[i00 + 1] + src[i10 + 1] + src[i01 + 1] + src[i11 + 1] + 2) >> 2;
+                int r = (src[i00 + 2] + src[i10 + 2] + src[i01 + 2] + src[i11 + 2] + 2) >> 2;
+                int a = (src[i00 + 3] + src[i10 + 3] + src[i01 + 3] + src[i11 + 3] + 2) >> 2;
+
+                // 保证预乘不变量 B,G,R <= A，彻底杜绝 UpdateLayeredWindow 异常亮边或黑边
+                if (b > a) b = a;
+                if (g > a) g = a;
+                if (r > a) r = a;
+
+                int di = dy + x * 4;
+                dst[di] = (byte)b;
+                dst[di + 1] = (byte)g;
+                dst[di + 2] = (byte)r;
+                dst[di + 3] = (byte)a;
+            }
         }
     }
 
-    private void DrawCardAtFullOpacity(IntPtr g, ToastCardState card, float s)
+    private void DrawCardAtFullOpacity(IntPtr g, ToastCardState card, float s, CardMetrics m)
     {
-        float cx = MathF.Round(PadX * s);
-        float cy = MathF.Round(PadTop * s);
-        float cw = MathF.Round(CardDipW * s);
-        float ch = MathF.Round(CardDipH * s);
-        float radius = 14f * s;
+        float cx = MathF.Round(m.PadX * s);
+        float cy = MathF.Round(m.PadTop * s);
+        float cw = MathF.Round(m.CardW * s);
+        float ch = MathF.Round(m.CardH * s);
+        float radius = m.CornerRadius * s;
 
-        card.CardHitBox = new RectFBox { Left = cx, Top = cy, Right = cx + cw, Bottom = cy + ch };
+        // 命中矩形必须按 1x 逻辑窗口像素坐标存储（s 为 2x 超采样比例）
+        float hitScale = s / SupersampleFactor;
+        float hcx = MathF.Round(m.PadX * hitScale);
+        float hcy = MathF.Round(m.PadTop * hitScale);
+        float hcw = MathF.Round(m.CardW * hitScale);
+        float hch = MathF.Round(m.CardH * hitScale);
+        card.CardHitBox = new RectFBox { Left = hcx, Top = hcy, Right = hcx + hcw, Bottom = hcy + hch };
 
         bool isHovered = card.IsHovered;
+        var cardStyle = _settings.CardStyle;
+        float opacityFactor = Math.Clamp(_settings.OpacityPercent, 55, 100) / 100f;
 
-        // 1. 柔和羽化阴影
-        for (int i = 4; i >= 1; i--)
+        // 1. 多层柔和羽化阴影
+        int shadowLayers = cardStyle == NotificationCardStyle.Solid ? 3 : 4;
+        for (int i = shadowLayers; i >= 1; i--)
         {
-            float spread = i * 2.0f * s;
-            byte shA = (byte)Math.Clamp(_isDarkTheme ? (26 - i * 5) : (16 - i * 3), 0, 255);
+            float spread = i * (cardStyle == NotificationCardStyle.Solid ? 1.8f : 2.1f) * s;
+            float baseSh = _isDarkTheme
+                ? (cardStyle == NotificationCardStyle.Solid ? 28f : 25f)
+                : (cardStyle == NotificationCardStyle.Solid ? 18f : 16f);
+            byte shA = (byte)Math.Clamp(MathF.Round((baseSh - i * 4.8f) * (0.65f + 0.35f * opacityFactor)), 0, 255);
             if (shA == 0) continue;
 
             IntPtr shPath = CreateRoundedRectPath(
                 cx - spread * 0.5f,
-                cy + 3.5f * s - spread * 0.35f,
+                cy + 3.5f * s - spread * 0.32f,
                 cw + spread,
-                ch + spread * 0.9f,
+                ch + spread * 0.92f,
                 radius + spread * 0.45f);
             if (shPath != IntPtr.Zero)
             {
-                if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(shA, 8, 12, 18), out IntPtr shBrush) == 0 && shBrush != IntPtr.Zero)
+                if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(shA, 6, 10, 18), out IntPtr shBrush) == 0 && shBrush != IntPtr.Zero)
                 {
                     BookmarkGdiPlus.GdipFillPath(g, shBrush, shPath);
                     BookmarkGdiPlus.GdipDeleteBrush(shBrush);
@@ -851,85 +1054,63 @@ internal sealed class NotificationToastOverlay : IDisposable
             }
         }
 
-        // 2. 玻璃态背景
+        // 2. 材质底板（亚克力毛玻璃 / 磨砂玻璃 / 极简纯色）
         IntPtr cardPath = CreateRoundedRectPath(cx, cy, cw, ch, radius);
         if (cardPath == IntPtr.Zero) return;
 
         try
         {
-            byte bgAlpha = (byte)(_isDarkTheme ? 228 : 238);
-            uint bgCol = _isDarkTheme
-                ? BookmarkGdiPlus.ToArgb(bgAlpha, 22, 25, 29)
-                : BookmarkGdiPlus.ToArgb(bgAlpha, 242, 245, 249);
-
-            if (BookmarkGdiPlus.GdipCreateSolidFill(bgCol, out IntPtr bgBrush) == 0 && bgBrush != IntPtr.Zero)
-            {
-                BookmarkGdiPlus.GdipFillPath(g, bgBrush, cardPath);
-                BookmarkGdiPlus.GdipDeleteBrush(bgBrush);
-            }
-
-            if (!_isDarkTheme)
-            {
-                byte outerA = (byte)(isHovered ? 42 : 20);
-                IntPtr outerRim = CreateRoundedRectPath(cx - 0.5f, cy - 0.5f, cw + 1f, ch + 1f, radius + 0.5f);
-                if (outerRim != IntPtr.Zero)
-                {
-                    if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(outerA, 15, 23, 42), 1f, 2, out IntPtr op) == 0 && op != IntPtr.Zero)
-                    {
-                        BookmarkGdiPlus.GdipDrawPath(g, op, outerRim);
-                        BookmarkGdiPlus.GdipDeletePen(op);
-                    }
-                    BookmarkGdiPlus.GdipDeletePath(outerRim);
-                }
-            }
-
-            byte innerA = (byte)(_isDarkTheme ? (isHovered ? 72 : 36) : (isHovered ? 242 : 204));
-            IntPtr innerRim = CreateRoundedRectPath(cx + 0.5f, cy + 0.5f, cw - 1f, ch - 1f, radius - 0.5f);
-            if (innerRim != IntPtr.Zero)
-            {
-                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(innerA, 255, 255, 255), 1f, 2, out IntPtr ip) == 0 && ip != IntPtr.Zero)
-                {
-                    BookmarkGdiPlus.GdipDrawPath(g, ip, innerRim);
-                    BookmarkGdiPlus.GdipDeletePen(ip);
-                }
-                BookmarkGdiPlus.GdipDeletePath(innerRim);
-            }
+            DrawCardMaterialBackground(g, cardPath, cx, cy, cw, ch, radius, s, cardStyle, opacityFactor, isHovered);
         }
         finally
         {
             BookmarkGdiPlus.GdipDeletePath(cardPath);
         }
 
-        // 3. 左侧 36×36 预缩放圆角应用图标 + 未读角标
-        float iconSize = MathF.Round(36f * s);
-        float iconX = MathF.Round(cx + 14f * s);
+        // 3. 左侧圆角应用图标容器（柔和底衬 + 细边框 + 预缩放图标）+ 未读角标
+        float iconSize = MathF.Round(m.IconSize * s);
+        float iconX = MathF.Round(cx + m.InnerPadX * s);
         float iconY = MathF.Round(cy + (ch - iconSize) * 0.5f);
-        DrawAppIconWithBadge(g, card.Notification, iconX, iconY, iconSize, 9f * s, s);
+        DrawAppIconWithBadge(g, card.Notification, iconX, iconY, iconSize, m.IconRadius * s, m, s);
 
         // 4. 右上角时间 / 悬停关闭按钮
-        float rightPad = 14f * s;
-        float closeSize = 20f * s;
-        float closeX = cx + cw - rightPad - closeSize + 3f * s;
-        float closeY = cy + 10f * s;
-        card.CloseHitBox = new RectFBox { Left = closeX - 2f * s, Top = closeY - 2f * s, Right = closeX + closeSize + 2f * s, Bottom = closeY + closeSize + 2f * s };
+        float rightPad = m.InnerPadX * s;
+        float closeSize = m.CloseBtnSizeDip * s;
+        float closeX = cx + cw - rightPad - closeSize + 2f * s;
+        float closeY = cy + m.TitleYOffsetDip * s - 1f * s;
+
+        float hRightPad = m.InnerPadX * hitScale;
+        float hCloseSize = m.CloseBtnSizeDip * hitScale;
+        float hCloseX = hcx + hcw - hRightPad - hCloseSize + 2f * hitScale;
+        float hCloseY = hcy + m.TitleYOffsetDip * hitScale - 1f * hitScale;
+        card.CloseHitBox = new RectFBox
+        {
+            Left = hCloseX - 3f * hitScale,
+            Top = hCloseY - 3f * hitScale,
+            Right = hCloseX + hCloseSize + 3f * hitScale,
+            Bottom = hCloseY + hCloseSize + 3f * hitScale
+        };
 
         if (isHovered)
         {
             bool closeHov = card.IsCloseHovered;
-            byte cBgA = (byte)(closeHov ? (_isDarkTheme ? 52 : 30) : (_isDarkTheme ? 24 : 14));
-            if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(cBgA, _isDarkTheme ? (byte)255 : (byte)15, _isDarkTheme ? (byte)255 : (byte)23, _isDarkTheme ? (byte)255 : (byte)42), out IntPtr cBrush) == 0 && cBrush != IntPtr.Zero)
+            byte cBgA = (byte)(closeHov ? (_isDarkTheme ? 58 : 34) : (_isDarkTheme ? 26 : 16));
+            byte cRgb = _isDarkTheme ? (byte)255 : (byte)15;
+            if (BookmarkGdiPlus.GdipCreateSolidFill(
+                BookmarkGdiPlus.ToArgb(cBgA, cRgb, _isDarkTheme ? (byte)255 : (byte)23, _isDarkTheme ? (byte)255 : (byte)42),
+                out IntPtr cBrush) == 0 && cBrush != IntPtr.Zero)
             {
                 BookmarkGdiPlus.GdipFillEllipse(g, cBrush, closeX, closeY, closeSize, closeSize);
                 BookmarkGdiPlus.GdipDeleteBrush(cBrush);
             }
 
-            byte xA = (byte)(closeHov ? 245 : 180);
+            byte xA = (byte)(closeHov ? 250 : 190);
             uint xCol = _isDarkTheme
-                ? BookmarkGdiPlus.ToArgb(xA, 244, 246, 248)
-                : BookmarkGdiPlus.ToArgb(xA, 24, 28, 34);
-            if (BookmarkGdiPlus.GdipCreatePen1(xCol, 1.4f * s, 2, out IntPtr xPen) == 0 && xPen != IntPtr.Zero)
+                ? BookmarkGdiPlus.ToArgb(xA, 245, 247, 250)
+                : BookmarkGdiPlus.ToArgb(xA, 24, 28, 36);
+            if (BookmarkGdiPlus.GdipCreatePen1(xCol, 1.35f * s, 2, out IntPtr xPen) == 0 && xPen != IntPtr.Zero)
             {
-                float d = 4.2f * s;
+                float d = closeSize * 0.21f;
                 float mcx = closeX + closeSize * 0.5f;
                 float mcy = closeY + closeSize * 0.5f;
                 BookmarkGdiPlus.GdipDrawLine(g, xPen, mcx - d, mcy - d, mcx + d, mcy + d);
@@ -941,15 +1122,28 @@ internal sealed class NotificationToastOverlay : IDisposable
         {
             string timeText = card.Notification.ReceivedAt.ToString("HH:mm");
             uint tCol = _isDarkTheme
-                ? BookmarkGdiPlus.ToArgb(255, 148, 163, 184)
-                : BookmarkGdiPlus.ToArgb(255, 100, 116, 139);
-            DrawCrispText(g, timeText, cx + cw - rightPad - 40f * s, cy + 12f * s, 40f * s, 16f * s, MathF.Round(11f * s), tCol, bold: false, singleLine: true, rightAlign: true, dpiScale: s);
+                ? BookmarkGdiPlus.ToArgb(255, 160, 174, 192)
+                : BookmarkGdiPlus.ToArgb(255, 96, 112, 134);
+            float timeW = m.TimeAreaWidthDip * s;
+            float timeH = (m.TitleFontDip + 6f) * s;
+            DrawCrispText(
+                g,
+                timeText,
+                cx + cw - rightPad - timeW,
+                cy + m.TitleYOffsetDip * s,
+                timeW,
+                timeH,
+                m.TimeFontDip * s,
+                tCol,
+                bold: false,
+                singleLine: true,
+                rightAlign: true);
         }
 
-        // 5. 标题与正文（不透明 RGB 字色，消除半透明 PARGB 边缘锯齿）
-        float textX = iconX + iconSize + MathF.Round(12f * s);
-        float titleMaxW = Math.Max(40f, (cx + cw - rightPad - 44f * s) - textX);
-        float bodyMaxW = Math.Max(40f, (cx + cw - rightPad) - textX);
+        // 5. 标题与正文（始终使用 255 不透明 RGB 字色 + 2x 超采样灰度抗锯齿，边缘极锐利无黑边）
+        float textX = iconX + iconSize + MathF.Round(m.TextGapX * s);
+        float titleMaxW = Math.Max(40f * s, (cx + cw - rightPad - (m.TimeAreaWidthDip + 4f) * s) - textX);
+        float bodyMaxW = Math.Max(40f * s, (cx + cw - rightPad) - textX);
 
         bool privacy = _settings.PrivacyMode;
         string appLabel = card.Notification.AppKey.Equals("qq", StringComparison.OrdinalIgnoreCase) ? "QQ" : "微信";
@@ -958,12 +1152,242 @@ internal sealed class NotificationToastOverlay : IDisposable
             ? (card.Notification.UnreadCount > 1 ? $"收到 {card.Notification.UnreadCount} 条新消息" : "收到一条新消息")
             : card.Notification.MessagePreview;
 
-        uint priCol = _isDarkTheme ? BookmarkGdiPlus.ToArgb(255, 244, 246, 248) : BookmarkGdiPlus.ToArgb(255, 15, 23, 42);
-        uint secCol = _isDarkTheme ? BookmarkGdiPlus.ToArgb(255, 203, 213, 225) : BookmarkGdiPlus.ToArgb(255, 71, 85, 105);
+        uint priCol = _isDarkTheme
+            ? BookmarkGdiPlus.ToArgb(255, 248, 250, 252)
+            : BookmarkGdiPlus.ToArgb(255, 15, 23, 42);
+        uint secCol = _isDarkTheme
+            ? BookmarkGdiPlus.ToArgb(255, 206, 214, 224)
+            : BookmarkGdiPlus.ToArgb(255, 68, 82, 102);
 
-        DrawCrispText(g, titleText, textX, cy + 10.5f * s, titleMaxW, 20f * s, MathF.Round(14f * s), priCol, bold: true, singleLine: true, rightAlign: false, dpiScale: s);
-        // 校准 HarmonyOS Sans SC 双行正文高度（32..68px）防止第二行底部裁切
-        DrawCrispText(g, bodyText, textX, cy + 32f * s, bodyMaxW, 36f * s, MathF.Round(12f * s), secCol, bold: false, singleLine: false, rightAlign: false, dpiScale: s);
+        DrawCrispText(
+            g,
+            titleText,
+            textX,
+            cy + m.TitleYOffsetDip * s,
+            titleMaxW,
+            (m.TitleFontDip + 6f) * s,
+            m.TitleFontDip * s,
+            priCol,
+            bold: true,
+            singleLine: true,
+            rightAlign: false);
+
+        DrawCrispText(
+            g,
+            bodyText,
+            textX,
+            cy + m.BodyYOffsetDip * s,
+            bodyMaxW,
+            m.BodyHeightDip * s,
+            m.BodyFontDip * s,
+            secCol,
+            bold: false,
+            singleLine: false,
+            rightAlign: false);
+    }
+
+    private void DrawCardMaterialBackground(
+        IntPtr g,
+        IntPtr cardPath,
+        float cx,
+        float cy,
+        float cw,
+        float ch,
+        float radius,
+        float s,
+        NotificationCardStyle style,
+        float opacityFactor,
+        bool isHovered)
+    {
+        var p1 = new BookmarkGdiPlus.PointF { X = cx, Y = cy };
+        var p2 = new BookmarkGdiPlus.PointF { X = cx, Y = cy + ch };
+
+        if (style == NotificationCardStyle.Solid)
+        {
+            byte alpha = (byte)Math.Clamp(MathF.Round(255f * Math.Max(0.75f, opacityFactor)), 190, 255);
+            uint bgCol = _isDarkTheme
+                ? BookmarkGdiPlus.ToArgb(alpha, 24, 27, 33)
+                : BookmarkGdiPlus.ToArgb(alpha, 252, 253, 255);
+            if (BookmarkGdiPlus.GdipCreateSolidFill(bgCol, out IntPtr bgBrush) == 0 && bgBrush != IntPtr.Zero)
+            {
+                BookmarkGdiPlus.GdipFillPath(g, bgBrush, cardPath);
+                BookmarkGdiPlus.GdipDeleteBrush(bgBrush);
+            }
+        }
+        else if (style == NotificationCardStyle.Frosted)
+        {
+            byte baseA = (byte)Math.Clamp(MathF.Round((_isDarkTheme ? 242f : 248f) * opacityFactor), 130, 252);
+            uint topCol = _isDarkTheme
+                ? BookmarkGdiPlus.ToArgb(baseA, 34, 38, 46)
+                : BookmarkGdiPlus.ToArgb(baseA, 250, 251, 254);
+            uint botCol = _isDarkTheme
+                ? BookmarkGdiPlus.ToArgb(baseA, 24, 28, 34)
+                : BookmarkGdiPlus.ToArgb(baseA, 236, 240, 246);
+
+            if (GdipCreateLineBrush(ref p1, ref p2, topCol, botCol, 3 /* WrapModeTileFlipXY */, out IntPtr gradBrush) == 0 && gradBrush != IntPtr.Zero)
+            {
+                BookmarkGdiPlus.GdipFillPath(g, gradBrush, cardPath);
+                BookmarkGdiPlus.GdipDeleteBrush(gradBrush);
+            }
+        }
+        else // Acrylic 亚克力毛玻璃
+        {
+            byte baseA = (byte)Math.Clamp(MathF.Round((_isDarkTheme ? 222f : 230f) * opacityFactor), 112, 248);
+            uint topCol = _isDarkTheme
+                ? BookmarkGdiPlus.ToArgb(baseA, 38, 43, 52)
+                : BookmarkGdiPlus.ToArgb(baseA, 252, 253, 255);
+            uint botCol = _isDarkTheme
+                ? BookmarkGdiPlus.ToArgb((byte)Math.Min(255, baseA + 10), 21, 24, 30)
+                : BookmarkGdiPlus.ToArgb((byte)Math.Min(255, baseA + 8), 232, 238, 246);
+
+            if (GdipCreateLineBrush(ref p1, ref p2, topCol, botCol, 3 /* WrapModeTileFlipXY */, out IntPtr gradBrush) == 0 && gradBrush != IntPtr.Zero)
+            {
+                BookmarkGdiPlus.GdipFillPath(g, gradBrush, cardPath);
+                BookmarkGdiPlus.GdipDeleteBrush(gradBrush);
+            }
+
+            // 顶部镜面高光带，营造亚克力通透折光质感
+            float sheenH = MathF.Max(14f * s, ch * 0.42f);
+            var sp2 = new BookmarkGdiPlus.PointF { X = cx, Y = cy + sheenH };
+            byte sheenTopA = (byte)(_isDarkTheme ? 22 : 95);
+            if (GdipCreateLineBrush(
+                ref p1,
+                ref sp2,
+                BookmarkGdiPlus.ToArgb(sheenTopA, 255, 255, 255),
+                BookmarkGdiPlus.ToArgb(0, 255, 255, 255),
+                3,
+                out IntPtr sheenBrush) == 0 && sheenBrush != IntPtr.Zero)
+            {
+                BookmarkGdiPlus.GdipFillPath(g, sheenBrush, cardPath);
+                BookmarkGdiPlus.GdipDeleteBrush(sheenBrush);
+            }
+
+            // 细腻程序化微噪点纹理（消除梯度色带，还原 Windows Acrylic 质感）
+            IntPtr noiseBmp = EnsureNoiseBitmap(_isDarkTheme);
+            if (noiseBmp != IntPtr.Zero &&
+                GdipCreateTexture(noiseBmp, 0 /* WrapModeTile */, out IntPtr noiseBrush) == 0 &&
+                noiseBrush != IntPtr.Zero)
+            {
+                try
+                {
+                    BookmarkGdiPlus.GdipFillPath(g, noiseBrush, cardPath);
+                }
+                finally
+                {
+                    BookmarkGdiPlus.GdipDeleteBrush(noiseBrush);
+                }
+            }
+        }
+
+        // 外轮廓细边线（提升卡片与各种壁纸的边界辨识度）
+        byte outerA = style switch
+        {
+            NotificationCardStyle.Solid => (byte)(_isDarkTheme ? (isHovered ? 64 : 42) : (isHovered ? 52 : 34)),
+            _ => (byte)(_isDarkTheme ? (isHovered ? 56 : 36) : (isHovered ? 46 : 26))
+        };
+        uint outerCol = _isDarkTheme
+            ? BookmarkGdiPlus.ToArgb(outerA, 255, 255, 255)
+            : BookmarkGdiPlus.ToArgb(outerA, 15, 23, 42);
+        IntPtr outerRim = CreateRoundedRectPath(cx, cy, cw, ch, radius);
+        if (outerRim != IntPtr.Zero)
+        {
+            if (BookmarkGdiPlus.GdipCreatePen1(outerCol, 1.0f * s, 2, out IntPtr op) == 0 && op != IntPtr.Zero)
+            {
+                BookmarkGdiPlus.GdipDrawPath(g, op, outerRim);
+                BookmarkGdiPlus.GdipDeletePen(op);
+            }
+            BookmarkGdiPlus.GdipDeletePath(outerRim);
+        }
+
+        // 内层高光描边（上亮下柔，Acrylic / Frosted 玻璃感核心）
+        if (style != NotificationCardStyle.Solid)
+        {
+            byte innerTopA = (byte)(_isDarkTheme
+                ? (isHovered ? 92 : 52)
+                : (isHovered ? 245 : 210));
+            byte innerBotA = (byte)(_isDarkTheme
+                ? (isHovered ? 38 : 18)
+                : (isHovered ? 130 : 95));
+            IntPtr innerRim = CreateRoundedRectPath(cx + 0.8f * s, cy + 0.8f * s, cw - 1.6f * s, ch - 1.6f * s, Math.Max(2f, radius - 0.8f * s));
+            if (innerRim != IntPtr.Zero)
+            {
+                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(innerTopA, 255, 255, 255), 0.9f * s, 2, out IntPtr ip) == 0 && ip != IntPtr.Zero)
+                {
+                    BookmarkGdiPlus.GdipDrawPath(g, ip, innerRim);
+                    BookmarkGdiPlus.GdipDeletePen(ip);
+                }
+                BookmarkGdiPlus.GdipDeletePath(innerRim);
+            }
+
+            // 顶部极细高光折射条
+            float hlInset = Math.Max(radius * 0.85f, 8f * s);
+            if (cw - hlInset * 2f > 10f)
+            {
+                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb((byte)Math.Min(255, innerTopA + innerBotA / 4), 255, 255, 255), 0.9f * s, 2, out IntPtr hp) == 0 && hp != IntPtr.Zero)
+                {
+                    BookmarkGdiPlus.GdipDrawLine(g, hp, cx + hlInset, cy + 1.0f * s, cx + cw - hlInset, cy + 1.0f * s);
+                    BookmarkGdiPlus.GdipDeletePen(hp);
+                }
+            }
+        }
+        else if (isHovered)
+        {
+            byte hovA = (byte)(_isDarkTheme ? 48 : 30);
+            uint hovCol = _isDarkTheme
+                ? BookmarkGdiPlus.ToArgb(hovA, 255, 255, 255)
+                : BookmarkGdiPlus.ToArgb(hovA, 15, 23, 42);
+            IntPtr hovRim = CreateRoundedRectPath(cx + 0.8f * s, cy + 0.8f * s, cw - 1.6f * s, ch - 1.6f * s, Math.Max(2f, radius - 0.8f * s));
+            if (hovRim != IntPtr.Zero)
+            {
+                if (BookmarkGdiPlus.GdipCreatePen1(hovCol, 1.0f * s, 2, out IntPtr hp) == 0 && hp != IntPtr.Zero)
+                {
+                    BookmarkGdiPlus.GdipDrawPath(g, hp, hovRim);
+                    BookmarkGdiPlus.GdipDeletePen(hp);
+                }
+                BookmarkGdiPlus.GdipDeletePath(hovRim);
+            }
+        }
+    }
+
+    private IntPtr EnsureNoiseBitmap(bool isDark)
+    {
+        ref IntPtr bmp = ref (isDark ? ref _noiseBmpDark : ref _noiseBmpLight);
+        if (bmp != IntPtr.Zero)
+            return bmp;
+
+        // 确定性微噪点纹理（不随帧抖动，低 alpha，完全消除色带）
+        var pixels = new byte[NoiseTileSize * NoiseTileSize * 4];
+        uint seed = isDark ? 0x5A3C91u : 0xA92B7Fu;
+        byte maxAlpha = isDark ? (byte)10 : (byte)8;
+        byte rgb = isDark ? (byte)255 : (byte)20;
+
+        for (int i = 0; i < NoiseTileSize * NoiseTileSize; i++)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            byte a = (byte)((seed >> 24) % (maxAlpha + 1));
+            // 预乘 BGRA
+            byte premul = (byte)((rgb * a + 127) / 255);
+            int idx = i * 4;
+            pixels[idx] = premul;
+            pixels[idx + 1] = premul;
+            pixels[idx + 2] = premul;
+            pixels[idx + 3] = a;
+        }
+
+        GCHandle handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+        if (GdipCreateBitmapFromScan0(NoiseTileSize, NoiseTileSize, NoiseTileSize * 4, PixelFormat32bppPARGB, handle.AddrOfPinnedObject(), out bmp) != 0)
+        {
+            handle.Free();
+            bmp = IntPtr.Zero;
+            return IntPtr.Zero;
+        }
+
+        if (isDark)
+            _noiseHandleDark = handle;
+        else
+            _noiseHandleLight = handle;
+
+        return bmp;
     }
 
     private void DrawAppIconWithBadge(
@@ -973,11 +1397,24 @@ internal sealed class NotificationToastOverlay : IDisposable
         float y,
         float size,
         float radius,
+        CardMetrics m,
         float s)
     {
         int ix = (int)MathF.Round(x);
         int iy = (int)MathF.Round(y);
         int isz = Math.Max(1, (int)MathF.Round(size));
+
+        // 图标柔和微投影底衬，增强与卡片材质的层次分离
+        IntPtr iconShadowPath = CreateRoundedRectPath(ix, iy + 1.2f * s, isz, isz, radius);
+        if (iconShadowPath != IntPtr.Zero)
+        {
+            if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb((byte)(_isDarkTheme ? 42 : 20), 0, 0, 0), out IntPtr shBrush) == 0 && shBrush != IntPtr.Zero)
+            {
+                BookmarkGdiPlus.GdipFillPath(g, shBrush, iconShadowPath);
+                BookmarkGdiPlus.GdipDeleteBrush(shBrush);
+            }
+            BookmarkGdiPlus.GdipDeletePath(iconShadowPath);
+        }
 
         IntPtr iconPath = CreateRoundedRectPath(ix, iy, isz, isz, radius);
         if (iconPath == IntPtr.Zero) return;
@@ -992,7 +1429,7 @@ internal sealed class NotificationToastOverlay : IDisposable
                     try
                     {
                         GdipTranslateTextureTransform(texBrush, ix, iy, 0);
-                        BookmarkGdiPlus.GdipSetSmoothingMode(g, 2);
+                        BookmarkGdiPlus.GdipSetSmoothingMode(g, 4);
                         GdipSetPixelOffsetMode(g, 2);
                         BookmarkGdiPlus.GdipFillPath(g, texBrush, iconPath);
                     }
@@ -1005,10 +1442,16 @@ internal sealed class NotificationToastOverlay : IDisposable
             else
             {
                 bool isQq = item.AppKey.Equals("qq", StringComparison.OrdinalIgnoreCase);
-                uint brandCol = isQq
-                    ? BookmarkGdiPlus.ToArgb(245, 18, 183, 245)
-                    : BookmarkGdiPlus.ToArgb(245, 7, 193, 96);
-                if (BookmarkGdiPlus.GdipCreateSolidFill(brandCol, out IntPtr bBrush) == 0 && bBrush != IntPtr.Zero)
+                uint topBrand = isQq
+                    ? BookmarkGdiPlus.ToArgb(255, 42, 198, 255)
+                    : BookmarkGdiPlus.ToArgb(255, 22, 206, 112);
+                uint botBrand = isQq
+                    ? BookmarkGdiPlus.ToArgb(255, 10, 146, 232)
+                    : BookmarkGdiPlus.ToArgb(255, 5, 168, 82);
+
+                var bp1 = new BookmarkGdiPlus.PointF { X = ix, Y = iy };
+                var bp2 = new BookmarkGdiPlus.PointF { X = ix, Y = iy + isz };
+                if (GdipCreateLineBrush(ref bp1, ref bp2, topBrand, botBrand, 3, out IntPtr bBrush) == 0 && bBrush != IntPtr.Zero)
                 {
                     BookmarkGdiPlus.GdipFillPath(g, bBrush, iconPath);
                     BookmarkGdiPlus.GdipDeleteBrush(bBrush);
@@ -1016,7 +1459,18 @@ internal sealed class NotificationToastOverlay : IDisposable
 
                 string glyph = isQq ? "Q" : "微";
                 uint wCol = BookmarkGdiPlus.ToArgb(255, 255, 255, 255);
-                DrawCrispText(g, glyph, ix, iy, isz, isz, isz * 0.46f, wCol, bold: true, singleLine: true, rightAlign: false, centerAlign: true, dpiScale: s);
+                DrawCrispText(g, glyph, ix, iy, isz, isz, isz * 0.46f, wCol, bold: true, singleLine: true, rightAlign: false, centerAlign: true);
+            }
+
+            // 图标容器精细高光描边
+            byte rimA = (byte)(_isDarkTheme ? 48 : 34);
+            uint rimCol = _isDarkTheme
+                ? BookmarkGdiPlus.ToArgb(rimA, 255, 255, 255)
+                : BookmarkGdiPlus.ToArgb(rimA, 15, 23, 42);
+            if (BookmarkGdiPlus.GdipCreatePen1(rimCol, 0.9f * s, 2, out IntPtr rimPen) == 0 && rimPen != IntPtr.Zero)
+            {
+                BookmarkGdiPlus.GdipDrawPath(g, rimPen, iconPath);
+                BookmarkGdiPlus.GdipDeletePen(rimPen);
             }
         }
         finally
@@ -1027,20 +1481,20 @@ internal sealed class NotificationToastOverlay : IDisposable
         if (item.UnreadCount > 0)
         {
             string badgeText = item.UnreadCount > 99 ? "99+" : item.UnreadCount.ToString();
-            float badgeH = 15f * s;
-            float badgeW = badgeText.Length >= 3 ? 22f * s : (badgeText.Length == 2 ? 18f * s : badgeH);
-            float bx = ix + isz - badgeW * 0.7f;
+            float badgeH = m.BadgeHeightDip * s;
+            float badgeW = badgeText.Length >= 3 ? badgeH * 1.48f : (badgeText.Length == 2 ? badgeH * 1.22f : badgeH);
+            float bx = ix + isz - badgeW * 0.65f;
             float by = iy - badgeH * 0.28f;
 
             IntPtr badgePath = CreateRoundedRectPath(bx, by, badgeW, badgeH, badgeH * 0.5f);
             if (badgePath != IntPtr.Zero)
             {
-                if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(252, 239, 68, 68), out IntPtr rBrush) == 0 && rBrush != IntPtr.Zero)
+                if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(255, 239, 68, 68), out IntPtr rBrush) == 0 && rBrush != IntPtr.Zero)
                 {
                     BookmarkGdiPlus.GdipFillPath(g, rBrush, badgePath);
                     BookmarkGdiPlus.GdipDeleteBrush(rBrush);
                 }
-                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(255, 255, 255, 255), 1.2f * s, 2, out IntPtr rPen) == 0 && rPen != IntPtr.Zero)
+                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(255, 255, 255, 255), 1.25f * s, 2, out IntPtr rPen) == 0 && rPen != IntPtr.Zero)
                 {
                     BookmarkGdiPlus.GdipDrawPath(g, rPen, badgePath);
                     BookmarkGdiPlus.GdipDeletePen(rPen);
@@ -1049,7 +1503,7 @@ internal sealed class NotificationToastOverlay : IDisposable
             }
 
             uint txtCol = BookmarkGdiPlus.ToArgb(255, 255, 255, 255);
-            DrawCrispText(g, badgeText, bx, by, badgeW, badgeH, MathF.Round(10f * s), txtCol, bold: true, singleLine: true, rightAlign: false, centerAlign: true, dpiScale: s);
+            DrawCrispText(g, badgeText, bx, by, badgeW, badgeH, m.BadgeFontDip * s, txtCol, bold: true, singleLine: true, rightAlign: false, centerAlign: true);
         }
     }
 
@@ -1119,7 +1573,7 @@ internal sealed class NotificationToastOverlay : IDisposable
         _scaledIconCache.Clear();
     }
 
-    private static void DrawCrispText(
+    private void DrawCrispText(
         IntPtr g,
         string text,
         float x,
@@ -1131,26 +1585,91 @@ internal sealed class NotificationToastOverlay : IDisposable
         bool bold,
         bool singleLine,
         bool rightAlign,
-        bool centerAlign = false,
-        float dpiScale = 1f)
+        bool centerAlign = false)
     {
-        if (string.IsNullOrEmpty(text) || w < 6f) return;
+        if (g == IntPtr.Zero || string.IsNullOrEmpty(text) || w < 6f || h < 6f) return;
 
-        GdiFontProvider.DrawText(
-            g,
-            text,
-            x,
-            y,
-            w,
-            h,
-            fontSizePx,
-            argbColor,
-            weight: bold ? GdiFontWeight.Medium : GdiFontWeight.Regular,
-            singleLine: singleLine,
-            horizontalAlign: centerAlign ? 1 : (rightAlign ? 2 : 0),
-            typographic: true,
-            dpiScale: dpiScale,
-            restoreGraphicsState: true);
+        // 直接复用 GdiFontProvider 缓存的 HarmonyOS Sans SC 字体，但独立使用 2x 超采样灰度抗锯齿 + 默认 gamma 4
+        IntPtr font = GdiFontProvider.GetFont(bold ? GdiFontWeight.Medium : GdiFontWeight.Regular, fontSizePx);
+        if (font == IntPtr.Zero) return;
+
+        int hAlign = centerAlign ? 1 : (rightAlign ? 2 : 0);
+        IntPtr fmt = GetOrCreateTextFormat(singleLine, hAlign);
+        if (fmt == IntPtr.Zero) return;
+
+        if (BookmarkGdiPlus.GdipCreateSolidFill(argbColor, out IntPtr brush) != 0 || brush == IntPtr.Zero)
+            return;
+
+        try
+        {
+            GdipSetPixelOffsetMode(g, 2);                    // HighQuality
+            BookmarkGdiPlus.GdipSetTextRenderingHint(g, 4);  // TextRenderingHintAntiAlias（无 GridFit 扭曲）
+            GdipSetTextContrast(g, 4);                       // 默认 Gamma 对比度，杜绝文字发毛
+
+            var rect = new BookmarkGdiPlus.RectF { X = x, Y = y, Width = w, Height = h };
+            BookmarkGdiPlus.GdipDrawString(g, text, text.Length, font, ref rect, fmt, brush);
+        }
+        finally
+        {
+            BookmarkGdiPlus.GdipDeleteBrush(brush);
+        }
+    }
+
+    private IntPtr GetOrCreateTextFormat(bool singleLine, int horizontalAlign)
+    {
+        var key = (singleLine, horizontalAlign);
+        if (_textFormatCache.TryGetValue(key, out IntPtr cached) && cached != IntPtr.Zero)
+            return cached;
+
+        IntPtr fmt = IntPtr.Zero;
+        IntPtr genericTypo = IntPtr.Zero;
+        try
+        {
+            if (BookmarkGdiPlus.GdipStringFormatGetGenericTypographic(out genericTypo) == 0 && genericTypo != IntPtr.Zero)
+            {
+                _ = BookmarkGdiPlus.GdipCloneStringFormat(genericTypo, out fmt);
+            }
+            if (fmt == IntPtr.Zero &&
+                (BookmarkGdiPlus.GdipCreateStringFormat(0, 0x0804, out fmt) != 0 || fmt == IntPtr.Zero))
+            {
+                return IntPtr.Zero;
+            }
+
+            _ = BookmarkGdiPlus.GdipGetStringFormatFlags(fmt, out int baseFlags);
+            const int noWrapFlag = 0x1000;
+            const int ellipsisCharTrimming = 3;
+            if (singleLine)
+            {
+                BookmarkGdiPlus.GdipSetStringFormatFlags(fmt, baseFlags | noWrapFlag);
+                BookmarkGdiPlus.GdipSetStringFormatLineAlign(fmt, 1 /* Center */);
+            }
+            else
+            {
+                BookmarkGdiPlus.GdipSetStringFormatFlags(fmt, baseFlags & ~noWrapFlag);
+                BookmarkGdiPlus.GdipSetStringFormatLineAlign(fmt, 0 /* Near */);
+            }
+
+            BookmarkGdiPlus.GdipSetStringFormatTrimming(fmt, ellipsisCharTrimming);
+            BookmarkGdiPlus.GdipSetStringFormatAlign(fmt, horizontalAlign);
+
+            _textFormatCache[key] = fmt;
+            return fmt;
+        }
+        catch
+        {
+            if (fmt != IntPtr.Zero)
+            {
+                try { BookmarkGdiPlus.GdipDeleteStringFormat(fmt); } catch { }
+            }
+            return IntPtr.Zero;
+        }
+        finally
+        {
+            if (genericTypo != IntPtr.Zero)
+            {
+                try { BookmarkGdiPlus.GdipDeleteStringFormat(genericTypo); } catch { }
+            }
+        }
     }
 
     private static IntPtr CreateRoundedRectPath(float x, float y, float w, float h, float r)
@@ -1576,5 +2095,29 @@ internal sealed class NotificationToastOverlay : IDisposable
         }
         _slotPool.Clear();
         ClearScaledIconCache();
+        foreach (IntPtr fmt in _textFormatCache.Values)
+        {
+            if (fmt != IntPtr.Zero)
+            {
+                try { BookmarkGdiPlus.GdipDeleteStringFormat(fmt); } catch { }
+            }
+        }
+        _textFormatCache.Clear();
+
+        if (_noiseBmpDark != IntPtr.Zero)
+        {
+            BookmarkGdiPlus.GdipDisposeImage(_noiseBmpDark);
+            _noiseBmpDark = IntPtr.Zero;
+        }
+        if (_noiseHandleDark.IsAllocated)
+            _noiseHandleDark.Free();
+
+        if (_noiseBmpLight != IntPtr.Zero)
+        {
+            BookmarkGdiPlus.GdipDisposeImage(_noiseBmpLight);
+            _noiseBmpLight = IntPtr.Zero;
+        }
+        if (_noiseHandleLight.IsAllocated)
+            _noiseHandleLight.Free();
     }
 }

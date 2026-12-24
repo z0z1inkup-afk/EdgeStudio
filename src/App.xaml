@@ -14,11 +14,39 @@
                     <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
                     <FontFamily x:Key="AppFontRegular">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
                     <FontFamily x:Key="AppFontMedium">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Medium.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
+                    <!-- 覆写 WinUI 3 ContentDialog 默认 AccentButton 主题键，杜绝深色主题回退系统浅蓝直角按钮 -->
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#09090B" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#27272A" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#3F3F46" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#6609090B" />
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#99FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#09090B" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#27272A" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#3F3F46" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#4409090B" />
+                    <CornerRadius x:Key="ContentDialogButtonCornerRadius">8</CornerRadius>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
                     <FontFamily x:Key="AppFontRegular">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
                     <FontFamily x:Key="AppFontMedium">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Medium.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
+                    <!-- 覆写 WinUI 3 ContentDialog 默认 AccentButton 主题键，杜绝浅色主题回退系统蓝直角按钮 -->
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#09090B" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#27272A" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#3F3F46" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#6609090B" />
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#99FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#09090B" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#27272A" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#3F3F46" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#4409090B" />
+                    <CornerRadius x:Key="ContentDialogButtonCornerRadius">8</CornerRadius>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
@@ -27,17 +55,26 @@
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
+            <!-- 根字典同步覆写 AccentButton* 与弹窗按钮圆角，双重防止系统默认样式回退 -->
+            <SolidColorBrush x:Key="AccentButtonBackground" Color="#09090B" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#27272A" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#3F3F46" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#6609090B" />
+            <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#99FFFFFF" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#09090B" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#27272A" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#3F3F46" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#4409090B" />
+            <CornerRadius x:Key="ContentDialogButtonCornerRadius">8</CornerRadius>
+
             <!-- HarmonyOS Sans SC Static TTF Typography Tokens (Never override SymbolThemeFontFamily) -->
             <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
             <FontFamily x:Key="AppFontRegular">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
             <FontFamily x:Key="AppFontMedium">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Medium.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
-            <FontFamily x:Key="EditorialFontFamily">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
             <FontFamily x:Key="MonoFontFamily">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
-
-            <Color x:Key="InkPrimaryColor">#09090B</Color>
-            <Color x:Key="InkSecondaryColor">#27272A</Color>
-            <Color x:Key="InkMutedColor">#5A6370</Color>
-            <Color x:Key="InkSubtleColor">#A1A1AA</Color>
 
             <SolidColorBrush x:Key="CanvasTintBrush" Color="#EEE5EAF0" />
             <SolidColorBrush x:Key="CardSurfaceBrush" Color="#F9FAFC" />
@@ -46,7 +83,6 @@
             <SolidColorBrush x:Key="SubtleSurfaceBrush" Color="#EBF0F5" />
             <SolidColorBrush x:Key="HoverSurfaceBrush" Color="#F0F3F7" />
             <SolidColorBrush x:Key="HeroCanvasBgBrush" Color="#E8EDF3" />
-            <SolidColorBrush x:Key="DotPatternBrush" Color="#1C111412" />
             <SolidColorBrush x:Key="PanelBorderBrush" Color="#C9D3DF" />
             <SolidColorBrush x:Key="HairlineBorderBrush" Color="#D0D8E2" />
             <SolidColorBrush x:Key="SoftDividerBrush" Color="#DFE5EE" />
@@ -56,8 +92,6 @@
             <SolidColorBrush x:Key="InkSecondaryBrush" Color="#27272A" />
             <SolidColorBrush x:Key="InkMutedBrush" Color="#5A6370" />
             <SolidColorBrush x:Key="InkSubtleBrush" Color="#A1A1AA" />
-            <SolidColorBrush x:Key="FavoriteStarBrush" Color="#B89B5E" />
-            <SolidColorBrush x:Key="OnInkPrimaryBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="AccentBrush" Color="#09090B" />
             <SolidColorBrush x:Key="OnAccentBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="AccentHoverBrush" Color="#27272A" />
@@ -86,8 +120,6 @@
 
             <!-- Restrained Mist-Rose Exit Primary Button Tokens (Scheme A) -->
             <SolidColorBrush x:Key="ExitButtonBgBrush" Color="#F2ECEE" />
-            <SolidColorBrush x:Key="ExitButtonHoverBgBrush" Color="#EBDDE1" />
-            <SolidColorBrush x:Key="ExitButtonPressedBgBrush" Color="#E3CFD5" />
             <SolidColorBrush x:Key="ExitHoverBgBrush" Color="#EBDDE1" />
             <SolidColorBrush x:Key="ExitPressedBgBrush" Color="#E3CFD5" />
             <SolidColorBrush x:Key="ExitButtonBorderBrush" Color="#DECED3" />
@@ -135,7 +167,7 @@
                 <Setter Property="Language" Value="zh-CN" />
             </Style>
 
-            <!-- Primary High-Contrast Obsidian / Accent Button (40px, rounded 12px, zero-flicker persistent hover) -->
+            <!-- Primary High-Contrast Obsidian / Accent Button (40px, rounded 12px, zero-flicker persistent hover & focus) -->
             <Style x:Key="PrimaryInkButtonStyle" TargetType="Button">
                 <Setter Property="Background" Value="{StaticResource AccentBrush}" />
                 <Setter Property="Foreground" Value="{StaticResource OnAccentBrush}" />
@@ -149,7 +181,7 @@
                 <Setter Property="FontFamily" Value="{StaticResource AppFontMedium}" />
                 <Setter Property="FontSize" Value="13" />
                 <Setter Property="FontWeight" Value="Normal" />
-                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
@@ -177,6 +209,15 @@
                                             </VisualState.Setters>
                                         </VisualState>
                                     </VisualStateGroup>
+                                    <VisualStateGroup x:Name="FocusStates">
+                                        <VisualState x:Name="Unfocused" />
+                                        <VisualState x:Name="PointerFocused" />
+                                        <VisualState x:Name="Focused">
+                                            <VisualState.Setters>
+                                                <Setter Target="FocusRing.Opacity" Value="0.65" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
                                 </VisualStateManager.VisualStateGroups>
                                 <Border
                                     x:Name="Chrome"
@@ -185,9 +226,6 @@
                                     BorderThickness="{TemplateBinding BorderThickness}"
                                     CornerRadius="{TemplateBinding CornerRadius}"
                                     Padding="{TemplateBinding Padding}">
-                                    <Border.BackgroundTransition>
-                                        <BrushTransition Duration="0:0:0.10" />
-                                    </Border.BackgroundTransition>
                                     <ContentPresenter
                                         x:Name="ContentPresenter"
                                         Content="{TemplateBinding Content}"
@@ -200,13 +238,21 @@
                                         VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
                                         AutomationProperties.AccessibilityView="Raw" />
                                 </Border>
+                                <Border
+                                    x:Name="FocusRing"
+                                    Margin="-2"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{StaticResource AccentBrush}"
+                                    BorderThickness="1.5"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
                             </Grid>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
             </Style>
 
-            <!-- Secondary Minimalist Soft Button (40px, rounded 12px) -->
+            <!-- Secondary Minimalist Soft Button (40px, rounded 12px, zero-flicker focus) -->
             <Style x:Key="SecondarySoftButtonStyle" TargetType="Button">
                 <Setter Property="Background" Value="{StaticResource SubtleSurfaceBrush}" />
                 <Setter Property="Foreground" Value="{StaticResource InkPrimaryBrush}" />
@@ -220,7 +266,7 @@
                 <Setter Property="FontFamily" Value="{StaticResource AppFontRegular}" />
                 <Setter Property="FontSize" Value="13" />
                 <Setter Property="FontWeight" Value="Normal" />
-                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
@@ -246,6 +292,15 @@
                                             </VisualState.Setters>
                                         </VisualState>
                                     </VisualStateGroup>
+                                    <VisualStateGroup x:Name="FocusStates">
+                                        <VisualState x:Name="Unfocused" />
+                                        <VisualState x:Name="PointerFocused" />
+                                        <VisualState x:Name="Focused">
+                                            <VisualState.Setters>
+                                                <Setter Target="FocusRing.Opacity" Value="0.55" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
                                 </VisualStateManager.VisualStateGroups>
                                 <Border
                                     x:Name="Chrome"
@@ -254,9 +309,6 @@
                                     BorderThickness="{TemplateBinding BorderThickness}"
                                     CornerRadius="{TemplateBinding CornerRadius}"
                                     Padding="{TemplateBinding Padding}">
-                                    <Border.BackgroundTransition>
-                                        <BrushTransition Duration="0:0:0.10" />
-                                    </Border.BackgroundTransition>
                                     <ContentPresenter
                                         x:Name="ContentPresenter"
                                         Content="{TemplateBinding Content}"
@@ -269,6 +321,14 @@
                                         VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
                                         AutomationProperties.AccessibilityView="Raw" />
                                 </Border>
+                                <Border
+                                    x:Name="FocusRing"
+                                    Margin="-2"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{StaticResource AccentBrush}"
+                                    BorderThickness="1.5"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
                             </Grid>
                         </ControlTemplate>
                     </Setter.Value>
@@ -518,73 +578,6 @@
                                         <VisualState x:Name="Disabled">
                                             <VisualState.Setters>
                                                 <Setter Target="RootGrid.Opacity" Value="0.45" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                    </VisualStateGroup>
-                                </VisualStateManager.VisualStateGroups>
-                                <Border
-                                    x:Name="Chrome"
-                                    Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="{TemplateBinding CornerRadius}"
-                                    Padding="{TemplateBinding Padding}">
-                                    <Border.BackgroundTransition>
-                                        <BrushTransition Duration="0:0:0.10" />
-                                    </Border.BackgroundTransition>
-                                    <ContentPresenter
-                                        x:Name="ContentPresenter"
-                                        Content="{TemplateBinding Content}"
-                                        ContentTemplate="{TemplateBinding ContentTemplate}"
-                                        ContentTransitions="{TemplateBinding ContentTransitions}"
-                                        Foreground="{TemplateBinding Foreground}"
-                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
-                                        AutomationProperties.AccessibilityView="Raw" />
-                                </Border>
-                            </Grid>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
-            </Style>
-
-            <!-- Compact Favorite Star Icon Button (24x24px, rounded 6px) -->
-            <Style x:Key="FavoriteStarButtonStyle" TargetType="Button">
-                <Setter Property="Background" Value="Transparent" />
-                <Setter Property="BorderBrush" Value="Transparent" />
-                <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="CornerRadius" Value="6" />
-                <Setter Property="Width" Value="24" />
-                <Setter Property="Height" Value="24" />
-                <Setter Property="Padding" Value="0" />
-                <Setter Property="MinWidth" Value="0" />
-                <Setter Property="MinHeight" Value="0" />
-                <Setter Property="HorizontalContentAlignment" Value="Center" />
-                <Setter Property="VerticalContentAlignment" Value="Center" />
-                <Setter Property="VerticalAlignment" Value="Center" />
-                <Setter Property="UseSystemFocusVisuals" Value="True" />
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="Button">
-                            <Grid x:Name="RootGrid">
-                                <VisualStateManager.VisualStateGroups>
-                                    <VisualStateGroup x:Name="CommonStates">
-                                        <VisualState x:Name="Normal" />
-                                        <VisualState x:Name="PointerOver">
-                                            <VisualState.Setters>
-                                                <Setter Target="Chrome.Background" Value="{StaticResource GhostHoverBgBrush}" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                        <VisualState x:Name="Pressed">
-                                            <VisualState.Setters>
-                                                <Setter Target="Chrome.Background" Value="{StaticResource GhostPressedBgBrush}" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                        <VisualState x:Name="Disabled">
-                                            <VisualState.Setters>
-                                                <Setter Target="RootGrid.Opacity" Value="0.40" />
                                             </VisualState.Setters>
                                         </VisualState>
                                     </VisualStateGroup>

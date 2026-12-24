@@ -34,6 +34,7 @@ namespace SteamEdgeHide
         private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOZORDER = 0x0004;
         private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_FRAMECHANGED = 0x0020;
         private const uint SWP_ASYNCWINDOWPOS = 0x4000;
         private const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
         private const int GWL_EXSTYLE = -20;
@@ -41,6 +42,7 @@ namespace SteamEdgeHide
         private const int WS_EX_LAYERED = 0x00080000;
         private const uint LWA_ALPHA = 0x00000002;
         private const uint RDW_INVALIDATE = 0x0001;
+        private const uint RDW_ERASE = 0x0004;
         private const uint RDW_ALLCHILDREN = 0x0080;
         private const uint RDW_FRAME = 0x0400;
 
@@ -639,23 +641,25 @@ namespace SteamEdgeHide
                     {
                         SetWindowLong(hwnd, GWL_EXSTYLE, cleaned);
                     }
-                    if (!forceAsync && !IsHungAppWindow(hwnd))
+                    bool hung = forceAsync || IsHungAppWindow(hwnd);
+                    uint asyncBit = hung ? SWP_ASYNCWINDOWPOS : 0u;
+                    SetWindowPos(
+                        hwnd,
+                        IntPtr.Zero,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | asyncBit);
+                    if (!hung)
                     {
                         // 仅异步标记失效区与框架重绘，严禁 RDW_UPDATENOW 跨进程同步发送 WM_PAINT 阻塞看门狗
-                        RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+                        RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
                     }
                 }
             }
             catch
             {
-            }
-        }
-
-        public static bool RestoreSingleWindow(HiddenWindowRecord rec, bool forceAsync, out string note)
-        {
-            using (var scope = new TaskbarListScope())
-            {
-                return RestoreSingleWindowCore(rec, forceAsync, scope, out note);
             }
         }
 

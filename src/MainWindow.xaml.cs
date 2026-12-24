@@ -145,11 +145,7 @@ public sealed partial class MainWindow : Window
         (_appWindow.Presenter is not OverlappedPresenter presenter ||
          presenter.State != OverlappedPresenterState.Minimized);
 
-    private static readonly SolidColorBrush s_activeBlueBrush = new(Color.FromArgb(255, 37, 99, 235));
-    private static readonly SolidColorBrush s_pureWhiteBrush = new(Color.FromArgb(255, 255, 255, 255));
     private static SolidColorBrush s_textInkBrush => ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
-    private static SolidColorBrush s_softBgBrush => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 244, 244, 245));
-    private static SolidColorBrush s_borderBrush => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 228, 228, 231));
     private static readonly SolidColorBrush s_dotActiveBrush = new(Color.FromArgb(255, 16, 185, 129));
     private static readonly SolidColorBrush s_dotInactiveBrush = new(Color.FromArgb(255, 203, 213, 225));
     private static readonly StringComparer s_zhAlphaComparer =
@@ -732,25 +728,19 @@ public sealed partial class MainWindow : Window
             if (TglAutoStart.IsOn != autoStart) TglAutoStart.IsOn = autoStart;
             if (TglFullscreen.IsOn != cfg.BlockOnFullscreen) TglFullscreen.IsOn = cfg.BlockOnFullscreen;
 
-            var inkSecondary = ThemeManager.GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42));
-            var inkMuted = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112));
-            var inkSubtle = ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170));
-
-            TxtEdgeBookmarkStatus.Text = cfg.Bookmark.DefaultStyle.ShapeStyle == BookmarkShapeStyle.LuminousThread
+            string shapeLabel = cfg.Bookmark.DefaultStyle.ShapeStyle == BookmarkShapeStyle.LuminousThread
                 ? (cfg.Bookmark.LuminousDisplayMode == LuminousDisplayMode.ExpandedList ? "常驻罗列" : "极简光丝")
                 : "紧凑底座";
 
-            bool dblOn = cfg.DesktopDoubleClick.Enabled;
-            TxtDesktopDblStatus.Text = dblOn ? "已开启" : "已关闭";
-            TxtDesktopDblStatus.Foreground = dblOn ? inkSecondary : inkMuted;
+            bool engineRunning = !app.Controller.IsPaused;
+            if (TglEdgeBookmark.IsOn != engineRunning)
+                TglEdgeBookmark.IsOn = engineRunning;
 
-            bool trayEnabled = cfg.TrayDeepHide.Enabled;
-            int trayCount = cfg.TrayDeepHide.ProcessNames.Count;
-            TxtTrayDeepHideStatus.Text = !trayEnabled
-                ? "已关闭"
-                : (trayCount > 0 ? $"隐藏 {trayCount} 个" : "未配置");
-            TxtTrayDeepHideStatus.Foreground = (trayEnabled && trayCount > 0) ? inkSecondary : inkMuted;
-            TxtTrayDeepHideHint.Text = TrayPrivacyDialogs.DescribeHint(cfg);
+            if (TglDesktopDbl.IsOn != cfg.DesktopDoubleClick.Enabled)
+                TglDesktopDbl.IsOn = cfg.DesktopDoubleClick.Enabled;
+
+            if (TglTrayDeepHide.IsOn != cfg.TrayDeepHide.Enabled)
+                TglTrayDeepHide.IsOn = cfg.TrayDeepHide.Enabled;
 
             string bmModeHint = cfg.Bookmark.TriggerMode switch
             {
@@ -758,7 +748,8 @@ public sealed partial class MainWindow : Window
                 BookmarkTriggerMode.HoverClassic => $"传统悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出",
                 _ => "点击直出 · 失焦自动藏回"
             };
-            TxtEdgeBookmarkHint.Text = cfg.Bookmark.IsBookmarkTopmost ? bmModeHint : $"{bmModeHint} · 允许遮挡";
+            string baseBookmarkHint = $"{shapeLabel} · {bmModeHint}";
+            TxtEdgeBookmarkHint.Text = cfg.Bookmark.IsBookmarkTopmost ? baseBookmarkHint : $"{baseBookmarkHint} · 允许遮挡";
 
             var (accR, accG, accB) = ThemeManager.ResolveAccentRgb(cfg.Personalization);
             PersonalizationAccentDot.Background = new SolidColorBrush(Color.FromArgb(255, accR, accG, accB));
@@ -785,18 +776,13 @@ public sealed partial class MainWindow : Window
                 _ => "双击空白处唤出/收起全部"
             };
 
-            var (pr, pg, pb) = PinBorderSettings.ParseRgb(cfg.PinBorder.ColorHex);
-            bool pinOn = cfg.PinBorder.Enabled;
-            PinBorderColorDot.Background = pinOn
-                ? new SolidColorBrush(Color.FromArgb(255, pr, pg, pb))
-                : inkSubtle;
-            TxtPinBorderStatus.Text = pinOn ? $"{cfg.PinBorder.Thickness}px" : "已关闭";
-            TxtPinBorderStatus.Foreground = pinOn ? inkSecondary : inkMuted;
+            if (TglPinBorder.IsOn != cfg.PinBorder.Enabled)
+                TglPinBorder.IsOn = cfg.PinBorder.Enabled;
             TxtPinBorderHint.Text = $"粗细 {cfg.PinBorder.Thickness}px · 圆角 {cfg.PinBorder.CornerRadius}px · {cfg.PinBorder.OpacityPercent}%";
 
             bool nhOn = cfg.NotificationHub.Enabled;
-            TxtNotificationHubStatus.Text = nhOn ? "已开启" : "已关闭";
-            TxtNotificationHubStatus.Foreground = nhOn ? inkSecondary : inkMuted;
+            if (TglNotificationHub.IsOn != nhOn)
+                TglNotificationHub.IsOn = nhOn;
             if (nhOn)
             {
                 string srcLabel = (cfg.NotificationHub.EnableWeChat, cfg.NotificationHub.EnableQQ) switch
@@ -825,8 +811,8 @@ public sealed partial class MainWindow : Window
                 : $"立即呼出 / 收起 ({cfg.Hotkeys.ToggleSlide})";
 
             TxtWorkspaceSubtitle.Text = string.IsNullOrWhiteSpace(cfg.Hotkeys.TogglePinWindow)
-                ? "开启开关即贴边收纳与置顶"
-                : $"开启开关即贴边 · 置顶 {cfg.Hotkeys.TogglePinWindow}";
+                ? "打开右侧开关即可自动贴边收纳，点「配置」可微调边缘与尺寸"
+                : $"打开右侧开关即可自动贴边 · 按 {cfg.Hotkeys.TogglePinWindow} 可快速置顶窗口";
         }
         finally
         {
@@ -1282,12 +1268,14 @@ public sealed partial class MainWindow : Window
         vm.IsRunning = isRunning;
         vm.CanPin = canPinWindow;
         vm.LastIsElevatedBlocked = elevatedBlocked;
-        vm.RowOpacity = isRunning ? 1.0 : 0.65;
+        vm.RowOpacity = isRunning ? 1.0 : 0.78;
         vm.HasRule = rule != null;
         vm.DeleteIconForeground = rule != null
-            ? ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122))
-            : ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170));
-        vm.DeleteTooltip = rule != null ? "删除此软件规则并还原窗口" : "尚未保存贴边规则";
+            ? ThemeManager.GetBrush("DangerTextBrush", Color.FromArgb(255, 220, 38, 38))
+            : ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122));
+        vm.DeleteTooltip = rule != null
+            ? "移除此软件的贴边规则（不会关闭软件，窗口自动还原）"
+            : "此软件还没开启贴边规则，打开右侧开关或点「配置」即可添加";
         vm.IsEdgeEnabled = isEdgeEnabled;
         vm.StatusDotBrush = isActive ? s_dotActiveBrush : s_dotInactiveBrush;
         vm.StatusDotTooltip = dotTip;
@@ -1297,13 +1285,13 @@ public sealed partial class MainWindow : Window
         vm.PinBtnBackground = new SolidColorBrush(Colors.Transparent);
         vm.PinBtnForeground = isPinned
             ? accentBrush
-            : (canPinWindow ? s_textInkBrush : ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170)));
+            : (canPinWindow ? s_textInkBrush : ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122)));
         vm.PinBtnBorder = new SolidColorBrush(Colors.Transparent);
         vm.PinTooltip = !isRunning
-            ? "软件未运行（启动后可置顶）"
+            ? "软件还没启动，打开窗口后才能置顶"
             : (!canPinWindow
-                ? "软件正在后台运行（展开窗口后可置顶）"
-                : (isPinned ? "已钉在最前端，点击取消置顶" : "点击将窗口钉在最前端"));
+                ? "软件在后台运行，先打开主窗口再置顶"
+                : (isPinned ? "已置顶在最前面，点击取消" : "点击让此窗口保持在最前面"));
 
         vm.HideIconBtnBackground = new SolidColorBrush(Colors.Transparent);
         vm.HideIconBtnForeground = anyIconHidden ? accentBrush : s_textInkBrush;
@@ -1312,15 +1300,15 @@ public sealed partial class MainWindow : Window
         vm.EyeClosedVisibility = anyIconHidden ? Visibility.Visible : Visibility.Collapsed;
         vm.HideIconTooltip = (taskHidden, trayHidden) switch
         {
-            (true, true) => "已隐藏：任务栏 + 系统托盘图标（点击一键恢复）",
-            (true, false) => "已隐藏：仅任务栏图标（点击一键隐身/恢复，或在配置中微调）",
-            (false, true) => "已隐藏：仅系统托盘图标（点击一键隐身/恢复，或在配置中微调）",
-            _ => "点击一键隐藏该软件的任务栏与系统托盘图标"
+            (true, true) => "已隐藏任务栏和托盘图标，点击立即恢复显示",
+            (true, false) => "已隐藏任务栏图标，点击切换隐身/恢复",
+            (false, true) => "已隐藏托盘图标，点击切换隐身/恢复",
+            _ => "点击一键隐藏该软件的任务栏与托盘图标"
         };
 
-        vm.DeleteGhostOpacity = rule != null ? 0.72 : 0.35;
-        vm.PinGhostOpacity = isPinned ? 0.96 : 0.65;
-        vm.HideGhostOpacity = anyIconHidden ? 0.96 : 0.65;
+        vm.DeleteGhostOpacity = rule != null ? 0.95 : 0.58;
+        vm.PinGhostOpacity = isPinned ? 1.0 : (canPinWindow ? 0.92 : 0.62);
+        vm.HideGhostOpacity = anyIconHidden ? 1.0 : 0.88;
 
         vm.LastWindowHwnd = winHwnd;
         vm.LastWindowTitle = winTitle;
@@ -1346,6 +1334,36 @@ public sealed partial class MainWindow : Window
     {
         if (_suppressUiEvents) return;
         App.Current.SetFullscreenBlock(TglFullscreen.IsOn);
+    }
+
+    private async void OnTrayDeepHideToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        await App.Current.SetTrayDeepHideAsync(TglTrayDeepHide.IsOn);
+    }
+
+    private void OnEdgeBookmarkToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        App.Current.Controller.SetPaused(!TglEdgeBookmark.IsOn);
+    }
+
+    private void OnDesktopDblToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        App.Current.SetDesktopDoubleClickEnabled(TglDesktopDbl.IsOn);
+    }
+
+    private void OnPinBorderToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        App.Current.SetPinBorderEnabled(TglPinBorder.IsOn);
+    }
+
+    private void OnNotificationHubToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        App.Current.SetNotificationHubEnabled(TglNotificationHub.IsOn);
     }
 
     private async void OnOpenEdgeBookmarkSettingsClick(object sender, RoutedEventArgs e) =>

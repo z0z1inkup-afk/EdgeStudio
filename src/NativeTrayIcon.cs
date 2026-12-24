@@ -27,6 +27,11 @@ public sealed class NativeTrayIcon : IDisposable
     private const uint NIIF_WARNING = 0x00000002;
 
     private const uint WM_NCDESTROY = 0x0082;
+    private const uint WM_DISPLAYCHANGE = 0x007E;
+    private const uint WM_DPICHANGED = 0x02E0;
+    private const int SM_CXSMICON = 49;
+    private const uint BI_BITFIELDS = 3;
+    private const uint LCS_sRGB = 0x73524742;
     private static bool s_classRegistered;
     private static NativeMethods.WndProcDelegate? s_staticDefProc;
     private static IntPtr s_staticDefProcPtr;
@@ -35,6 +40,7 @@ public sealed class NativeTrayIcon : IDisposable
     private readonly uint _wmTaskbarCreated;
     private IntPtr _hwnd;
     private IntPtr _hIcon;
+    private int _iconPixelSize;
     private TrayBadgeState _badgeState = TrayBadgeState.None;
     private bool _isAdded;
     private string _tooltip = "EdgeStudio · 窗口贴边隐藏与置顶";
@@ -86,6 +92,51 @@ public sealed class NativeTrayIcon : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct CIEXYZ
+    {
+        public int ciexyzX;
+        public int ciexyzY;
+        public int ciexyzZ;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CIEXYZTRIPLE
+    {
+        public CIEXYZ ciexyzRed;
+        public CIEXYZ ciexyzGreen;
+        public CIEXYZ ciexyzBlue;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPV5HEADER
+    {
+        public uint bV5Size;
+        public int bV5Width;
+        public int bV5Height;
+        public ushort bV5Planes;
+        public ushort bV5BitCount;
+        public uint bV5Compression;
+        public uint bV5SizeImage;
+        public int bV5XPelsPerMeter;
+        public int bV5YPelsPerMeter;
+        public uint bV5ClrUsed;
+        public uint bV5ClrImportant;
+        public uint bV5RedMask;
+        public uint bV5GreenMask;
+        public uint bV5BlueMask;
+        public uint bV5AlphaMask;
+        public uint bV5CSType;
+        public CIEXYZTRIPLE bV5Endpoints;
+        public uint bV5GammaRed;
+        public uint bV5GammaGreen;
+        public uint bV5GammaBlue;
+        public uint bV5Intent;
+        public uint bV5ProfileData;
+        public uint bV5ProfileSize;
+        public uint bV5Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct ICONINFO
     {
         public bool fIcon;
@@ -104,11 +155,17 @@ public sealed class NativeTrayIcon : IDisposable
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER pbmi, uint usage, out IntPtr ppvBits, IntPtr hSection, uint offset);
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForSystem();
 
     [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes, uint nBitCount, IntPtr lpBits);
+    private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPV5HEADER pbmi, uint usage, out IntPtr ppvBits, IntPtr hSection, uint offset);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes, uint nBitCount, byte[] lpBits);
 
     [DllImport("gdi32.dll")]
     private static extern bool DeleteObject(IntPtr ho);
@@ -150,7 +207,62 @@ public sealed class NativeTrayIcon : IDisposable
                 Marshal.GetFunctionPointerForDelegate(_wndProc));
         }
 
-        _hIcon = CreateMinimalistHighContrastIcon(TrayBadgeState.None);
+        RebuildIcon(force: true);
+    }
+
+    private static int ResolveTrayIconPixelSize()
+    {
+        uint dpi = 0;
+        try
+        {
+            IntPtr shellTray = NativeMethods.FindWindowW("Shell_TrayWnd", null);
+            if (shellTray != IntPtr.Zero)
+            {
+                dpi = NativeMethods.GetDpiForWindow(shellTray);
+            }
+        }
+        catch { }
+
+        if (dpi == 0)
+        {
+            try { dpi = GetDpiForSystem(); }
+            catch { dpi = 96u; }
+        }
+        if (dpi == 0) dpi = 96u;
+
+        int size;
+        try
+        {
+            size = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+        }
+        catch
+        {
+            size = (int)Math.Round(16.0 * dpi / 96.0);
+        }
+        return Math.Clamp(size, 16, 64);
+    }
+
+    private void RebuildIcon(bool force)
+    {
+        int desiredSize = ResolveTrayIconPixelSize();
+        if (!force && _hIcon != IntPtr.Zero && _iconPixelSize == desiredSize)
+            return;
+
+        IntPtr nextIcon = CreateMinimalistHighContrastIcon(_badgeState, desiredSize);
+        if (nextIcon == IntPtr.Zero) return;
+
+        IntPtr prev = _hIcon;
+        _hIcon = nextIcon;
+        _iconPixelSize = desiredSize;
+        if (_isAdded && _hwnd != IntPtr.Zero)
+        {
+            var data = CreateBaseData(NIF_ICON);
+            Shell_NotifyIconW(NIM_MODIFY, ref data);
+        }
+        if (prev != IntPtr.Zero)
+        {
+            DestroyIcon(prev);
+        }
     }
 
     internal bool TryGetIconRect(out NativeMethods.RECT rect)
@@ -171,20 +283,7 @@ public sealed class NativeTrayIcon : IDisposable
     {
         if (_badgeState == state) return;
         _badgeState = state;
-        IntPtr nextIcon = CreateMinimalistHighContrastIcon(state);
-        if (nextIcon == IntPtr.Zero) return;
-
-        IntPtr prev = _hIcon;
-        _hIcon = nextIcon;
-        if (_isAdded && _hwnd != IntPtr.Zero)
-        {
-            var data = CreateBaseData(NIF_ICON);
-            Shell_NotifyIconW(NIM_MODIFY, ref data);
-        }
-        if (prev != IntPtr.Zero)
-        {
-            DestroyIcon(prev);
-        }
+        RebuildIcon(force: true);
     }
 
     public void SetVisible(bool visible)
@@ -270,7 +369,8 @@ public sealed class NativeTrayIcon : IDisposable
         }
         if (_wmTaskbarCreated != 0 && msg == _wmTaskbarCreated)
         {
-            // 资源管理器或 MyDockFinder 重启后重建本软件自身托盘图标（仅在应显示时补注册）
+            // 资源管理器或 MyDockFinder 重启后按当前任务栏 DPI 校验图标尺寸并重建本软件自身托盘图标
+            RebuildIcon(force: false);
             if (_isAdded && _hwnd != IntPtr.Zero)
             {
                 var data = CreateBaseData(NIF_MESSAGE | NIF_ICON | NIF_TIP);
@@ -279,6 +379,10 @@ public sealed class NativeTrayIcon : IDisposable
             TaskbarCreated?.Invoke();
             SystemTrayManager.NotifyTaskbarCreated();
             return IntPtr.Zero;
+        }
+        if (msg is WM_DPICHANGED or WM_DISPLAYCHANGE)
+        {
+            RebuildIcon(force: false);
         }
         if (msg == WM_NCDESTROY)
         {
@@ -296,87 +400,156 @@ public sealed class NativeTrayIcon : IDisposable
     }
 
     /// <summary>
-    /// Procedurally renders a crisp 32x32 ARGB minimalist monochrome icon (#09090B squircle + white dock bar).
+    /// 按任务栏真实像素尺寸（如 100% 缩放 16x16）1:1 像素对齐 + 4x4 超采样绘制高对比度单色托盘图标。
+    /// 使用 BITMAPV5HEADER + Straight (非预乘) BGRA 与显式初始化的 1bpp hbmMask，避免 Win10 任务栏发糊发黑。
     /// </summary>
-    public static IntPtr CreateMinimalistHighContrastIcon(TrayBadgeState badge = TrayBadgeState.None)
+    public static IntPtr CreateMinimalistHighContrastIcon(TrayBadgeState badge = TrayBadgeState.None, int? targetSize = null)
     {
-        const int size = 32;
-        var bih = new BITMAPINFOHEADER
+        int size = Math.Clamp(targetSize ?? ResolveTrayIconPixelSize(), 16, 64);
+        var bvh = new BITMAPV5HEADER
         {
-            biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
-            biWidth = size,
-            biHeight = -size, // top-down DIB
-            biPlanes = 1,
-            biBitCount = 32,
-            biCompression = 0
+            bV5Size = (uint)Marshal.SizeOf<BITMAPV5HEADER>(),
+            bV5Width = size,
+            bV5Height = -size, // top-down DIB
+            bV5Planes = 1,
+            bV5BitCount = 32,
+            bV5Compression = BI_BITFIELDS,
+            bV5RedMask = 0x00FF0000,
+            bV5GreenMask = 0x0000FF00,
+            bV5BlueMask = 0x000000FF,
+            bV5AlphaMask = 0xFF000000,
+            bV5CSType = LCS_sRGB
         };
 
-        IntPtr hbmColor = CreateDIBSection(IntPtr.Zero, ref bih, 0, out IntPtr bits, IntPtr.Zero, 0);
+        IntPtr hbmColor = CreateDIBSection(IntPtr.Zero, ref bvh, 0, out IntPtr bits, IntPtr.Zero, 0);
         if (hbmColor == IntPtr.Zero || bits == IntPtr.Zero)
             return IntPtr.Zero;
 
-        IntPtr hbmMask = CreateBitmap(size, size, 1, 1, IntPtr.Zero);
+        int maskStride = ((size + 15) / 16) * 2;
+        byte[] maskBits = new byte[maskStride * size];
+        IntPtr hbmMask = IntPtr.Zero;
         try
         {
+            // 整数像素对齐几何参数（以 16x16 为基准，高 DPI 等比扩展）
+            float pad = MathF.Max(1f, MathF.Round(size / 16f));
+            float box = size - pad * 2f;
+            float cornerR = Math.Clamp(MathF.Round(box * 0.22f * 2f) * 0.5f, 2.5f, 7f);
+
+            // 右侧白色贴边竖条（Dock Rail），严格对齐整数像素边界
+            float railW = MathF.Max(2f, MathF.Round(size * 2.0f / 16f));
+            float railRightInset = MathF.Max(2f, MathF.Round(size * 2.0f / 16f));
+            float railX = MathF.Round(size - pad - railRightInset - railW);
+            float railTopInset = MathF.Max(3f, MathF.Round(box * 0.215f));
+            float railY = pad + railTopInset;
+            float railH = box - railTopInset * 2f;
+            float railR = MathF.Min(railW * 0.35f, 1.5f);
+
+            // 左侧白色左向箭头 '<'（Chevron），使用精确点到线段距离 SDF
+            float cy = size * 0.5f;
+            float tipX = pad + box * 0.22f;
+            float endX = tipX + box * 0.25f;
+            float halfH = box * 0.24f;
+            float strokeHalf = MathF.Max(0.82f, size * 0.85f / 16f);
+
+            // 右下角状态徽标（深色抠空隔离，避免浅灰白环糊化右下角）
+            float dotR = MathF.Max(2.25f, size * 2.35f / 16f);
+            float cutoutR = dotR + MathF.Max(0.85f, size * 0.9f / 16f);
+            float dotCx = size - pad - dotR * 0.85f;
+            float dotCy = size - pad - dotR * 0.85f;
+            byte dotRCol = badge == TrayBadgeState.AllReadyGreen ? (byte)16 : (byte)245;
+            byte dotGCol = badge == TrayBadgeState.AllReadyGreen ? (byte)185 : (byte)158;
+            byte dotBCol = badge == TrayBadgeState.AllReadyGreen ? (byte)129 : (byte)11;
+
+            const int ss = 4;
+            const float invSamples = 1f / (ss * ss);
             int[] pixels = new int[size * size];
+
             for (int y = 0; y < size; y++)
             {
                 for (int x = 0; x < size; x++)
                 {
-                    float cov = RoundedRectCoverage(x + 0.5f, y + 0.5f, 2f, 2f, 28f, 28f, 7.5f);
-                    if (cov <= 0f) continue;
+                    float sumA = 0f, sumR = 0f, sumG = 0f, sumB = 0f;
 
-                    // Base obsidian ink #111114
-                    byte r = 17, g = 17, b = 20;
-
-                    // Crisp white docked rail on right (x in 21..25.5, y in 7..25)
-                    float railCov = RoundedRectCoverage(x + 0.5f, y + 0.5f, 21f, 7f, 4.5f, 18f, 2f);
-                    // Minimalist chevron pointing left (center at x=12, y=16)
-                    float dy = MathF.Abs((y + 0.5f) - 16f);
-                    float chevronX = 11.2f + dy * 0.85f;
-                    float distChevron = dy <= 5.2f ? MathF.Abs((x + 0.5f) - chevronX) : 99f;
-                    float chevCov = Math.Clamp(1.65f - distChevron, 0f, 1f);
-
-                    float whiteMix = MathF.Max(railCov, chevCov);
-                    r = (byte)Math.Round(r + (255 - r) * whiteMix);
-                    g = (byte)Math.Round(g + (255 - g) * whiteMix);
-                    b = (byte)Math.Round(b + (255 - b) * whiteMix);
-
-                    byte a = (byte)Math.Round(255 * cov);
-                    if (badge != TrayBadgeState.None)
+                    for (int sy = 0; sy < ss; sy++)
                     {
-                        float dx = (x + 0.5f) - 25.5f;
-                        float dyDot = (y + 0.5f) - 25.5f;
-                        float dist = MathF.Sqrt(dx * dx + dyDot * dyDot);
-                        float ringCov = Math.Clamp(6.2f - dist, 0f, 1f);
-                        float dotCov = Math.Clamp(4.6f - dist, 0f, 1f);
-                        if (ringCov > 0f)
+                        float py = y + (sy + 0.5f) / ss;
+                        for (int sx = 0; sx < ss; sx++)
                         {
-                            byte br = badge == TrayBadgeState.AllReadyGreen ? (byte)16 : (byte)245;
-                            byte bg = badge == TrayBadgeState.AllReadyGreen ? (byte)185 : (byte)158;
-                            byte bb = badge == TrayBadgeState.AllReadyGreen ? (byte)129 : (byte)11;
+                            float px = x + (sx + 0.5f) / ss;
 
-                            // 浅色描边环 + 状态圆点
-                            r = (byte)Math.Round(r + (248 - r) * ringCov);
-                            g = (byte)Math.Round(g + (250 - g) * ringCov);
-                            b = (byte)Math.Round(b + (252 - b) * ringCov);
+                            bool inBase = RoundedRectSdf(px, py, pad, pad, box, box, cornerR) <= 0f;
+                            float sA = 0f, sR = 0f, sG = 0f, sB = 0f;
 
-                            r = (byte)Math.Round(r + (br - r) * dotCov);
-                            g = (byte)Math.Round(g + (bg - g) * dotCov);
-                            b = (byte)Math.Round(b + (bb - b) * dotCov);
-                            a = Math.Max(a, (byte)Math.Round(255 * ringCov));
+                            if (inBase)
+                            {
+                                // 深邃底板 #121216
+                                sA = 1f;
+                                sR = 18f / 255f;
+                                sG = 18f / 255f;
+                                sB = 22f / 255f;
+
+                                bool inRail = RoundedRectSdf(px, py, railX, railY, railW, railH, railR) <= 0f;
+                                bool inChev = DistanceToSegment(px, py, tipX, cy, endX, cy - halfH) <= strokeHalf ||
+                                              DistanceToSegment(px, py, tipX, cy, endX, cy + halfH) <= strokeHalf;
+                                if (inRail || inChev)
+                                {
+                                    sR = 1f;
+                                    sG = 1f;
+                                    sB = 1f;
+                                }
+                            }
+
+                            if (badge != TrayBadgeState.None)
+                            {
+                                float dx = px - dotCx;
+                                float dy = py - dotCy;
+                                float distDot = MathF.Sqrt(dx * dx + dy * dy);
+                                if (distDot <= dotR)
+                                {
+                                    sA = 1f;
+                                    sR = dotRCol / 255f;
+                                    sG = dotGCol / 255f;
+                                    sB = dotBCol / 255f;
+                                }
+                                else if (distDot <= cutoutR && inBase)
+                                {
+                                    sA = 1f;
+                                    sR = 18f / 255f;
+                                    sG = 18f / 255f;
+                                    sB = 22f / 255f;
+                                }
+                            }
+
+                            if (sA > 0f)
+                            {
+                                sumA += sA;
+                                sumR += sR * sA;
+                                sumG += sG * sA;
+                                sumB += sB * sA;
+                            }
                         }
                     }
 
-                    // Premultiplied ARGB
-                    byte pr = (byte)(r * a / 255);
-                    byte pg = (byte)(g * a / 255);
-                    byte pb = (byte)(b * a / 255);
-                    pixels[y * size + x] = (a << 24) | (pr << 16) | (pg << 8) | pb;
+                    byte a = (byte)Math.Clamp((int)MathF.Round(sumA * invSamples * 255f), 0, 255);
+                    byte r = 0, g = 0, b = 0;
+                    if (a > 0 && sumA > 0f)
+                    {
+                        // Windows HICON 要求 Straight (非预乘) BGRA
+                        r = (byte)Math.Clamp((int)MathF.Round(sumR / sumA * 255f), 0, 255);
+                        g = (byte)Math.Clamp((int)MathF.Round(sumG / sumA * 255f), 0, 255);
+                        b = (byte)Math.Clamp((int)MathF.Round(sumB / sumA * 255f), 0, 255);
+                    }
+                    else
+                    {
+                        maskBits[y * maskStride + (x >> 3)] |= (byte)(0x80 >> (x & 7));
+                    }
+
+                    pixels[y * size + x] = (a << 24) | (r << 16) | (g << 8) | b;
                 }
             }
 
             Marshal.Copy(pixels, 0, bits, pixels.Length);
+            hbmMask = CreateBitmap(size, size, 1, 1, maskBits);
             var ii = new ICONINFO
             {
                 fIcon = true,
@@ -392,16 +565,38 @@ public sealed class NativeTrayIcon : IDisposable
         }
     }
 
-    private static float RoundedRectCoverage(float px, float py, float rx, float ry, float rw, float rh, float radius)
+    private static float RoundedRectSdf(float px, float py, float rx, float ry, float rw, float rh, float radius)
     {
         float cx = rx + rw * 0.5f;
         float cy = ry + rh * 0.5f;
-        float hx = rw * 0.5f - radius;
-        float hy = rh * 0.5f - radius;
+        float hx = MathF.Max(rw * 0.5f - radius, 0f);
+        float hy = MathF.Max(rh * 0.5f - radius, 0f);
         float dx = MathF.Max(MathF.Abs(px - cx) - hx, 0f);
         float dy = MathF.Max(MathF.Abs(py - cy) - hy, 0f);
-        float dist = MathF.Sqrt(dx * dx + dy * dy) - radius;
-        return Math.Clamp(0.5f - dist, 0f, 1f);
+        return MathF.Sqrt(dx * dx + dy * dy) - radius;
+    }
+
+    private static float DistanceToSegment(float px, float py, float ax, float ay, float bx, float by)
+    {
+        float vx = bx - ax;
+        float vy = by - ay;
+        float wx = px - ax;
+        float wy = py - ay;
+        float c1 = vx * wx + vy * wy;
+        if (c1 <= 0f) return MathF.Sqrt(wx * wx + wy * wy);
+        float c2 = vx * vx + vy * vy;
+        if (c2 <= c1)
+        {
+            float dx = px - bx;
+            float dy = py - by;
+            return MathF.Sqrt(dx * dx + dy * dy);
+        }
+        float t = c1 / c2;
+        float projX = ax + t * vx;
+        float projY = ay + t * vy;
+        float rx = px - projX;
+        float ry = py - projY;
+        return MathF.Sqrt(rx * rx + ry * ry);
     }
 
     public void Dispose()

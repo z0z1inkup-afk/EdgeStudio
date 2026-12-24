@@ -24,7 +24,6 @@ public static class OnboardingDialog
     private static SolidColorBrush s_hoverCardBg => ThemeManager.GetBrush("HoverSurfaceBrush", Color.FromArgb(255, 240, 243, 247));
     private static SolidColorBrush s_hairline => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
     private static SolidColorBrush s_accent => ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
-    private static SolidColorBrush s_onAccent => ThemeManager.GetBrush("OnAccentBrush", Color.FromArgb(255, 255, 255, 255));
     private static SolidColorBrush s_tonalBg => ThemeManager.GetBrush("TonalBgBrush", Color.FromArgb(24, 37, 99, 235));
 
     private static SolidColorBrush s_alertBg => ThemeManager.GetBrush("DangerSurfaceBrush", Color.FromArgb(255, 254, 242, 242));
@@ -59,10 +58,11 @@ public static class OnboardingDialog
 
         if (res["PrimaryInkButtonStyle"] is Style priStyle)
             dlg.PrimaryButtonStyle = priStyle;
-        if (res["SubtleGhostButtonStyle"] is Style subStyle)
-            dlg.SecondaryButtonStyle = subStyle;
         if (res["SecondarySoftButtonStyle"] is Style secStyle)
+        {
+            dlg.SecondaryButtonStyle = secStyle;
             dlg.CloseButtonStyle = secStyle;
+        }
 
         var outerGrid = new Grid
         {
@@ -229,9 +229,9 @@ public static class OnboardingDialog
         stepsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         stepsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var step1 = CreateStepCard(font, "01", "开启贴边开关", "在主界面右侧找到软件并打开开关，或把鼠标移到目标窗口上按 Ctrl+Alt+B 绑定。");
-        var step2 = CreateStepCard(font, "02", "拖到屏幕边缘", "把窗口拖向屏幕左 / 右 / 上 / 底任意边缘松手，窗口自动隐身并化为边缘书签。");
-        var step3 = CreateStepCard(font, "03", "随点随用藏回", "点击边缘书签（或按 Alt+S）立刻滑出，点其他空白区域后自动藏回边缘。");
+        var step1 = CreateStepCard(font, "01", "打开开关", "在主界面右侧找到软件并开启开关，或鼠标指向窗口按 Ctrl+Alt+B。");
+        var step2 = CreateStepCard(font, "02", "拖到边缘", "把窗口拖向屏幕任意边缘松手，它会自动藏起来变成小书签。");
+        var step3 = CreateStepCard(font, "03", "随点随用", "点击书签（或按 Alt+S）呼出窗口，点其他地方自动收起。");
         Grid.SetColumn(step1, 0);
         Grid.SetColumn(step2, 1);
         Grid.SetColumn(step3, 2);
@@ -262,23 +262,23 @@ public static class OnboardingDialog
         var f1 = CreateFeatureItem(
             font,
             "\uE8AB",
-            "边缘书签与自由操控",
-            "支持「紧凑底座」与「极简光丝」双形态；Ctrl+左键 拖动书签自由换边，Shift+左键 调整底座内顺序，滚轮快速切换窗口，中键或右键可临时钉住对照。");
+            "边缘书签",
+            "Ctrl+左键 拖动换边，Shift+左键 调整顺序，滚轮切换窗口，中键或右键可临时钉住。");
         var f2 = CreateFeatureItem(
             font,
             "\uE890",
-            "托盘隐身与二级收纳盒",
-            "在「隐藏系统托盘」勾选软件即可将其从右下角彻底隐身；单击 EdgeStudio 托盘图标展开二级收纳盒（左键唤窗、右键原版菜单），双击打开主界面，支持密码/九宫格锁。");
+            "托盘隐身收纳",
+            "勾选「隐藏系统托盘」后可将图标收到二级收纳盒；单击本软件托盘展开，双击打开主界面。");
         var f3 = CreateFeatureItem(
             font,
             "\uE718",
-            "窗口置顶与防丢失守护",
-            "点击列表图钉或按 Ctrl+Alt+T 将任意窗口稳固置顶并叠加高亮描边；全屏游戏或视频时自动全部隐藏；内置四层防丢失看门狗，异常退出也能自动还原全部窗口与托盘。");
+            "置顶与防丢失",
+            "点击图钉或按 Ctrl+Alt+T 置顶窗口并高亮描边；全屏自动隐藏，异常退出自动还原全部窗口。");
         var f4 = CreateFeatureItem(
             font,
             "\uE765",
-            "常用快捷键速查",
-            "Alt+S 呼出/收起贴边窗口 · Ctrl+Alt+E 显隐主界面与本软件托盘 · Ctrl+Alt+B 绑定指针窗口 · Ctrl+Alt+T 置顶指针窗口（均可在「快捷键设置」自由修改）。");
+            "常用快捷键",
+            "Alt+S 呼出/收起 · Ctrl+Alt+E 显隐主界面 · Ctrl+Alt+B 绑定窗口 · Ctrl+Alt+T 置顶窗口。");
 
         Grid.SetRow(f1, 0);
         Grid.SetColumn(f1, 0);
@@ -442,7 +442,7 @@ public static class OnboardingDialog
             VerticalScrollMode = ScrollMode.Enabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Disabled,
-            Padding = new Thickness(0, 0, 12, 0),
+            Padding = new Thickness(0, 0, SettingsUiKit.DialogScrollRightPadding, 0),
             Content = bodyStack
         };
         Grid.SetRow(bodyScroll, 1);
@@ -478,6 +478,7 @@ public static class OnboardingDialog
                     dlg.PrimaryButtonText = "已知晓，之后不再显示";
                     dlg.CloseButtonText = "仅本次关闭";
                     dlg.IsPrimaryButtonEnabled = true;
+                    ThemeManager.RefreshDialogButtonsTheme(dlg);
                 }
             };
 

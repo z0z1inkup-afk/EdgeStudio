@@ -46,6 +46,7 @@ internal static class NativeMethods
     public const int WS_MINIMIZEBOX = 0x00020000;
     public const int WS_MAXIMIZEBOX = 0x00010000;
     public const int WS_MAXIMIZE = 0x01000000;
+    public const int WS_DISABLED = 0x08000000;
     public const uint WS_POPUP = 0x80000000;
     public const int WS_EX_TOPMOST = 0x00000008;
     public const int WS_EX_TRANSPARENT = 0x00000020;
@@ -78,7 +79,6 @@ internal static class NativeMethods
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     public const uint GA_ROOT = 2;
 
-    public const uint WM_DESTROY = 0x0002;
     public const uint WM_CLOSE = 0x0010;
     public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_MOUSEACTIVATE = 0x0021;
@@ -89,18 +89,13 @@ internal static class NativeMethods
     public const int GCLP_HICONSM = -34;
     public const uint IMAGE_ICON = 1;
     public const uint LR_LOADFROMFILE = 0x00000010;
-    public const uint LR_DEFAULTSIZE = 0x00000040;
-    public const uint WM_COMMAND = 0x0111;
     public const uint WM_HOTKEY = 0x0312;
-    public const uint WM_USER = 0x0400;
     public const uint WM_APP = 0x8000;
     public const uint WM_MOUSEMOVE = 0x0200;
     public const uint WM_LBUTTONDOWN = 0x0201;
     public const uint WM_LBUTTONUP = 0x0202;
     public const uint WM_LBUTTONDBLCLK = 0x0203;
-    public const uint WM_RBUTTONDOWN = 0x0204;
     public const uint WM_RBUTTONUP = 0x0205;
-    public const uint WM_MBUTTONDOWN = 0x0207;
     public const uint WM_MBUTTONUP = 0x0208;
     public const uint WM_MOUSEWHEEL = 0x020A;
     public const uint WM_XBUTTONDOWN = 0x020B;
@@ -119,8 +114,8 @@ internal static class NativeMethods
     public const uint EVENT_OBJECT_FOCUS = 0x8005;
     public const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
     public const uint RDW_INVALIDATE = 0x0001;
+    public const uint RDW_ERASE = 0x0004;
     public const uint RDW_ALLCHILDREN = 0x0080;
-    public const uint RDW_UPDATENOW = 0x0100;
     public const uint RDW_FRAME = 0x0400;
     public const int SM_XVIRTUALSCREEN = 76;
     public const int SM_YVIRTUALSCREEN = 77;
@@ -132,17 +127,10 @@ internal static class NativeMethods
     public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
     public const uint NIN_SELECT = 0x0400;
-    public const uint NIN_KEYSELECT = 0x0401;
     public const uint INPUT_MOUSE = 0;
     public const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
     public const uint MOUSEEVENTF_RIGHTUP = 0x0010;
 
-    public const uint MF_STRING = 0x00000000;
-    public const uint MF_CHECKED = 0x00000008;
-    public const uint MF_SEPARATOR = 0x00000800;
-    public const uint TPM_RIGHTBUTTON = 0x0002;
-    public const uint TPM_NONOTIFY = 0x0080;
-    public const uint TPM_RETURNCMD = 0x0100;
     public const uint WM_QUERYENDSESSION = 0x0011;
     public const uint WM_ENDSESSION = 0x0016;
     public const uint WM_SIZE = 0x0005;
@@ -161,10 +149,7 @@ internal static class NativeMethods
     public const uint WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
-    public const int DWMWCP_DEFAULT = 0;
-    public const int DWMWCP_DONOTROUND = 1;
     public const int DWMWCP_ROUND = 2;
-    public const int DWMWCP_ROUNDSMALL = 3;
     public const uint TME_LEAVE = 0x00000002;
     public const int IDC_HAND = 32649;
     public const int IDC_ARROW = 32512;
@@ -691,18 +676,6 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     public static extern bool ReleaseCapture();
 
-    [DllImport("user32.dll")]
-    public static extern IntPtr CreatePopupMenu();
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern bool AppendMenuW(IntPtr hMenu, uint uFlags, UIntPtr uIDNewItem, string lpNewItem);
-
-    [DllImport("user32.dll")]
-    public static extern bool DestroyMenu(IntPtr hMenu);
-
-    [DllImport("user32.dll")]
-    public static extern uint TrackPopupMenuEx(IntPtr hMenu, uint uFlags, int x, int y, IntPtr hwnd, IntPtr lptpm);
-
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern IntPtr SendMessageTimeoutW(
         IntPtr hWnd,
@@ -807,9 +780,6 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern IntPtr LoadCursorW(IntPtr hInstance, IntPtr lpCursorName);
-
-    [DllImport("user32.dll")]
-    public static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
 
     [DllImport("user32.dll")]
     public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
@@ -1424,32 +1394,6 @@ internal static class NativeMethods
         }
 
         return hitCls is "SHELLDLL_DefView" or "Progman" or "WorkerW";
-    }
-
-    public static HashSet<string> GetRunningWindowProcessNames()
-    {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var visitedPids = new HashSet<uint>();
-        uint selfPid = (uint)Environment.ProcessId;
-
-        EnumWindows((hWnd, _) =>
-        {
-            if (!IsWindowVisible(hWnd))
-                return true;
-
-            GetWindowThreadProcessId(hWnd, out uint pid);
-            if (pid == 0 || pid == selfPid || !visitedPids.Add(pid))
-                return true;
-
-            string? name = GetProcessExeName(pid);
-            if (!string.IsNullOrWhiteSpace(name))
-            {
-                names.Add(name);
-            }
-            return true;
-        }, IntPtr.Zero);
-
-        return names;
     }
 
     public readonly record struct WindowResizabilityProbe(

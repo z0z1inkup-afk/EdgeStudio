@@ -2,7 +2,6 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
@@ -19,8 +18,7 @@ namespace SteamEdgeHide.UIEffects;
 /// Material Design 3 底层视觉基础设施（100% 兼容 Windows 10 19045+）：
 /// 1. 三次贝塞尔超椭圆连续圆角（Squircle，平滑系数 0.6）；
 /// 2. 基于 Shape.GetAlphaMask() 与双层 DropShadow 的 MD3 弥散阴影；
-/// 3. SpringVector3NaturalMotionAnimation 弹簧物理微交互；
-/// 4. 统一 Hero Preview 点阵画布与模块化卡片构造器。
+/// 3. SpringVector3NaturalMotionAnimation 弹簧物理微交互。
 /// </summary>
 public static class Md3SurfaceHelper
 {
@@ -50,20 +48,6 @@ public static class Md3SurfaceHelper
     }
 
     private static readonly ConditionalWeakTable<FrameworkElement, SurfaceState> s_surfaceStates = new();
-
-    private static FontFamily ResolveAppFont(bool medium)
-    {
-        var res = Application.Current?.Resources;
-        if (res != null)
-        {
-            string primaryKey = medium ? "AppFontMedium" : "AppFontRegular";
-            if (res.TryGetValue(primaryKey, out object? primaryObj) && primaryObj is FontFamily primaryFont)
-                return primaryFont;
-            if (res.TryGetValue("EditorialFontFamily", out object? legacyObj) && legacyObj is FontFamily legacyFont)
-                return legacyFont;
-        }
-        return new FontFamily("Microsoft YaHei UI");
-    }
 
     /// <summary>
     /// 生成基于三次贝塞尔曲线的超椭圆连续圆角几何路径（Squircle）。
@@ -205,33 +189,6 @@ public static class Md3SurfaceHelper
 
         geo.Figures.Add(fig);
         return geo;
-    }
-
-    /// <summary>
-    /// 创建带 MD3 双层弥散阴影与连续圆角的独立表面卡片（无硬边框）。
-    /// </summary>
-    public static Grid CreateSurfaceCard(
-        UIElement child,
-        double cornerRadius = 20,
-        Thickness? padding = null,
-        Brush? fillBrush = null,
-        bool enableHoverElevation = false,
-        bool enableSpring = false)
-    {
-        var outer = new Grid();
-        var contentWrap = new Grid { Padding = padding ?? new Thickness(20, 18, 20, 18) };
-        contentWrap.Children.Add(child);
-        outer.Children.Add(contentWrap);
-
-        AttachToGrid(
-            outer,
-            cornerRadius: cornerRadius,
-            fillBrush: fillBrush,
-            enableHoverElevation: enableHoverElevation,
-            enableSpring: enableSpring,
-            clipTarget: contentWrap);
-
-        return outer;
     }
 
     /// <summary>
@@ -555,167 +512,5 @@ public static class Md3SurfaceHelper
             target,
             hoverScale: 1.0f,
             pressScale: resolvedPressScale);
-    }
-
-    /// <summary>
-    /// 创建带微弱点阵纹理与连续圆角柔光底色的 Hero Preview 置顶画布。
-    /// </summary>
-    public static Grid CreateHeroPreviewCanvas(
-        UIElement previewContent,
-        IReadOnlyList<FrameworkElement>? metaPills = null,
-        double cornerRadius = 18,
-        Thickness? padding = null)
-    {
-        var innerStack = new StackPanel { Spacing = 12 };
-        innerStack.Children.Add(previewContent);
-
-        if (metaPills is { Count: > 0 })
-        {
-            var pillsRow = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-            foreach (var pill in metaPills)
-            {
-                pillsRow.Children.Add(pill);
-            }
-            innerStack.Children.Add(pillsRow);
-        }
-
-        var dotCanvas = new Canvas { IsHitTestVisible = false };
-        var contentHost = new Grid { Padding = padding ?? new Thickness(20, 18, 20, 16) };
-        contentHost.Children.Add(innerStack);
-
-        var canvasLayer = new Grid();
-        canvasLayer.Children.Add(dotCanvas);
-        canvasLayer.Children.Add(contentHost);
-
-        double lastDotW = -1;
-        double lastDotH = -1;
-        ElementTheme lastTheme = ElementTheme.Default;
-
-        void RenderDots(bool force = false)
-        {
-            double w = canvasLayer.ActualWidth;
-            double h = canvasLayer.ActualHeight;
-            if (w <= 8 || h <= 8) return;
-
-            var curTheme = canvasLayer.ActualTheme;
-            if (!force &&
-                Math.Abs(w - lastDotW) < 1.0 &&
-                Math.Abs(h - lastDotH) < 1.0 &&
-                curTheme == lastTheme)
-            {
-                return;
-            }
-
-            lastDotW = w;
-            lastDotH = h;
-            lastTheme = curTheme;
-
-            dotCanvas.Children.Clear();
-            var dotBrush = ThemeManager.GetBrush("DotPatternBrush", Color.FromArgb(26, 17, 20, 18));
-            const double step = 16.0;
-            for (double y = 10; y < h - 6; y += step)
-            {
-                for (double x = 10; x < w - 6; x += step)
-                {
-                    var dot = new Ellipse
-                    {
-                        Width = 2,
-                        Height = 2,
-                        Fill = dotBrush
-                    };
-                    Canvas.SetLeft(dot, x);
-                    Canvas.SetTop(dot, y);
-                    dotCanvas.Children.Add(dot);
-                }
-            }
-        }
-
-        void OnSizeChanged(object s, SizeChangedEventArgs e) => RenderDots();
-        void OnThemeChanged(FrameworkElement s, object a) => RenderDots(force: true);
-        void OnUnloaded(object s, RoutedEventArgs e)
-        {
-            canvasLayer.SizeChanged -= OnSizeChanged;
-            canvasLayer.ActualThemeChanged -= OnThemeChanged;
-            canvasLayer.Unloaded -= OnUnloaded;
-        }
-
-        canvasLayer.SizeChanged += OnSizeChanged;
-        canvasLayer.ActualThemeChanged += OnThemeChanged;
-        canvasLayer.Unloaded += OnUnloaded;
-
-        var outer = new Grid();
-        outer.Children.Add(canvasLayer);
-
-        AttachToGrid(
-            outer,
-            cornerRadius: cornerRadius,
-            fillBrush: ThemeManager.GetBrush("HeroCanvasBgBrush", Color.FromArgb(255, 244, 247, 242)),
-            enableHoverElevation: false,
-            enableSpring: false,
-            clipTarget: canvasLayer);
-
-        return outer;
-    }
-
-    /// <summary>
-    /// 创建极简半透明参数胶囊角标（最多放 2~3 个在 Hero Preview 底部）。
-    /// </summary>
-    public static Border CreateMetaPill(string initialText, out TextBlock textBlock)
-    {
-        var font = ResolveAppFont(medium: false);
-        textBlock = new TextBlock
-        {
-            Text = initialText,
-            FontFamily = font,
-            Language = "zh-CN",
-            FontSize = 11,
-            Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122)),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-
-        return new Border
-        {
-            Background = ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(230, 255, 255, 255)),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(10, 4, 10, 4),
-            Opacity = 0.88,
-            Child = textBlock
-        };
-    }
-
-    /// <summary>
-    /// 创建弹窗内语义分组的独立连续圆角模块卡片。
-    /// </summary>
-    public static Grid CreateSectionModule(string sectionTitle, UIElement body, double cornerRadius = 16)
-    {
-        var font = ResolveAppFont(medium: true);
-
-        var stack = new StackPanel { Spacing = 12 };
-        if (!string.IsNullOrWhiteSpace(sectionTitle))
-        {
-            stack.Children.Add(new TextBlock
-            {
-                Text = sectionTitle,
-                FontFamily = font,
-                Language = "zh-CN",
-                FontSize = 13,
-                FontWeight = FontWeights.Normal,
-                Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11))
-            });
-        }
-        stack.Children.Add(body);
-
-        return CreateSurfaceCard(
-            stack,
-            cornerRadius: cornerRadius,
-            padding: new Thickness(18, 16, 18, 16),
-            fillBrush: ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 242, 245, 240)),
-            enableHoverElevation: false,
-            enableSpring: false);
     }
 }

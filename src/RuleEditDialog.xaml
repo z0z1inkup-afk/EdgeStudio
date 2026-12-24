@@ -11,6 +11,7 @@
     CloseButtonText="取消"
     DefaultButton="Primary"
     PrimaryButtonStyle="{StaticResource PrimaryInkButtonStyle}"
+    SecondaryButtonStyle="{StaticResource SecondarySoftButtonStyle}"
     CloseButtonStyle="{StaticResource SecondarySoftButtonStyle}"
     PrimaryButtonClick="OnPrimarySaveClick"
     Language="zh-CN">
@@ -70,7 +71,7 @@
                 MaxHeight="456"
                 VerticalScrollBarVisibility="Auto"
                 HorizontalScrollBarVisibility="Disabled"
-                Padding="0,0,6,0">
+                Padding="0,0,18,0">
             <StackPanel Spacing="12" Padding="0,0,2,4">
                 <!-- Card 1: 基础信息与贴边 -->
                 <Border
@@ -316,7 +317,7 @@
                 MaxHeight="456"
                 VerticalScrollBarVisibility="Auto"
                 HorizontalScrollBarVisibility="Disabled"
-                Padding="0,0,6,0"
+                Padding="0,0,18,0"
                 Visibility="Collapsed">
                 <StackPanel x:Name="TabBookmark" Spacing="8" Padding="0,0,2,4">
                     <Border

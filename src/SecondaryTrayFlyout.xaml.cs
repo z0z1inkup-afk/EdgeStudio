@@ -213,12 +213,24 @@ public sealed partial class SecondaryTrayFlyout : Window
         }
         else
         {
-            bg = state.IsPressed
-                ? ThemeManager.GetBrush("SecondaryTraySlotPressedBgBrush", Color.FromArgb(0x1E, 15, 23, 42))
-                : (state.IsHovered
-                    ? ThemeManager.GetBrush("SecondaryTraySlotHoverBgBrush", Color.FromArgb(0x12, 15, 23, 42))
-                    : s_transparentBrush);
-            border = s_transparentBrush;
+            if (state.IsReleaseToggle)
+            {
+                bg = state.IsPressed
+                    ? ThemeManager.GetBrush("SecondaryTraySlotPressedBgBrush", Color.FromArgb(0x1E, 15, 23, 42))
+                    : (state.IsHovered
+                        ? ThemeManager.GetBrush("SecondaryTraySlotHoverBgBrush", Color.FromArgb(0x12, 15, 23, 42))
+                        : ThemeManager.GetBrush("SecondaryTrayBadgeBgBrush", Color.FromArgb(0x14, 15, 23, 42)));
+                border = ThemeManager.GetBrush("SecondaryTrayFooterBorderBrush", Color.FromArgb(0x14, 15, 23, 42));
+            }
+            else
+            {
+                bg = state.IsPressed
+                    ? ThemeManager.GetBrush("SecondaryTraySlotPressedBgBrush", Color.FromArgb(0x1E, 15, 23, 42))
+                    : (state.IsHovered
+                        ? ThemeManager.GetBrush("SecondaryTraySlotHoverBgBrush", Color.FromArgb(0x12, 15, 23, 42))
+                        : s_transparentBrush);
+                border = s_transparentBrush;
+            }
             fg = state.IsHovered || state.IsPressed
                 ? ThemeManager.GetBrush("SecondaryTrayTextHoverBrush", Color.FromArgb(255, 15, 23, 42))
                 : ThemeManager.GetBrush("SecondaryTrayTextSecondaryBrush", Color.FromArgb(255, 71, 85, 105));
@@ -393,13 +405,16 @@ public sealed partial class SecondaryTrayFlyout : Window
 
         bool released = SystemTrayManager.IsTemporaryReleaseAllActive;
         TxtReleaseAll.Text = released ? "一键收回" : "临时全放";
+        ToolTipService.SetToolTip(BtnReleaseAll, released
+            ? "将刚才临时放出的图标重新收回到此处"
+            : "临时把所有已收纳图标放回 Windows 系统托盘，方便查看");
         IconReleasePath.Visibility = released ? Visibility.Collapsed : Visibility.Visible;
         IconReclaimPath.Visibility = released ? Visibility.Visible : Visibility.Collapsed;
         BtnReleaseAll.IsEnabled = items.Any(i => i.IsRunning);
         RefreshAllGhostButtonsVisual();
 
         int cols = items.Count > 12 ? 5 : 4;
-        _currentDipWidth = cols == 5 ? 276 : (missingCount > 0 ? 272 : 264);
+        _currentDipWidth = cols == 5 ? 284 : (missingCount > 0 ? 276 : 268);
         RootBorder.Width = _currentDipWidth;
 
         string signature = BuildIconGridSignature(items, cols);
@@ -474,15 +489,18 @@ public sealed partial class SecondaryTrayFlyout : Window
 
     private InteractiveBorder BuildIconSlot(SecondaryTrayItem item)
     {
+        var slotIdleBg = ThemeManager.GetBrush("SecondaryTrayBadgeBgBrush", Color.FromArgb(0x0E, 15, 23, 42));
+        var slotIdleBorder = ThemeManager.GetBrush("SecondaryTrayFooterBorderBrush", Color.FromArgb(0x14, 15, 23, 42));
+
         var card = new InteractiveBorder
         {
             Width = 36,
             Height = 36,
-            CornerRadius = new CornerRadius(8),
-            Background = s_transparentBrush,
+            CornerRadius = new CornerRadius(9),
+            Background = slotIdleBg,
             BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(100) },
             BorderThickness = new Thickness(1),
-            BorderBrush = s_transparentBrush
+            BorderBrush = slotIdleBorder
         };
 
         var root = new Grid { Width = 34, Height = 34, IsHitTestVisible = false };
@@ -588,8 +606,8 @@ public sealed partial class SecondaryTrayFlyout : Window
         card.PointerExited += (_, _) =>
         {
             hovered = false;
-            card.Background = s_transparentBrush;
-            card.BorderBrush = s_transparentBrush;
+            card.Background = slotIdleBg;
+            card.BorderBrush = slotIdleBorder;
             if (!item.IsRunning)
             {
                 iconVisual.Opacity = 0.42;
@@ -604,15 +622,15 @@ public sealed partial class SecondaryTrayFlyout : Window
             }
             else
             {
-                card.Background = s_transparentBrush;
-                card.BorderBrush = s_transparentBrush;
+                card.Background = slotIdleBg;
+                card.BorderBrush = slotIdleBorder;
             }
         };
         card.PointerCanceled += (_, _) =>
         {
             hovered = false;
-            card.Background = s_transparentBrush;
-            card.BorderBrush = s_transparentBrush;
+            card.Background = slotIdleBg;
+            card.BorderBrush = slotIdleBorder;
             if (!item.IsRunning)
             {
                 iconVisual.Opacity = 0.42;
@@ -627,8 +645,8 @@ public sealed partial class SecondaryTrayFlyout : Window
             }
             else
             {
-                card.Background = s_transparentBrush;
-                card.BorderBrush = s_transparentBrush;
+                card.Background = slotIdleBg;
+                card.BorderBrush = slotIdleBorder;
             }
         };
         card.PointerPressed += (_, e) =>

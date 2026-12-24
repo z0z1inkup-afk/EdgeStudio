@@ -120,6 +120,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
         public bool TotalUnreadGateConfirmed { get; set; }
         public bool BaselineInitialized { get; set; }
         public bool WasForeground { get; set; }
+        public long LastForegroundTick { get; set; }
         public int ConsecutiveFailureCount { get; set; }
         public int ResetVersionField;
         public object ThreadStartLock { get; } = new();
@@ -156,6 +157,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
             TotalUnreadGateConfirmed = false;
             BaselineInitialized = false;
             WasForeground = false;
+            LastForegroundTick = 0;
             ConsecutiveFailureCount = 0;
             BaselineSnapshots.Clear();
             LastNotifiedSnapshots.Clear();
@@ -421,7 +423,18 @@ internal sealed class MessageNotificationWatcher : IDisposable
         if (target.Value.Hwnd == fgHwnd || (fgPid != 0 && fgPid == target.Value.Pid))
         {
             ctx.WasForeground = true;
+            ctx.LastForegroundTick = Environment.TickCount64;
             return true;
+        }
+
+        if (ctx.LastForegroundTick > 0 && Environment.TickCount64 - ctx.LastForegroundTick < 700)
+        {
+            return true;
+        }
+
+        if (NativeMethods.IsHungAppWindow(target.Value.Hwnd))
+        {
+            return false;
         }
 
         bool returnedFromForeground = ctx.WasForeground;

@@ -18,16 +18,8 @@ public static class SettingsUiKit
     public const double DialogCornerRadius = 16.0;
     public const double CardCornerRadius = 12.0;
     public const double ControlCornerRadius = 8.0;
-
-    public const double SpaceXs = 4.0;
-    public const double SpaceSm = 6.0;
-    public const double SpaceMd = 8.0;
-    public const double SpaceLg = 12.0;
-    public const double SpaceXl = 16.0;
-
-    public const double ControlHeightCompact = 28.0;
-    public const double ControlHeightDefault = 32.0;
-    public const double ControlHeightAction = 36.0;
+    /// <summary>弹窗滚动容器右侧统一安全边距，防止滚动条展开压到内容或开关。</summary>
+    public const double DialogScrollRightPadding = 18.0;
 
     public const double TitleFontSize = 18.0;
     public const double GroupTitleFontSize = 14.0;
@@ -68,6 +60,7 @@ public static class SettingsUiKit
         dlg.FontFamily = FontRegular;
         dlg.Language = "zh-CN";
         dlg.Resources["ContentDialogPadding"] = new Thickness(20, 16, 20, 12);
+        dlg.Resources["ContentDialogButtonCornerRadius"] = new CornerRadius(ControlCornerRadius);
 
         void ApplyViewportBounds(XamlRoot? root)
         {

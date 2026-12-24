@@ -205,6 +205,20 @@ public sealed class EdgeHideController : IDisposable
     internal event Action<MediaHoverTickInfo>? MediaHoverTick;
     internal event Action? MediaFlyoutDismissRequested;
 
+    private Func<string, bool>? _hasActiveMediaSessionForProcess;
+    public Func<string, bool>? HasActiveMediaSessionForProcess
+    {
+        get => _hasActiveMediaSessionForProcess;
+        set
+        {
+            _hasActiveMediaSessionForProcess = value;
+            _bookmarkManager.ShouldSuppressHiddenMediaBubble = value;
+        }
+    }
+
+    public void SetActiveMediaFlyoutTarget(IntPtr targetHwnd) =>
+        _bookmarkManager.SetActiveMediaFlyoutTarget(targetHwnd);
+
     public EdgeHideController(AppConfig config, DispatcherQueue dispatcherQueue, Action persistConfigCallback)
     {
         _config = config;
@@ -280,20 +294,6 @@ public sealed class EdgeHideController : IDisposable
 
     private BindTargetRule? GetRuleForSession(DockedSession s) =>
         _config.Targets.FirstOrDefault(r => r.Id == s.RuleId && r.Enabled);
-
-    public HashSet<string> GetActiveSessionProcessNames()
-    {
-        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (hwnd, s) in _sessions)
-        {
-            if ((IsHwndOwnedBySession(hwnd, s) || s.SlotState == BookmarkSlotState.TrayResident) &&
-                !string.IsNullOrWhiteSpace(s.ProcessName))
-            {
-                set.Add(s.ProcessName);
-            }
-        }
-        return set;
-    }
 
     private IntPtr AllocateVirtualKey() => new IntPtr(_nextVirtualSessionId--);
 
@@ -788,29 +788,6 @@ public sealed class EdgeHideController : IDisposable
         string title = NativeMethods.GetWindowTitle(hWnd);
         var candidate = new DesktopWindowCandidate(hWnd, pid, procName, null, cls, title, rect.Width, rect.Height);
         BindAndHideWindowImmediately(candidate);
-        return true;
-    }
-
-    public bool ToggleWindowBindAndHide(DesktopWindowCandidate win)
-    {
-        var activeMatches = _config.Targets
-            .Where(r => r.Enabled && r.MatchesWindow(win.ProcessName, win.ClassName, win.Title, win.Width))
-            .ToList();
-
-        if (activeMatches.Count > 0)
-        {
-            foreach (var r in activeMatches)
-            {
-                r.Enabled = false;
-            }
-            _persistConfigCallback();
-            RefreshManagedProcessNameCache();
-            ReconcileSessionsWithRules();
-            StateChanged?.Invoke();
-            return false;
-        }
-
-        BindAndHideWindowImmediately(win);
         return true;
     }
 
@@ -1368,44 +1345,41 @@ public sealed class EdgeHideController : IDisposable
         try { NativeMethods.RestoreHiddenSystemTaskbars(); }
         catch { }
 
+        MediaFlyoutDismissRequested?.Invoke();
+        DemoteAllPromotedPopups();
         _bookmarkManager.DestroyAll();
         RestoreAllStandaloneTaskbarIcons();
 
         foreach (var s in _sessions.Values.ToList())
         {
-            if (s.Edge != DockEdge.None || s.IsHiddenByEdgeStudio || s.IsHiddenForFullscreen || s.IsTaskbarTabHidden ||
-                s.SlotState is BookmarkSlotState.Minimized or BookmarkSlotState.TrayResident)
+            if (IsHwndOwnedBySession(s.Hwnd, s))
             {
-                if (IsHwndOwnedBySession(s.Hwnd, s))
-                {
-                    RestoreTransparentUiaHide(s);
-                    if (NativeMethods.IsIconic(s.Hwnd))
-                        NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_RESTORE);
-                    if (!NativeMethods.IsWindowVisible(s.Hwnd))
-                        NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
-                }
-                else
-                {
-                    s.IsTransparentUiaHidden = false;
-                    s.HasSavedPreHideExStyle = false;
-                    s.SavedPreHideExStyle = 0;
-                    s.OriginalHadTransparentStyle = false;
-                }
-                s.IsOffscreenKeepAliveHidden = false;
-                s.IsHiddenByEdgeStudio = false;
-                RestoreSession(s, GetRuleForSession(s), removeTopMost: false);
-                if (s.IsTaskbarTabHidden && IsHwndOwnedBySession(s.Hwnd, s))
-                {
-                    NativeMethods.SetTaskbarIconVisible(s.Hwnd, true);
-                    s.IsTaskbarTabHidden = false;
-                }
-                if (s.State != DockState.Unmanaged && IsHwndOwnedBySession(s.Hwnd, s))
-                {
-                    s.SlotState = BookmarkSlotState.Visible;
-                }
+                RestoreTransparentUiaHide(s);
+                if (NativeMethods.IsIconic(s.Hwnd))
+                    NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_RESTORE);
+                else if (!NativeMethods.IsWindowVisible(s.Hwnd))
+                    NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+            }
+            else
+            {
+                s.IsTransparentUiaHidden = false;
+                s.HasSavedPreHideExStyle = false;
+                s.SavedPreHideExStyle = 0;
+                s.OriginalHadTransparentStyle = false;
+            }
+
+            s.IsOffscreenKeepAliveHidden = false;
+            s.IsHiddenByEdgeStudio = false;
+            RestoreSession(s, GetRuleForSession(s), removeTopMost: true);
+            if (s.IsTaskbarTabHidden && IsHwndOwnedBySession(s.Hwnd, s))
+            {
+                NativeMethods.SetTaskbarIconVisible(s.Hwnd, true);
+                s.IsTaskbarTabHidden = false;
             }
         }
 
+        _sessions.Clear();
+        _hasHiddenManagedSession = false;
         SyncRuntimeSnapshot();
         StateChanged?.Invoke();
     }
@@ -3019,8 +2993,18 @@ public sealed class EdgeHideController : IDisposable
 
         if (bookmarkTriggerCandidates.Count > 0 && _config.Bookmark.TriggerMode == BookmarkTriggerMode.HoverClassic)
         {
+            var hoverCandidates = bookmarkTriggerCandidates;
+            if (_config.Bookmark.EnableHoverMediaWidget && _hasActiveMediaSessionForProcess != null)
+            {
+                hoverCandidates = bookmarkTriggerCandidates
+                    .Where(h => !(_sessions.TryGetValue(h, out var sess) &&
+                                  sess.State == DockState.Hidden &&
+                                  _hasActiveMediaSessionForProcess(sess.ProcessName)))
+                    .ToList();
+            }
+
             var triggered = _bookmarkManager.EvaluateTriggeredTargets(
-                bookmarkTriggerCandidates,
+                hoverCandidates,
                 _config.Bookmark.TriggerMode,
                 _config.Bookmark.HoverDelayMs,
                 cursor,
@@ -3258,6 +3242,14 @@ public sealed class EdgeHideController : IDisposable
         var rootSeenHwnds = new HashSet<IntPtr>();
         var rootSeenPids = new HashSet<uint>();
         var rootSeenGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var rootRects = new Dictionary<IntPtr, NativeMethods.RECT>();
+        foreach (IntPtr rh in roots.Keys)
+        {
+            if (NativeMethods.IsWindowVisible(rh) && NativeMethods.GetWindowRect(rh, out var rr))
+            {
+                rootRects[rh] = rr;
+            }
+        }
         var eligible = new HashSet<IntPtr>();
         var toRaise = new List<(IntPtr Hwnd, bool WasTopMost)>();
         uint selfPid = (uint)Environment.ProcessId;
@@ -3287,7 +3279,12 @@ public sealed class EdgeHideController : IDisposable
 
             int style = NativeMethods.GetWindowLong(h, NativeMethods.GWL_STYLE);
             int ex = NativeMethods.GetWindowLong(h, NativeMethods.GWL_EXSTYLE);
-            if ((ex & NativeMethods.WS_EX_TRANSPARENT) != 0)
+            if ((style & NativeMethods.WS_DISABLED) != 0 || (ex & NativeMethods.WS_EX_TRANSPARENT) != 0)
+                return true;
+            if ((ex & NativeMethods.WS_EX_LAYERED) != 0 &&
+                NativeMethods.GetLayeredWindowAttributes(h, out uint _, out byte lwaAlpha, out uint lwaFlags) &&
+                (lwaFlags & NativeMethods.LWA_ALPHA) != 0 &&
+                lwaAlpha == 0)
                 return true;
 
             NativeMethods.GetWindowThreadProcessId(h, out uint pid);
@@ -3324,6 +3321,38 @@ public sealed class EdgeHideController : IDisposable
                 NativeMethods.IsWindowCloaked(h))
                 return true;
 
+            if (isAuxPopup &&
+                h != fgRoot &&
+                string.IsNullOrWhiteSpace(title) &&
+                (ex & NativeMethods.WS_EX_LAYERED) != 0 &&
+                !NativeMethods.GetLayeredWindowAttributes(h, out uint _, out byte _, out uint _))
+            {
+                bool coversManagedRoot = false;
+                foreach (var kv in roots)
+                {
+                    if (!rootRects.TryGetValue(kv.Key, out var rr))
+                        continue;
+                    bool sameTarget = kv.Value.Pid == pid ||
+                                      (!string.IsNullOrEmpty(name) && string.Equals(kv.Value.ProcessName, name, StringComparison.OrdinalIgnoreCase)) ||
+                                      IsOwnedByWindow(h, kv.Key);
+                    if (sameTarget &&
+                        r.Left <= rr.Left + 8 &&
+                        r.Top <= rr.Top + 8 &&
+                        r.Right >= rr.Right - 8 &&
+                        r.Bottom >= rr.Bottom - 8)
+                    {
+                        coversManagedRoot = true;
+                        break;
+                    }
+                }
+                if (coversManagedRoot)
+                    return true;
+            }
+
+            bool trackEligible = isAuxPopup || (isSamePidSecondaryWindow && h == fgRoot);
+            if (!trackEligible)
+                return true;
+
             eligible.Add(h);
             bool isTop = (ex & NativeMethods.WS_EX_TOPMOST) != 0;
             bool belowOwnerRoot = ownedByManagedRoot && rootSeenHwnds.Any(rootHwnd => IsOwnedByWindow(h, rootHwnd));
@@ -3331,9 +3360,8 @@ public sealed class EdgeHideController : IDisposable
                              (!string.IsNullOrEmpty(name) && rootSeenGroups.Contains(name)) ||
                              belowOwnerRoot;
 
-            bool shouldRaise = !isTop ||
-                               (isAuxPopup && belowRoot) ||
-                               (isSamePidSecondaryWindow && belowRoot && h == fgRoot);
+            bool shouldRaise = (isAuxPopup && (!isTop || belowRoot)) ||
+                               (isSamePidSecondaryWindow && h == fgRoot && (!isTop || belowRoot));
             if (shouldRaise)
             {
                 toRaise.Add((h, isTop));
@@ -3426,6 +3454,9 @@ public sealed class EdgeHideController : IDisposable
         uint hoverPid)
     {
         if (winRect.Contains(cursor, inflate: 2))
+            return true;
+
+        if (_bookmarkManager.IsCursorHoveringTargetBookmark(s.Hwnd, cursor))
             return true;
 
         if (hoverRootHwnd == IntPtr.Zero)
@@ -3653,8 +3684,11 @@ public sealed class EdgeHideController : IDisposable
         int curEx = NativeMethods.GetWindowLong(s.Hwnd, NativeMethods.GWL_EXSTYLE);
         if (!s.HasSavedPreHideExStyle)
         {
-            s.SavedPreHideExStyle = curEx;
-            s.OriginalHadTransparentStyle = (curEx & NativeMethods.WS_EX_TRANSPARENT) != 0;
+            bool alreadyTransparentZero = IsWindowTransparentUiaHiddenNow(s.Hwnd);
+            s.SavedPreHideExStyle = alreadyTransparentZero
+                ? (curEx & ~(NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TRANSPARENT))
+                : curEx;
+            s.OriginalHadTransparentStyle = !alreadyTransparentZero && (curEx & NativeMethods.WS_EX_TRANSPARENT) != 0;
             s.HasSavedPreHideExStyle = true;
         }
 
@@ -3679,7 +3713,7 @@ public sealed class EdgeHideController : IDisposable
             0,
             0,
             0,
-            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | SwpHideMoveFlags | asyncBit);
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_FRAMECHANGED | SwpHideMoveFlags | asyncBit);
 
         s.IsTransparentUiaHidden = true;
         s.IsTopMostApplied = false;
@@ -3727,13 +3761,26 @@ public sealed class EdgeHideController : IDisposable
                     needHeal = true;
                 }
 
-                if (needHeal && !NativeMethods.IsHungAppWindow(s.Hwnd))
+                if (needHeal)
                 {
-                    NativeMethods.RedrawWindow(
+                    bool hung = NativeMethods.IsHungAppWindow(s.Hwnd);
+                    uint asyncBit = hung ? NativeMethods.SWP_ASYNCWINDOWPOS : 0u;
+                    NativeMethods.SetWindowPos(
                         s.Hwnd,
                         IntPtr.Zero,
-                        IntPtr.Zero,
-                        NativeMethods.RDW_INVALIDATE | NativeMethods.RDW_FRAME | NativeMethods.RDW_ALLCHILDREN);
+                        0,
+                        0,
+                        0,
+                        0,
+                        NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED | asyncBit);
+                    if (!hung)
+                    {
+                        NativeMethods.RedrawWindow(
+                            s.Hwnd,
+                            IntPtr.Zero,
+                            IntPtr.Zero,
+                            NativeMethods.RDW_INVALIDATE | NativeMethods.RDW_ERASE | NativeMethods.RDW_FRAME | NativeMethods.RDW_ALLCHILDREN);
+                    }
                 }
             }
         }
@@ -3752,7 +3799,12 @@ public sealed class EdgeHideController : IDisposable
             return;
 
         int ex = NativeMethods.GetWindowLong(s.Hwnd, NativeMethods.GWL_EXSTYLE);
-        if ((ex & NativeMethods.WS_EX_TRANSPARENT) == 0)
+        bool hasTrans = (ex & NativeMethods.WS_EX_TRANSPARENT) != 0;
+        bool lowAlpha = (ex & NativeMethods.WS_EX_LAYERED) != 0 &&
+                        NativeMethods.GetLayeredWindowAttributes(s.Hwnd, out _, out byte alpha, out uint flags) &&
+                        (flags & NativeMethods.LWA_ALPHA) != 0 &&
+                        alpha < 255;
+        if (!hasTrans && !lowAlpha)
             return;
 
         RestoreTransparentUiaHide(s);
@@ -3984,11 +4036,11 @@ public sealed class EdgeHideController : IDisposable
                     s.DockHeight = safeH;
                     if (allowResize || safeW < w || safeH < h)
                     {
-                        ResizeAndMoveWindowNoActivate(s.Hwnd, endX, endY, safeW, safeH, NativeMethods.HWND_TOPMOST);
+                        ResizeAndMoveWindowNoActivate(s.Hwnd, endX, endY, safeW, safeH, NativeMethods.HWND_TOPMOST, forceFrameRefresh: wasTransparent);
                     }
                     else
                     {
-                        MoveWindowNoActivate(s.Hwnd, endX, endY, NativeMethods.HWND_TOPMOST);
+                        MoveWindowNoActivate(s.Hwnd, endX, endY, NativeMethods.HWND_TOPMOST, forceFrameRefresh: wasTransparent);
                     }
                     var visRect = new NativeMethods.RECT { Left = endX, Top = endY, Right = endX + safeW, Bottom = endY + safeH };
                     s.LastKnownRect = visRect;
@@ -6548,13 +6600,6 @@ public sealed class EdgeHideController : IDisposable
         return createdAny;
     }
 
-    internal IReadOnlyList<EdgeBookmarkManager.MiniDockDebugSnapshot> RunSilentDiscoveryAndSyncForTest()
-    {
-        DiscoverSilentPendingProcesses(Environment.TickCount64, force: true);
-        SyncBookmarksImmediate(IntPtr.Zero);
-        return _bookmarkManager.GetMiniDockDebugSnapshot();
-    }
-
     private string? GetProcessExeNameCached(uint pid)
     {
         if (pid == 0) return null;
@@ -6581,11 +6626,12 @@ public sealed class EdgeHideController : IDisposable
 
     private static void SetTopMostFlag(IntPtr hWnd, bool topMost)
     {
+        uint asyncBit = NativeMethods.IsHungAppWindow(hWnd) ? NativeMethods.SWP_ASYNCWINDOWPOS : 0u;
         NativeMethods.SetWindowPos(
             hWnd,
             topMost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST,
             0, 0, 0, 0,
-            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | SwpShowMoveFlags);
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | SwpShowMoveFlags | asyncBit);
     }
 
     /// <summary>
@@ -6601,25 +6647,31 @@ public sealed class EdgeHideController : IDisposable
         return 0;
     }
 
-    private static void MoveWindowNoActivate(IntPtr hWnd, int x, int y, IntPtr insertAfter, bool suppressChanging = false)
+    private static void MoveWindowNoActivate(IntPtr hWnd, int x, int y, IntPtr insertAfter, bool suppressChanging = false, bool forceFrameRefresh = false)
     {
         uint asyncBit = NativeMethods.IsHungAppWindow(hWnd) ? NativeMethods.SWP_ASYNCWINDOWPOS : 0u;
+        uint moveFlags = suppressChanging
+            ? SwpHideMoveFlags
+            : (forceFrameRefresh ? ((SwpShowMoveFlags & ~NativeMethods.SWP_DEFERERASE) | NativeMethods.SWP_FRAMECHANGED) : SwpShowMoveFlags);
         NativeMethods.SetWindowPos(
             hWnd,
             insertAfter,
             x, y, 0, 0,
-            NativeMethods.SWP_NOSIZE | (suppressChanging ? SwpHideMoveFlags : SwpShowMoveFlags) |
+            NativeMethods.SWP_NOSIZE | moveFlags |
             KeepZIfAlreadyTopMost(hWnd, insertAfter) | asyncBit);
     }
 
-    private static void ResizeAndMoveWindowNoActivate(IntPtr hWnd, int x, int y, int width, int height, IntPtr insertAfter)
+    private static void ResizeAndMoveWindowNoActivate(IntPtr hWnd, int x, int y, int width, int height, IntPtr insertAfter, bool forceFrameRefresh = false)
     {
         uint asyncBit = NativeMethods.IsHungAppWindow(hWnd) ? NativeMethods.SWP_ASYNCWINDOWPOS : 0u;
+        uint moveFlags = forceFrameRefresh
+            ? ((SwpShowMoveFlags & ~NativeMethods.SWP_DEFERERASE) | NativeMethods.SWP_FRAMECHANGED)
+            : SwpShowMoveFlags;
         NativeMethods.SetWindowPos(
             hWnd,
             insertAfter,
             x, y, width, height,
-            SwpShowMoveFlags |
+            moveFlags |
             KeepZIfAlreadyTopMost(hWnd, insertAfter) | asyncBit);
     }
 

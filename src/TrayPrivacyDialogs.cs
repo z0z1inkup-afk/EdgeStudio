@@ -274,23 +274,11 @@ public static class TrayPrivacyDialogs
         leftCol.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         leftCol.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        var (applyRow, tglApply, _) = SettingsUiKit.CreateToggleRow(
-            "启用托盘深度隐藏",
-            "开启后隐藏下方勾选软件的托盘图标，关闭时自动还原",
-            settings.Enabled);
         var (residentRow, tglResidentMonitor, _) = SettingsUiKit.CreateToggleRow(
-            "常驻就绪监控与状态灯",
-            "在托盘图标叠加翠绿/琥珀圆点，并在二级托盘区灰显未运行项支持补启",
+            "后台运行状态监控",
+            "图标右下角显示小圆点提示运行状态，未启动的软件可点击一键补启",
             settings.EnableResidentMonitor);
-        var topSwitchesStack = new StackPanel { Spacing = 8 };
-        topSwitchesStack.Children.Add(applyRow);
-        topSwitchesStack.Children.Add(new Border
-        {
-            Height = 1,
-            Background = ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 223, 229, 238))
-        });
-        topSwitchesStack.Children.Add(residentRow);
-        var topSwitchesCard = SettingsUiKit.CreateCard(null, topSwitchesStack, padding: new Thickness(14, 10, 14, 10));
+        var topSwitchesCard = SettingsUiKit.CreateCard(null, residentRow, padding: new Thickness(14, 10, 14, 10));
         Grid.SetRow(topSwitchesCard, 0);
         leftCol.Children.Add(topSwitchesCard);
 
@@ -334,6 +322,7 @@ public static class TrayPrivacyDialogs
         var listScroll = new ScrollViewer
         {
             MaxHeight = Math.Max(150, bodyMaxH - 180),
+            Padding = new Thickness(0, 0, 12, 0),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = listPanel
@@ -403,6 +392,7 @@ public static class TrayPrivacyDialogs
         var poissonScroll = new ScrollViewer
         {
             MaxHeight = Math.Max(190, bodyMaxH - 92),
+            Padding = new Thickness(0, 0, 12, 0),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = poissonChipCanvas
@@ -451,7 +441,11 @@ public static class TrayPrivacyDialogs
 
         void UpdateCount()
         {
-            txtCount.Text = $"已隐藏 ({selected.Count})";
+            bool currentlyEnabled = settings.Enabled;
+            txtCount.Text = currentlyEnabled ? $"已隐藏 ({selected.Count})" : $"待隐藏名单 ({selected.Count})";
+            rightHintTb.Text = currentlyEnabled
+                ? "点击任意悬浮胶囊可立即恢复该图标"
+                : "当前未启用 · 保存后自动开启隐藏，点击胶囊可移出";
             btnRestoreAll.IsEnabled = selected.Count > 0 || SystemTrayManager.HiddenProcessCount > 0;
         }
 
@@ -488,7 +482,7 @@ public static class TrayPrivacyDialogs
                 chipSizes.Add((estW, 42f));
             }
 
-            const float canvasW = 236f;
+            const float canvasW = 224f;
             var (placements, totalH) = BridsonPoissonDiskSampler.GenerateChipLayout(
                 canvasW,
                 chipSizes,
@@ -555,13 +549,56 @@ public static class TrayPrivacyDialogs
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     Foreground = s_inkPrimary
                 });
+                bool applying = settings.Enabled;
+                bool antiFlicker = applying && SystemTrayManager.IsProcessAntiFlickerSuppressed(proc);
+                string normalHint;
+                SolidColorBrush normalHintBrush;
+                string hoverHint;
+                string chipTooltip;
+
+                if (!applying)
+                {
+                    normalHint = "保存后自动隐藏";
+                    normalHintBrush = s_inkMuted;
+                    hoverHint = "移出名单";
+                    chipTooltip = $"当前深度隐藏处于关闭状态，图标仍在系统托盘显示\n点击「保存并应用」后将自动开启隐藏，或点击胶囊移出名单";
+                }
+                else if (antiFlicker)
+                {
+                    normalHint = "防闪烁已跳过";
+                    normalHintBrush = new SolidColorBrush(Color.FromArgb(255, 217, 119, 6));
+                    hoverHint = "移出名单";
+                    chipTooltip = $"{SystemTrayManager.GetAntiFlickerReason(proc)}\n点击可从列表移除";
+                }
+                else if (iconInfo?.IsHidden == true)
+                {
+                    normalHint = "已深度隐藏";
+                    normalHintBrush = s_inkMuted;
+                    hoverHint = "点击恢复";
+                    chipTooltip = $"点击立即恢复「{display}」的托盘图标";
+                }
+                else if (iconInfo != null)
+                {
+                    normalHint = "保存后隐藏";
+                    normalHintBrush = s_inkMuted;
+                    hoverHint = "移出名单";
+                    chipTooltip = $"点击「保存并应用」后隐藏「{display}」的托盘图标\n点击胶囊可移出名单";
+                }
+                else
+                {
+                    normalHint = "未运行 · 待隐藏";
+                    normalHintBrush = s_inkMuted;
+                    hoverHint = "移出名单";
+                    chipTooltip = $"「{display}」当前未在托盘中，启动后将自动隐藏\n点击胶囊可移出名单";
+                }
+
                 var txtHint = new TextBlock
                 {
-                    Text = "已深度隐藏",
+                    Text = normalHint,
                     FontFamily = SettingsUiKit.EditorialFont,
                     Language = "zh-CN",
                     FontSize = 10,
-                    Foreground = s_inkMuted
+                    Foreground = normalHintBrush
                 };
                 chipTexts.Children.Add(txtHint);
                 chipContent.Children.Add(chipTexts);
@@ -578,18 +615,18 @@ public static class TrayPrivacyDialogs
                     HorizontalContentAlignment = HorizontalAlignment.Left,
                     Content = chipContent
                 };
-                ToolTipService.SetToolTip(chipBtn, $"点击立即恢复「{display}」的托盘图标");
+                ToolTipService.SetToolTip(chipBtn, chipTooltip);
                 InteractionMotionHelper.AttachTactilePressFeedback(chipBtn, hoverScale: 1.0f, pressScale: 0.96f);
 
                 chipBtn.PointerEntered += (_, _) =>
                 {
-                    txtHint.Text = "点击恢复";
+                    txtHint.Text = hoverHint;
                     txtHint.Foreground = new SolidColorBrush(Color.FromArgb(255, cr, cg, cb));
                 };
                 chipBtn.PointerExited += (_, _) =>
                 {
-                    txtHint.Text = "已深度隐藏";
-                    txtHint.Foreground = s_inkMuted;
+                    txtHint.Text = normalHint;
+                    txtHint.Foreground = normalHintBrush;
                 };
                 chipBtn.Click += (_, _) =>
                 {
@@ -634,11 +671,18 @@ public static class TrayPrivacyDialogs
                 iconLookup[g.Key] = withPixels;
                 titleLookup[g.Key] = first.DisplayText;
 
-                string place = g.Any(i => i.IsHidden)
-                    ? "已深度隐藏"
-                    : (g.Any(i => !i.InOverflow) ? "任务栏外显区" : "折叠隐藏区");
+                bool antiFlicker = SystemTrayManager.IsProcessAntiFlickerSuppressed(g.Key);
+                string place = antiFlicker
+                    ? "防闪烁已跳过（软件自行重显）"
+                    : (g.Any(i => i.IsHidden)
+                        ? "已深度隐藏"
+                        : (g.Any(i => !i.InOverflow) ? "任务栏外显区" : "折叠隐藏区"));
                 string extra = g.Count() > 1 ? $" · {g.Count()} 个图标" : string.Empty;
                 var rowCb = CreateRow(g.Key, first.DisplayText, $"{g.Key}.exe · {place}{extra}", withPixels);
+                if (antiFlicker)
+                {
+                    ToolTipService.SetToolTip(rowCb, SystemTrayManager.GetAntiFlickerReason(g.Key));
+                }
                 rowCheckBoxes[g.Key] = rowCb;
                 listPanel.Children.Add(rowCb);
             }
@@ -716,11 +760,8 @@ public static class TrayPrivacyDialogs
             };
             cb.Checked += (_, _) =>
             {
-                bool wasEmpty = selected.Count == 0;
                 if (selected.Add(procName))
                 {
-                    if (wasEmpty && !tglApply.IsOn)
-                        tglApply.IsOn = true;
                     UpdateCount();
                     RebuildPoissonChips();
                 }
@@ -740,12 +781,11 @@ public static class TrayPrivacyDialogs
         btnRestoreAll.Click += (_, _) =>
         {
             selected.Clear();
-            settings.Enabled = false;
+            settings.Enabled = true;
             settings.ProcessNames.Clear();
             settings.Normalize();
             App.Current.TrayManager.RestoreAll();
             App.Current.NotifyRulesMutated();
-            tglApply.IsOn = false;
             RebuildList();
         };
         RebuildList();
@@ -881,7 +921,7 @@ public static class TrayPrivacyDialogs
             MaxHeight = bodyMaxH,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(0, 0, 4, 0),
+            Padding = new Thickness(0, 0, 12, 0),
             Visibility = Visibility.Collapsed,
             Content = tabProtect
         };
@@ -1000,7 +1040,10 @@ public static class TrayPrivacyDialogs
             settings.ProtectMode = newMode;
         }
 
-        settings.Enabled = tglApply.IsOn;
+        if (selected.Count > 0)
+        {
+            settings.Enabled = true;
+        }
         settings.Normalize();
         return true;
     }

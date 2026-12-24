@@ -33,23 +33,6 @@ public static class InteractionMotionHelper
     /// <summary>系统“动画效果”开关实时状态（异常或不可用时默认 true）。</summary>
     public static bool AnimationsEnabled => s_animationsEnabled;
 
-    /// <summary>主动同步一次系统“动画效果”状态（用于窗口恢复或系统设置变更兜底）。</summary>
-    public static bool RefreshAnimationsEnabled()
-    {
-        if (s_uiSettings != null)
-        {
-            try
-            {
-                s_animationsEnabled = s_uiSettings.AnimationsEnabled;
-            }
-            catch
-            {
-                // Keep cached value
-            }
-        }
-        return s_animationsEnabled;
-    }
-
     /// <summary>系统“动画效果”开关变化通知（可能在非 UI 线程触发）。</summary>
     public static event Action<bool>? AnimationsEnabledChanged;
 

@@ -350,7 +350,7 @@ public sealed partial class TrayFlyoutWindow : Window
                 TxtTrayStatus.Text = $"运行中 · {ctrl.DockedCount} 贴边";
             }
 
-            // 暂停胶囊态联动：常规态释放本地值让 TrayQuickSecondaryTileStyle 无闪烁模板 100% 接管
+            // 暂停胶囊态联动：常规态释放本地值让 SecondarySoftButtonStyle 无闪烁模板 100% 接管
             var inkPrimary = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
             if (paused)
             {
@@ -371,9 +371,12 @@ public sealed partial class TrayFlyoutWindow : Window
             IconPausePath.Data = paused ? s_playGeometry : s_pauseGeometry;
             TxtPauseToggle.Text = paused ? "恢复引擎" : "暂停引擎";
 
+            ToolTipService.SetToolTip(BtnPauseToggle, paused
+                ? "当前已暂停自动贴边保护，点击恢复运行"
+                : "暂停自动贴边隐藏与唤醒（不会关闭任何窗口）");
             ToolTipService.SetToolTip(BtnQuickSlide, string.IsNullOrWhiteSpace(cfg.Hotkeys.ToggleSlide)
-                ? "呼出或收起所有贴边窗口"
-                : $"呼出或收起所有贴边窗口 ({cfg.Hotkeys.ToggleSlide})");
+                ? "呼出或收起所有已贴边的窗口"
+                : $"呼出或收起所有已贴边的窗口 ({cfg.Hotkeys.ToggleSlide})");
 
             // 已收纳系统托盘微舱
             RefreshMicroTraySection(cfg);
@@ -486,14 +489,18 @@ public sealed partial class TrayFlyoutWindow : Window
         var subtle = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
         var hover = ThemeManager.GetBrush("SubtleHoverBgBrush", Color.FromArgb(255, 223, 230, 239));
         var pressed = ThemeManager.GetBrush("SubtlePressedBgBrush", Color.FromArgb(255, 210, 220, 232));
+        var border = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
+        var hoverBorder = ThemeManager.GetBrush("SubtleHoverBorderBrush", Color.FromArgb(255, 184, 198, 214));
 
         var cell = new InteractiveBorder
         {
             Height = 36,
             CornerRadius = new CornerRadius(8),
             Background = subtle,
+            BorderBrush = border,
+            BorderThickness = new Thickness(1),
             BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(100) },
-            Opacity = item.IsRunning ? 1.0 : 0.42
+            Opacity = item.IsRunning ? 1.0 : 0.48
         };
 
         var root = new Grid { IsHitTestVisible = false };
@@ -544,7 +551,9 @@ public sealed partial class TrayFlyoutWindow : Window
         }
 
         cell.Child = root;
-        ToolTipService.SetToolTip(cell, item.IsRunning ? item.DisplayName : $"{item.DisplayName}（未运行，点击启动）");
+        ToolTipService.SetToolTip(cell, item.IsRunning
+            ? $"{item.DisplayName} · 左键唤窗 / 右键菜单"
+            : $"{item.DisplayName}（未运行 · 点击一键启动）");
         InteractionMotionHelper.AttachTactilePressFeedback(cell, hoverScale: 1.0f, pressScale: 0.96f, ownerWindow: this);
 
         bool hovered = false;
@@ -552,24 +561,29 @@ public sealed partial class TrayFlyoutWindow : Window
         {
             hovered = true;
             cell.Background = hover;
+            cell.BorderBrush = hoverBorder;
         };
         cell.PointerExited += (_, _) =>
         {
             hovered = false;
             cell.Background = subtle;
+            cell.BorderBrush = border;
         };
         cell.PointerCanceled += (_, _) =>
         {
             hovered = false;
             cell.Background = subtle;
+            cell.BorderBrush = border;
         };
         cell.PointerCaptureLost += (_, _) =>
         {
             cell.Background = hovered ? hover : subtle;
+            cell.BorderBrush = hovered ? hoverBorder : border;
         };
         cell.PointerReleased += (_, _) =>
         {
             cell.Background = hovered ? hover : subtle;
+            cell.BorderBrush = hovered ? hoverBorder : border;
         };
         cell.PointerPressed += (_, e) =>
         {
@@ -606,12 +620,16 @@ public sealed partial class TrayFlyoutWindow : Window
         var subtle = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
         var hover = ThemeManager.GetBrush("SubtleHoverBgBrush", Color.FromArgb(255, 223, 230, 239));
         var pressed = ThemeManager.GetBrush("SubtlePressedBgBrush", Color.FromArgb(255, 210, 220, 232));
+        var border = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
+        var hoverBorder = ThemeManager.GetBrush("SubtleHoverBorderBrush", Color.FromArgb(255, 184, 198, 214));
 
         var cell = new InteractiveBorder
         {
             Height = 36,
             CornerRadius = new CornerRadius(8),
             Background = subtle,
+            BorderBrush = border,
+            BorderThickness = new Thickness(1),
             BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(100) },
             Child = new TextBlock
             {
@@ -626,15 +644,15 @@ public sealed partial class TrayFlyoutWindow : Window
                 Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112))
             }
         };
-        ToolTipService.SetToolTip(cell, "展开全部已收纳托盘图标");
+        ToolTipService.SetToolTip(cell, "展开全部已收纳的系统托盘图标");
         InteractionMotionHelper.AttachTactilePressFeedback(cell, hoverScale: 1.0f, pressScale: 0.96f, ownerWindow: this);
 
         bool hovered = false;
-        cell.PointerEntered += (_, _) => { hovered = true; cell.Background = hover; };
-        cell.PointerExited += (_, _) => { hovered = false; cell.Background = subtle; };
-        cell.PointerCanceled += (_, _) => { hovered = false; cell.Background = subtle; };
-        cell.PointerCaptureLost += (_, _) => { cell.Background = hovered ? hover : subtle; };
-        cell.PointerReleased += (_, _) => { cell.Background = hovered ? hover : subtle; };
+        cell.PointerEntered += (_, _) => { hovered = true; cell.Background = hover; cell.BorderBrush = hoverBorder; };
+        cell.PointerExited += (_, _) => { hovered = false; cell.Background = subtle; cell.BorderBrush = border; };
+        cell.PointerCanceled += (_, _) => { hovered = false; cell.Background = subtle; cell.BorderBrush = border; };
+        cell.PointerCaptureLost += (_, _) => { cell.Background = hovered ? hover : subtle; cell.BorderBrush = hovered ? hoverBorder : border; };
+        cell.PointerReleased += (_, _) => { cell.Background = hovered ? hover : subtle; cell.BorderBrush = hovered ? hoverBorder : border; };
         cell.PointerPressed += (_, e) =>
         {
             e.Handled = true;

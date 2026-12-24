@@ -72,6 +72,9 @@ public sealed class Win10TrayEnumerator : ITrayIconEnumerator
     private const uint MEM_COMMIT_RESERVE = 0x3000;
     private const uint MEM_RELEASE = 0x8000;
     private const uint PAGE_READWRITE = 0x04;
+    private const int TrayDataFullReadSize = 0x460;
+    private const int TrayDataGuidOffset = 0x444;
+    private const uint NIS_HIDDEN = 0x00000001;
 
     public IEnumerable<TrayIconInfo> GetTrayIcons(bool withIcons = true, IReadOnlySet<string>? processFilter = null)
     {
@@ -128,7 +131,7 @@ public sealed class Win10TrayEnumerator : ITrayIconEnumerator
             if (remote == IntPtr.Zero) return;
 
             var tbBuf = new byte[32];
-            var tdBuf = new byte[48];
+            var tdBuf = new byte[TrayDataFullReadSize];
 
             for (int i = 0; i < count; i++)
             {
@@ -142,12 +145,25 @@ public sealed class Win10TrayEnumerator : ITrayIconEnumerator
                 long dwData = BitConverter.ToInt64(tbBuf, 16);
                 long iString = BitConverter.ToInt64(tbBuf, 24);
                 if (dwData == 0) continue;
-                if (!Win32.ReadProcessMemory(hProc, (IntPtr)dwData, tdBuf, 48, out _))
+
+                int tdReadLen = 0;
+                if (Win32.ReadProcessMemory(hProc, (IntPtr)dwData, tdBuf, TrayDataFullReadSize, out _))
+                {
+                    tdReadLen = TrayDataFullReadSize;
+                }
+                else if (Win32.ReadProcessMemory(hProc, (IntPtr)dwData, tdBuf, 48, out _))
+                {
+                    tdReadLen = 48;
+                }
+                else
+                {
                     continue;
+                }
 
                 long ownerHwnd = BitConverter.ToInt64(tdBuf, 0);
                 uint uid = BitConverter.ToUInt32(tdBuf, 8);
                 uint callbackMsg = BitConverter.ToUInt32(tdBuf, 12);
+                uint dwState = BitConverter.ToUInt32(tdBuf, 16);
                 uint iconVer = BitConverter.ToUInt32(tdBuf, 20);
                 if (iconVer > 4) iconVer = 0;
                 long hIconRaw = BitConverter.ToInt64(tdBuf, 24);
@@ -162,8 +178,9 @@ public sealed class Win10TrayEnumerator : ITrayIconEnumerator
                 if (string.Equals(proc, "explorer", StringComparison.OrdinalIgnoreCase)) continue;
                 if (processFilter != null && !processFilter.Contains(proc)) continue;
 
+                Guid guidItem = TryExtractVerifiedGuid(tdBuf, tdReadLen, (IntPtr)ownerHwnd, uid, dwState);
                 bool hiddenState = (fsState & TBSTATE_HIDDEN) != 0;
-                bool ours = SystemTrayManager.IsHiddenByUs((IntPtr)ownerHwnd, uid);
+                bool ours = SystemTrayManager.IsHiddenByUs((IntPtr)ownerHwnd, uid, guidItem);
                 // 软件自身设为隐藏的图标不在列表中展示，避免误认
                 if (hiddenState && !ours) continue;
 
@@ -192,6 +209,8 @@ public sealed class Win10TrayEnumerator : ITrayIconEnumerator
                     UId = uid,
                     CommandId = cmdId,
                     Toolbar = toolbar,
+                    GuidItem = guidItem,
+                    RealUId = guidItem != Guid.Empty ? uid : null,
                     InOverflow = inOverflow,
                     IsHidden = hiddenState,
                     IconWidth = iw,
@@ -228,6 +247,68 @@ public sealed class Win10TrayEnumerator : ITrayIconEnumerator
             }
         }
         return string.Empty;
+    }
+
+    private static Guid TryExtractVerifiedGuid(byte[] tdBuf, int tdReadLen, IntPtr ownerHwnd, uint uid, uint dwState)
+    {
+        if (tdReadLen < TrayDataGuidOffset + 16)
+            return Guid.Empty;
+
+        Guid primary = new Guid(tdBuf.AsSpan(TrayDataGuidOffset, 16));
+        if (primary != Guid.Empty && IsShellRectGuidValid(primary))
+            return primary;
+
+        // 跨 Win10 Build 兜底：若非隐藏状态且按 (ownerHwnd, uid) 查不到，说明可能是偏移漂移的 NIF_GUID 图标
+        if ((dwState & NIS_HIDDEN) == 0 && !IsShellRectUidValid(ownerHwnd, uid))
+        {
+            int maxOffset = Math.Min(0x450, tdReadLen - 16);
+            for (int offset = 0x420; offset <= maxOffset; offset += 4)
+            {
+                if (offset == TrayDataGuidOffset) continue;
+                var span = tdBuf.AsSpan(offset, 16);
+                bool allZero = true;
+                for (int k = 0; k < 16; k++)
+                {
+                    if (span[k] != 0)
+                    {
+                        allZero = false;
+                        break;
+                    }
+                }
+                if (allZero) continue;
+
+                Guid candidate = new Guid(span);
+                if (IsShellRectGuidValid(candidate))
+                    return candidate;
+            }
+        }
+
+        return Guid.Empty;
+    }
+
+    private static bool IsShellRectGuidValid(Guid guidItem)
+    {
+        var identifier = new NativeMethods.NOTIFYICONIDENTIFIER
+        {
+            cbSize = (uint)Marshal.SizeOf<NativeMethods.NOTIFYICONIDENTIFIER>(),
+            hWnd = IntPtr.Zero,
+            uID = 0u,
+            guidItem = guidItem
+        };
+        // Win10 溢出区返回 S_FALSE (1)，外显区返回 S_OK (0)，无效返回 E_FAIL (< 0)
+        return NativeMethods.Shell_NotifyIconGetRect(ref identifier, out _) >= 0;
+    }
+
+    private static bool IsShellRectUidValid(IntPtr ownerHwnd, uint uid)
+    {
+        var identifier = new NativeMethods.NOTIFYICONIDENTIFIER
+        {
+            cbSize = (uint)Marshal.SizeOf<NativeMethods.NOTIFYICONIDENTIFIER>(),
+            hWnd = ownerHwnd,
+            uID = uid,
+            guidItem = Guid.Empty
+        };
+        return NativeMethods.Shell_NotifyIconGetRect(ref identifier, out _) >= 0;
     }
 
     private static class Win32
@@ -286,17 +367,69 @@ public sealed class SystemTrayManager : IDisposable
     private static readonly object s_diagLogFileGate = new();
     private static readonly Dictionary<string, string> s_lastModifyFailures = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<(string ProcessName, int ErrorCode), long> s_failureThrottleTicks = [];
+    private const long FlickerDetectionWindowMs = 15_000;
+    private const int FlickerReappearThreshold = 2;
+
+    private sealed class FlickerTracker
+    {
+        public long LastHideTick;
+        public long FirstReappearTick;
+        public int ReappearCount;
+    }
+
+    private static readonly Dictionary<(long Hwnd, uint UId), FlickerTracker> s_flickerTrackers = [];
+    private static readonly Dictionary<(long Hwnd, uint UId), string> s_antiFlickerSuppressed = [];
     private static bool s_tempReleaseAllActive;
     private static uint s_lastExplorerPid;
 
     public static string? LastModifyFailureReason { get; private set; }
 
-    public static string? GetLastModifyFailureReason(string processName)
+    public static bool IsProcessAntiFlickerSuppressed(string processName)
     {
-        if (string.IsNullOrWhiteSpace(processName)) return null;
+        if (string.IsNullOrWhiteSpace(processName)) return false;
         lock (s_gate)
         {
-            return s_lastModifyFailures.TryGetValue(processName, out var reason) ? reason : null;
+            PruneDeadAntiFlickerLocked();
+            return s_antiFlickerSuppressed.Values.Any(p =>
+                string.Equals(p, processName, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    public static string? GetAntiFlickerReason(string processName)
+    {
+        if (!IsProcessAntiFlickerSuppressed(processName)) return null;
+        return "该软件持续自行重置托盘可见状态（如定时刷新温度/状态），已自动启用防闪烁保护并停止重复隐藏。";
+    }
+
+    private static void PruneDeadAntiFlickerLocked()
+    {
+        if (s_antiFlickerSuppressed.Count > 0)
+        {
+            var dead = s_antiFlickerSuppressed.Keys
+                .Where(k => !NativeMethods.IsWindow((IntPtr)k.Hwnd))
+                .ToList();
+            foreach (var k in dead) s_antiFlickerSuppressed.Remove(k);
+        }
+        if (s_flickerTrackers.Count > 0)
+        {
+            var dead = s_flickerTrackers.Keys
+                .Where(k => !NativeMethods.IsWindow((IntPtr)k.Hwnd))
+                .ToList();
+            foreach (var k in dead) s_flickerTrackers.Remove(k);
+        }
+    }
+
+    private static void ClearAntiFlickerForProcessLocked(string processName)
+    {
+        if (string.IsNullOrWhiteSpace(processName)) return;
+        var suppressedKeys = s_antiFlickerSuppressed
+            .Where(kv => string.Equals(kv.Value, processName, StringComparison.OrdinalIgnoreCase))
+            .Select(kv => kv.Key)
+            .ToList();
+        foreach (var k in suppressedKeys)
+        {
+            s_antiFlickerSuppressed.Remove(k);
+            s_flickerTrackers.Remove(k);
         }
     }
 
@@ -554,11 +687,21 @@ public sealed class SystemTrayManager : IDisposable
     public static List<TrayIconInfo> EnumerateIcons(bool withIcons) =>
         s_enumerator.GetTrayIcons(withIcons).ToList();
 
-    internal static bool IsHiddenByUs(IntPtr ownerHwnd, uint uid)
+    internal static bool IsHiddenByUs(IntPtr ownerHwnd, uint uid, Guid guidItem = default)
     {
         lock (s_gate)
         {
-            return s_hidden.ContainsKey((ownerHwnd.ToInt64(), uid));
+            if (s_hidden.ContainsKey((ownerHwnd.ToInt64(), uid)))
+                return true;
+            if (guidItem != Guid.Empty)
+            {
+                foreach (var kv in s_hidden)
+                {
+                    if (kv.Value.GuidItem == guidItem && NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
+                        return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -577,22 +720,6 @@ public sealed class SystemTrayManager : IDisposable
             }
             return result;
         }
-    }
-
-    internal static void ClearHiddenForProcess(string processName)
-    {
-        lock (s_gate)
-        {
-            var keys = s_hidden
-                .Where(kv => string.Equals(kv.Value.Proc, processName, StringComparison.OrdinalIgnoreCase))
-                .Select(kv => kv.Key)
-                .ToList();
-            foreach (var k in keys)
-            {
-                s_hidden.Remove(k);
-            }
-        }
-        SyncRuntimeSnapshot();
     }
 
     internal static string? ResolveProcessName(uint pid)
@@ -626,6 +753,8 @@ public sealed class SystemTrayManager : IDisposable
             if (s_lastExplorerPid != 0 && s_lastExplorerPid != explorerPid)
             {
                 s_hidden.Clear();
+                s_flickerTrackers.Clear();
+                s_antiFlickerSuppressed.Clear();
                 cleared = true;
             }
             s_lastExplorerPid = explorerPid;
@@ -649,19 +778,71 @@ public sealed class SystemTrayManager : IDisposable
         }
         if (effectiveNames.Count == 0) return;
 
-        bool addedAny = false;
+        bool stateChanged = false;
         foreach (var icon in enumerator.GetTrayIcons(withIcons: false, processFilter: effectiveNames))
         {
             if (icon.IsHidden || !effectiveNames.Contains(icon.ProcessName)) continue;
 
-            if (icon.GuidItem != Guid.Empty)
+            var targetKey = (icon.OwnerHwnd.ToInt64(), icon.UId);
+            bool skipIcon = false;
+            bool triggeredAntiFlicker = false;
+            lock (s_gate)
             {
-                bool alreadyExists;
-                lock (s_gate)
+                PruneDeadAntiFlickerLocked();
+                if (s_antiFlickerSuppressed.ContainsKey(targetKey))
                 {
-                    alreadyExists = HasLiveGuidLocked(icon.GuidItem);
+                    skipIcon = true;
                 }
-                if (alreadyExists) continue;
+                else if (icon.GuidItem != Guid.Empty && HasTempReleasedGuidLocked(icon.GuidItem))
+                {
+                    skipIcon = true;
+                }
+                else if (s_hidden.TryGetValue(targetKey, out var prevHidden) && prevHidden.Pid == icon.Pid)
+                {
+                    long now = Environment.TickCount64;
+                    if (!s_flickerTrackers.TryGetValue(targetKey, out var tracker))
+                    {
+                        tracker = new FlickerTracker();
+                        s_flickerTrackers[targetKey] = tracker;
+                    }
+
+                    if (tracker.LastHideTick != 0 && (now - tracker.LastHideTick) <= FlickerDetectionWindowMs)
+                    {
+                        if (tracker.ReappearCount == 0 || (now - tracker.FirstReappearTick) > FlickerDetectionWindowMs)
+                        {
+                            tracker.FirstReappearTick = now;
+                            tracker.ReappearCount = 1;
+                        }
+                        else
+                        {
+                            tracker.ReappearCount++;
+                        }
+
+                        if (tracker.ReappearCount >= FlickerReappearThreshold)
+                        {
+                            s_antiFlickerSuppressed[targetKey] = icon.ProcessName;
+                            s_hidden.Remove(targetKey);
+                            s_flickerTrackers.Remove(targetKey);
+                            triggeredAntiFlicker = true;
+                            stateChanged = true;
+                        }
+                    }
+                }
+            }
+
+            if (skipIcon) continue;
+            if (triggeredAntiFlicker)
+            {
+                RecordModifyFailure(
+                    "AntiFlicker",
+                    icon.ProcessName,
+                    icon.OwnerHwnd,
+                    icon.UId,
+                    icon.GuidItem,
+                    0,
+                    false,
+                    "检测到目标软件持续自行重置托盘可见状态（定时刷新清除 NIS_HIDDEN），已自动启用防闪烁保护并停止重复隐藏");
+                continue;
             }
 
             bool viaToolbar = false;
@@ -672,6 +853,7 @@ public sealed class SystemTrayManager : IDisposable
                     // Win10 个别以 GUID 注册的图标无法按 uID 定位，退回工具栏消息
                     SendTimeout(icon.Toolbar, TB_HIDEBUTTON, (IntPtr)icon.CommandId, (IntPtr)1, out _);
                     viaToolbar = true;
+                    RecordModifyFailure("HideFallbackToolbar", icon.ProcessName, icon.OwnerHwnd, icon.UId, icon.GuidItem, hideErr, targetElevated, hideReason);
                 }
                 else
                 {
@@ -697,10 +879,22 @@ public sealed class SystemTrayManager : IDisposable
 
             lock (s_gate)
             {
-                if (icon.GuidItem != Guid.Empty && HasLiveGuidLocked(icon.GuidItem))
-                    continue;
+                if (icon.GuidItem != Guid.Empty)
+                {
+                    if (HasTempReleasedGuidLocked(icon.GuidItem))
+                        continue;
 
-                s_hidden[(icon.OwnerHwnd.ToInt64(), icon.UId)] = new HiddenEntry(
+                    var staleKeys = s_hidden
+                        .Where(kv => kv.Value.GuidItem == icon.GuidItem && kv.Key != targetKey)
+                        .Select(kv => kv.Key)
+                        .ToList();
+                    foreach (var sk in staleKeys)
+                    {
+                        s_hidden.Remove(sk);
+                    }
+                }
+
+                s_hidden[targetKey] = new HiddenEntry(
                     icon.ProcessName,
                     icon.DisplayText,
                     icon.Pid,
@@ -717,10 +911,16 @@ public sealed class SystemTrayManager : IDisposable
                     bgra,
                     friendly,
                     icon.RealUId);
-                addedAny = true;
+                if (!s_flickerTrackers.TryGetValue(targetKey, out var tr))
+                {
+                    tr = new FlickerTracker();
+                    s_flickerTrackers[targetKey] = tr;
+                }
+                tr.LastHideTick = Environment.TickCount64;
+                stateChanged = true;
             }
         }
-        if (addedAny)
+        if (stateChanged)
         {
             SyncRuntimeSnapshot();
             NotifyHiddenStateChanged();
@@ -910,6 +1110,15 @@ public sealed class SystemTrayManager : IDisposable
             {
                 s_hidden.Remove(key);
             }
+            var removedSuppressed = s_antiFlickerSuppressed
+                .Where(kv => !keepNames.Contains(kv.Value))
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (var k in removedSuppressed)
+            {
+                s_antiFlickerSuppressed.Remove(k);
+                s_flickerTrackers.Remove(k);
+            }
         }
 
         foreach (var (key, entry) in toRestore)
@@ -939,6 +1148,10 @@ public sealed class SystemTrayManager : IDisposable
         List<((long Hwnd, uint UId) Key, HiddenEntry Entry)> toRestore;
         lock (s_gate)
         {
+            if (!string.IsNullOrWhiteSpace(processName))
+            {
+                ClearAntiFlickerForProcessLocked(processName);
+            }
             if (temporaryBypass && !string.IsNullOrWhiteSpace(processName))
             {
                 s_temporaryBypassProcesses.Add(processName);
@@ -984,6 +1197,10 @@ public sealed class SystemTrayManager : IDisposable
             return;
 
         ClearTemporaryBypass(clean);
+        lock (s_gate)
+        {
+            ClearAntiFlickerForProcessLocked(clean);
+        }
         CheckExplorerRestarted();
         ApplyHiding(_enumerator, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { clean });
         if (!_pollTimer.IsRunning)
@@ -1008,6 +1225,8 @@ public sealed class SystemTrayManager : IDisposable
             s_hidden.Clear();
             s_tempReleasedAll.Clear();
             s_singleTempReleased.Clear();
+            s_flickerTrackers.Clear();
+            s_antiFlickerSuppressed.Clear();
         }
 
         if (all.Count == 0)
@@ -1336,14 +1555,9 @@ public sealed class SystemTrayManager : IDisposable
         }
     }
 
-    private static bool HasLiveGuidLocked(Guid guidItem)
+    private static bool HasTempReleasedGuidLocked(Guid guidItem)
     {
         if (guidItem == Guid.Empty) return false;
-        foreach (var kv in s_hidden)
-        {
-            if (kv.Value.GuidItem == guidItem && NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
-                return true;
-        }
         foreach (var kv in s_tempReleasedAll)
         {
             if (kv.Value.GuidItem == guidItem && NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
@@ -1355,6 +1569,17 @@ public sealed class SystemTrayManager : IDisposable
                 return true;
         }
         return false;
+    }
+
+    private static bool HasLiveGuidLocked(Guid guidItem)
+    {
+        if (guidItem == Guid.Empty) return false;
+        foreach (var kv in s_hidden)
+        {
+            if (kv.Value.GuidItem == guidItem && NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
+                return true;
+        }
+        return HasTempReleasedGuidLocked(guidItem);
     }
 
     private static void PruneAndDeduplicateLocked(Dictionary<(long Hwnd, uint UId), HiddenEntry> dict)

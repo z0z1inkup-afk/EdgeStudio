@@ -63,7 +63,7 @@ internal sealed record BookmarkHoverSnapshot(
 
 /// <summary>
 /// 贴边隐藏「边缘书签」管理器：
-/// - 支持 LiquidEar / LuminousThread / IndexTab / MiniDock / ClassicCapsule 五套形态；
+/// - 支持 MiniDock / LuminousThread 两套形态；
 /// - 基于原生分层窗口 + GDI+ Flat API 渲染，零 Win11 专属 API；
 /// - 支持三段式按需启停插值动画（Idle / Peek / Expanded）、拖拽调位/调序、底座滚轮切窗与原生右键菜单。
 /// </summary>
@@ -306,6 +306,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
     private readonly Dictionary<IntPtr, long> _hoverSuspendedUntil = [];
     private readonly Queue<BookmarkInteractionEvent> _interactions = [];
     private readonly object _interactLock = new();
+    private IntPtr _activeMediaFlyoutTargetHwnd;
+    public Func<string, bool>? ShouldSuppressHiddenMediaBubble { get; set; }
     private bool _contextMenuOpen;
     private bool _lastIsDark;
     private bool _lastIsBookmarkTopmost = true;
@@ -2270,37 +2272,65 @@ internal sealed class EdgeBookmarkManager : IDisposable
         SyncMiniDockBubble(dock, ctx, scale, isDark, isBookmarkTopmost, nowTick);
     }
 
-    private static void SyncMiniDockBubble(MiniDockEntry dock, BookmarkRenderContext ctx, double scale, bool isDark, bool isBookmarkTopmost, long nowTick)
+    public void SetActiveMediaFlyoutTarget(IntPtr targetHwnd)
+    {
+        if (_activeMediaFlyoutTargetHwnd == targetHwnd) return;
+        _activeMediaFlyoutTargetHwnd = targetHwnd;
+        if (targetHwnd == IntPtr.Zero) return;
+
+        foreach (var dock in _miniDocks.Values)
+        {
+            if (dock.BubbleShown &&
+                dock.HoveredSlotIndex >= 0 &&
+                dock.HoveredSlotIndex < dock.CurrentSlots.Count &&
+                dock.CurrentSlots[dock.HoveredSlotIndex].TargetHwnd == targetHwnd)
+            {
+                HideMiniDockBubble(dock);
+            }
+        }
+    }
+
+    private bool ShouldSuppressMediaTooltip(IntPtr targetHwnd, string processName, BookmarkSlotState slotState, bool isPinnedCompare)
+    {
+        if (slotState != BookmarkSlotState.Hidden || isPinnedCompare)
+            return false;
+        if (targetHwnd != IntPtr.Zero && targetHwnd == _activeMediaFlyoutTargetHwnd)
+            return true;
+        return !string.IsNullOrWhiteSpace(processName) &&
+               (ShouldSuppressHiddenMediaBubble?.Invoke(processName) ?? false);
+    }
+
+    private static void HideMiniDockBubble(MiniDockEntry dock)
+    {
+        if (dock.BubbleShown && dock.BubbleHwnd != IntPtr.Zero)
+        {
+            NativeMethods.ShowWindow(dock.BubbleHwnd, NativeMethods.SW_HIDE);
+            dock.BubbleShown = false;
+            dock.LastBubbleKey = "";
+        }
+        dock.HasBubbleDisplayPos = false;
+        dock.BubbleVelX = 0f;
+        dock.BubbleVelY = 0f;
+        dock.BubbleAlpha = 0;
+        dock.HasActiveBubbleAnim = false;
+    }
+
+    private void SyncMiniDockBubble(MiniDockEntry dock, BookmarkRenderContext ctx, double scale, bool isDark, bool isBookmarkTopmost, long nowTick)
     {
         if (dock.BubbleHwnd == IntPtr.Zero) return;
         int idx = dock.HoveredSlotIndex;
         if (!dock.IsHovered || dock.IsDraggingSlot || dock.IsDraggingPosition || idx < 0 || idx >= ctx.Slots.Count)
         {
-            if (dock.BubbleShown)
-            {
-                NativeMethods.ShowWindow(dock.BubbleHwnd, NativeMethods.SW_HIDE);
-                dock.BubbleShown = false;
-                dock.LastBubbleKey = "";
-            }
-            dock.HasBubbleDisplayPos = false;
-            dock.BubbleVelX = 0f;
-            dock.BubbleVelY = 0f;
-            dock.BubbleAlpha = 0;
-            dock.HasActiveBubbleAnim = false;
+            HideMiniDockBubble(dock);
             return;
         }
 
         var slot = ctx.Slots[idx];
-        if (ctx.Style.ShowName && slot.SlotState == BookmarkSlotState.Hidden && !slot.IsPinnedCompare)
+        string slotProcessName = idx < dock.CurrentSlots.Count ? dock.CurrentSlots[idx].ProcessName : string.Empty;
+        if ((ctx.Style.ShowName && slot.SlotState == BookmarkSlotState.Hidden && !slot.IsPinnedCompare) ||
+            ShouldSuppressMediaTooltip(slot.TargetHwnd, slotProcessName, slot.SlotState, slot.IsPinnedCompare))
         {
-            if (dock.BubbleShown)
-            {
-                NativeMethods.ShowWindow(dock.BubbleHwnd, NativeMethods.SW_HIDE);
-                dock.BubbleShown = false;
-                dock.LastBubbleKey = "";
-            }
-            dock.HasBubbleDisplayPos = false;
-            dock.HasActiveBubbleAnim = false;
+            HideMiniDockBubble(dock);
             return;
         }
 
@@ -2842,7 +2872,9 @@ internal sealed class EdgeBookmarkManager : IDisposable
             entry.Y = displayY;
         }
 
-        string tipText = BookmarkGdiPlus.FormatSlotTooltip(req.AppName, req.SlotState, req.IsPinnedCompare);
+        string tipText = ShouldSuppressMediaTooltip(req.TargetHwnd, req.ProcessName, req.SlotState, req.IsPinnedCompare)
+            ? string.Empty
+            : BookmarkGdiPlus.FormatSlotTooltip(req.AppName, req.SlotState, req.IsPinnedCompare);
         if (needMove || entry.LastTipText != tipText)
         {
             UpdateTooltip(entry, tipText, width, height);
@@ -2959,20 +2991,6 @@ internal sealed class EdgeBookmarkManager : IDisposable
         {
             NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
         }
-    }
-
-    internal static int ComputeDesiredAxisPosition(
-        int winStart, int winLength, int bookmarkLength,
-        BookmarkAlignment alignment, int spanStart, int spanEnd, int alignInset)
-    {
-        int inset = winLength >= bookmarkLength + alignInset * 2 ? alignInset : 0;
-        int raw = alignment switch
-        {
-            BookmarkAlignment.Center => winStart + (winLength - bookmarkLength) / 2,
-            BookmarkAlignment.End => winStart + winLength - bookmarkLength - inset,
-            _ => winStart + inset
-        };
-        return Math.Clamp(raw, spanStart, Math.Max(spanStart, spanEnd - bookmarkLength));
     }
 
     internal static int[] PackAxisPositions(
@@ -3185,50 +3203,6 @@ internal sealed class EdgeBookmarkManager : IDisposable
         return new IntPtr(v);
     }
 
-    public sealed record MiniDockSlotSnapshot(
-        string RuleId,
-        string ProcessName,
-        long TargetHwnd,
-        BookmarkSlotState SlotState,
-        bool HasVisual);
-
-    public sealed record MiniDockDebugSnapshot(
-        DockEdge Edge,
-        bool IsShown,
-        int Width,
-        int Height,
-        IReadOnlyList<MiniDockSlotSnapshot> Slots);
-
-    public IReadOnlyList<MiniDockDebugSnapshot> GetMiniDockDebugSnapshot()
-    {
-        var result = new List<MiniDockDebugSnapshot>(_miniDocks.Count);
-        foreach (var dock in _miniDocks.Values)
-        {
-            var slots = new List<MiniDockSlotSnapshot>(dock.CurrentSlots.Count);
-            foreach (var s in dock.CurrentSlots)
-            {
-                var visual = AppIconColorExtractor.GetVisual(
-                    s.TargetHwnd,
-                    s.Pid,
-                    s.ProcessName,
-                    string.IsNullOrWhiteSpace(s.ExePath) ? null : s.ExePath);
-                slots.Add(new MiniDockSlotSnapshot(
-                    s.RuleId,
-                    s.ProcessName,
-                    s.TargetHwnd.ToInt64(),
-                    s.SlotState,
-                    visual != null));
-            }
-            result.Add(new MiniDockDebugSnapshot(
-                dock.Key.Edge,
-                dock.IsShown,
-                dock.Width,
-                dock.Height,
-                slots));
-        }
-        return result;
-    }
-
     public bool TryGetBookmarkAnchorRect(IntPtr targetHwnd, string? ruleId, out NativeMethods.RECT bookmarkRect)
     {
         bookmarkRect = default;
@@ -3355,6 +3329,46 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 dock.Key.MonitorHandle,
                 dock.HoverSinceTick);
             return true;
+        }
+
+        return false;
+    }
+
+    public bool IsCursorHoveringTargetBookmark(IntPtr targetHwnd, NativeMethods.POINT cursor)
+    {
+        if (targetHwnd == IntPtr.Zero) return false;
+
+        if (_entries.TryGetValue(targetHwnd, out var entry) && entry.IsShown)
+        {
+            var bounds = new NativeMethods.RECT
+            {
+                Left = entry.X,
+                Top = entry.Y,
+                Right = entry.X + entry.Width,
+                Bottom = entry.Y + entry.Height
+            };
+            if (entry.IsHovered || bounds.Contains(cursor, inflate: 2))
+                return true;
+        }
+
+        foreach (var dock in _miniDocks.Values)
+        {
+            if (!dock.IsShown || dock.CurrentSlots.Count == 0) continue;
+            var dockBounds = new NativeMethods.RECT
+            {
+                Left = dock.X,
+                Top = dock.Y,
+                Right = dock.X + dock.Width,
+                Bottom = dock.Y + dock.Height
+            };
+            if (!dock.IsHovered && !dockBounds.Contains(cursor, inflate: 2))
+                continue;
+
+            int idx = dock.HoveredSlotIndex >= 0 && dock.HoveredSlotIndex < dock.CurrentSlots.Count
+                ? dock.HoveredSlotIndex
+                : HitTestMiniDockSlot(dock, cursor.X - dock.X, cursor.Y - dock.Y);
+            if (idx >= 0 && idx < dock.CurrentSlots.Count && dock.CurrentSlots[idx].TargetHwnd == targetHwnd)
+                return true;
         }
 
         return false;

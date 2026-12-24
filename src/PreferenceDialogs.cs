@@ -36,10 +36,11 @@ public static class PreferenceDialogs
 
         if (res["PrimaryInkButtonStyle"] is Style priStyle)
             dlg.PrimaryButtonStyle = priStyle;
-        if (res["SubtleGhostButtonStyle"] is Style subtleStyle)
-            dlg.SecondaryButtonStyle = subtleStyle;
         if (res["SecondarySoftButtonStyle"] is Style secStyle)
+        {
+            dlg.SecondaryButtonStyle = secStyle;
             dlg.CloseButtonStyle = secStyle;
+        }
 
         return dlg;
     }
@@ -60,11 +61,6 @@ public static class PreferenceDialogs
             "双击桌面空白壁纸时触发快捷操作，自动避让桌面图标"));
 
         var bodyStack = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 2, 4) };
-        var (enableRow, tglEnabled, _) = SettingsUiKit.CreateToggleRow(
-            "启用桌面双击控制",
-            "开启后双击桌面空白处自动执行下方预设动作",
-            config.DesktopDoubleClick.Enabled);
-        bodyStack.Children.Add(SettingsUiKit.CreateCard(null, enableRow, new Thickness(14, 10, 14, 10)));
 
         int initModeIdx = config.DesktopDoubleClick.Mode switch
         {
@@ -157,20 +153,9 @@ public static class PreferenceDialogs
             MaxHeight = scrollMaxH,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(0, 0, 4, 0),
+            Padding = new Thickness(0, 0, 16, 0),
             Content = bodyStack
         });
-
-        void SyncEnabledUi()
-        {
-            bool on = tglEnabled.IsOn;
-            actionCard.IsHitTestVisible = on;
-            actionCard.Opacity = on ? 1.0 : 0.48;
-            rulesCard.IsHitTestVisible = on;
-            rulesCard.Opacity = on ? 1.0 : 0.48;
-        }
-        tglEnabled.Toggled += (_, _) => SyncEnabledUi();
-        SyncEnabledUi();
 
         dlg.Content = root;
 
@@ -178,7 +163,6 @@ public static class PreferenceDialogs
         if (res != ContentDialogResult.Primary)
             return false;
 
-        config.DesktopDoubleClick.Enabled = tglEnabled.IsOn;
         config.DesktopDoubleClick.Mode = radioGroup.SelectedIndex switch
         {
             1 => DesktopDoubleClickMode.ToggleSelectedRules,
@@ -211,12 +195,6 @@ public static class PreferenceDialogs
 
         // ── 左侧控制区 ──
         var leftStack = new StackPanel { Spacing = 10 };
-
-        var (pinEnableRow, tglPinEnabled, _) = SettingsUiKit.CreateToggleRow(
-            "开启置顶高亮描边",
-            "为手动置顶的窗口绘制鼠标穿透高亮边框",
-            config.PinBorder.Enabled);
-        leftStack.Children.Add(SettingsUiKit.CreateCard(null, pinEnableRow, new Thickness(14, 10, 14, 10)));
 
         var colorBody = new StackPanel { Spacing = 10 };
         colorBody.Children.Add(SettingsUiKit.CreateFieldLabel("预设色卡"));
@@ -378,18 +356,12 @@ public static class PreferenceDialogs
             MaxHeight = scrollMaxH,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(0, 0, 4, 0),
+            Padding = new Thickness(0, 0, 16, 0),
             Content = bodyGrid
         });
 
         void RefreshPreview()
         {
-            bool on = tglPinEnabled.IsOn;
-            colorCard.IsHitTestVisible = on;
-            colorCard.Opacity = on ? 1.0 : 0.48;
-            geoCard.IsHitTestVisible = on;
-            geoCard.Opacity = on ? 1.0 : 0.48;
-
             string normHex = PinBorderSettings.NormalizeHexColor(txtHex.Text, config.PinBorder.ColorHex);
             var accentBrush = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
             foreach (var (hex, btn) in swatchButtons)
@@ -407,21 +379,11 @@ public static class PreferenceDialogs
 
             previewMockWindow.CornerRadius = new CornerRadius(rad);
             txtPillColor.Text = normHex;
-            if (on)
-            {
-                previewMockWindow.BorderBrush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
-                previewMockWindow.BorderThickness = new Thickness(th);
-                txtPillSpec.Text = $"{th}px · {op}%";
-            }
-            else
-            {
-                previewMockWindow.BorderBrush = new SolidColorBrush(Color.FromArgb(80, 148, 163, 184));
-                previewMockWindow.BorderThickness = new Thickness(1);
-                txtPillSpec.Text = "已关闭";
-            }
+            previewMockWindow.BorderBrush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+            previewMockWindow.BorderThickness = new Thickness(th);
+            txtPillSpec.Text = $"{th}px · {op}%";
         }
 
-        tglPinEnabled.Toggled += (_, _) => RefreshPreview();
         txtHex.TextChanged += (_, _) => RefreshPreview();
         sldThickness.ValueChanged += (_, _) => RefreshPreview();
         sldRadius.ValueChanged += (_, _) => RefreshPreview();
@@ -434,7 +396,6 @@ public static class PreferenceDialogs
         if (res != ContentDialogResult.Primary)
             return false;
 
-        config.PinBorder.Enabled = tglPinEnabled.IsOn;
         config.PinBorder.ColorHex = PinBorderSettings.NormalizeHexColor(txtHex.Text, config.PinBorder.ColorHex);
         config.PinBorder.Thickness = Math.Clamp((int)Math.Round(sldThickness.Value), 1, 8);
         config.PinBorder.CornerRadius = Math.Clamp((int)Math.Round(sldRadius.Value), 0, 20);
@@ -464,7 +425,7 @@ public static class PreferenceDialogs
         var bodyStack = new StackPanel
         {
             Spacing = 10,
-            Padding = new Thickness(0, 2, 2, 6),
+            Padding = new Thickness(0, 2, 4, 6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Language = "zh-CN"
         };
@@ -479,33 +440,28 @@ public static class PreferenceDialogs
         btnTest.Padding = new Thickness(12, 0, 12, 0);
         btnTest.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
         btnTest.FontSize = 12;
+        ToolTipService.SetToolTip(btnTest, "按当前页面调节好的大小、样式和位置立即弹出一条预览卡片");
         InteractionMotionHelper.AttachTactilePressFeedback(btnTest, hoverScale: 1.0f, pressScale: 0.96f);
 
         var header = SettingsUiKit.CreateDialogHeader(
             "桌面消息通知区",
-            "在桌面角落以毛玻璃卡片实时推送微信 / QQ 新消息，不抢焦点，点击卡片直接唤出主窗",
+            "在桌面角落实时提醒微信 / QQ 新消息，不抢焦点，点击卡片即可唤出窗口",
             rightControl: btnTest);
         Grid.SetRow(header, 0);
         outerGrid.Children.Add(header);
 
         var nh = config.NotificationHub;
 
-        var (enableRow, tglEnabled, _) = SettingsUiKit.CreateToggleRow(
-            "开启桌面消息通知区",
-            "仅在微信或 QQ 处于后台或贴边隐藏时低频监听并弹出卡片",
-            nh.Enabled);
-        bodyStack.Children.Add(SettingsUiKit.CreateCard(null, enableRow, new Thickness(14, 9, 14, 9)));
-
         // 卡片 1：监听来源与隐私（2x2 紧凑开关 + 免打扰特例 + 屏蔽列表管理）
-        var (wxRow, tglWx, _) = SettingsUiKit.CreateToggleRow("监听微信消息", "支持 Weixin 4.0 / WeChat", nh.EnableWeChat);
-        var (qqRow, tglQq, _) = SettingsUiKit.CreateToggleRow("监听 QQ 消息", "支持 QQNT / QQ", nh.EnableQQ);
+        var (wxRow, tglWx, _) = SettingsUiKit.CreateToggleRow("监听微信消息", "支持新版 Weixin 4.0 与旧版 WeChat", nh.EnableWeChat);
+        var (qqRow, tglQq, _) = SettingsUiKit.CreateToggleRow("监听 QQ 消息", "支持 QQNT 与经典 QQ", nh.EnableQQ);
         var (wxTransRow, tglWxTrans, _) = SettingsUiKit.CreateToggleRow(
-            "微信原地透明隐藏（防后台漏收消息）",
-            "若特定显卡出现画面卡顿或点击无响应，可关闭此项切回常规隐藏",
+            "微信透明驻留（防漏消息）",
+            "推荐开启；若个别显卡出现卡顿或点击无响应，可关闭改用常规隐藏",
             nh.UseTransparentUiaHideForWeChat);
-        var (privRow, tglPrivacy, _) = SettingsUiKit.CreateToggleRow("隐私保护模式", "隐藏发信人与正文，仅提示收到新消息", nh.PrivacyMode);
-        var (fsRow, tglFullscreen, _) = SettingsUiKit.CreateToggleRow("全屏自动免打扰", "全屏游戏或视频期间静默隐藏通知", nh.PauseInFullscreen);
-        var (mentionRow, tglAllowMention, _) = SettingsUiKit.CreateToggleRow("免打扰群 @我 仍提醒", "命中 [有人@我] / [@所有人] 时破例弹窗", nh.AllowAtMentionInMutedGroup);
+        var (privRow, tglPrivacy, _) = SettingsUiKit.CreateToggleRow("隐私保护", "只显示“收到新消息”，隐藏联系人和内容", nh.PrivacyMode);
+        var (fsRow, tglFullscreen, _) = SettingsUiKit.CreateToggleRow("全屏免打扰", "玩游戏或看全屏视频时自动静音不弹窗", nh.PauseInFullscreen);
+        var (mentionRow, tglAllowMention, _) = SettingsUiKit.CreateToggleRow("群里 @我 仍提醒", "即使群聊设了免打扰，有人 @我 时依然弹出", nh.AllowAtMentionInMutedGroup);
 
         var draftMutedSenders = nh.MutedSenders?.ToList() ?? [];
         var txtMutedCount = new TextBlock
@@ -589,7 +545,127 @@ public static class PreferenceDialogs
         var sourceCard = SettingsUiKit.CreateCard("监听来源与隐私", sourceGrid, new Thickness(14, 10, 14, 10));
         bodyStack.Children.Add(sourceCard);
 
-        // 卡片 2：显示位置与行为
+        // 卡片 2：卡片外观与材质（尺寸预设 / 视觉材质 / 不透明度）
+        var styleBody = new StackPanel { Spacing = 10 };
+
+        NotificationCardSizePreset selectedSize = nh.CardSize;
+        NotificationCardSizePreset[] sizeOrder =
+        [
+            NotificationCardSizePreset.Compact,
+            NotificationCardSizePreset.Standard,
+            NotificationCardSizePreset.Large
+        ];
+        int initSizeIdx = Array.IndexOf(sizeOrder, selectedSize);
+        if (initSizeIdx < 0) initSizeIdx = 1;
+
+        var segSize = new SegmentedControlHost(
+            [
+                new SegmentedOption("紧凑"),
+                new SegmentedOption("标准"),
+                new SegmentedOption("宽大")
+            ],
+            initialIndex: initSizeIdx,
+            compact: true,
+            fixedWidth: 216);
+        segSize.SelectionChanged += idx =>
+        {
+            if (idx >= 0 && idx < sizeOrder.Length)
+                selectedSize = sizeOrder[idx];
+        };
+        segSize.Root.VerticalAlignment = VerticalAlignment.Center;
+
+        var sizeRow = new Grid { ColumnSpacing = 12 };
+        sizeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        sizeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var sizeTextStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        sizeTextStack.Children.Add(new TextBlock
+        {
+            Text = "卡片大小",
+            FontFamily = SettingsUiKit.FontRegular,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.ItemTitleFontSize,
+            FontWeight = FontWeights.Normal,
+            Foreground = s_inkPrimary
+        });
+        sizeTextStack.Children.Add(new TextBlock
+        {
+            Text = "调节弹窗宽度、字号与图标比例，改完可点右上角「发送测试通知」预览",
+            FontFamily = SettingsUiKit.FontRegular,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.SubtextFontSize,
+            FontWeight = FontWeights.Normal,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = s_inkMuted
+        });
+        Grid.SetColumn(sizeTextStack, 0);
+        Grid.SetColumn(segSize.Root, 1);
+        sizeRow.Children.Add(sizeTextStack);
+        sizeRow.Children.Add(segSize.Root);
+        styleBody.Children.Add(sizeRow);
+
+        NotificationCardStyle selectedStyle = nh.CardStyle;
+        NotificationCardStyle[] styleOrder =
+        [
+            NotificationCardStyle.Acrylic,
+            NotificationCardStyle.Frosted,
+            NotificationCardStyle.Solid
+        ];
+        int initStyleIdx = Array.IndexOf(styleOrder, selectedStyle);
+        if (initStyleIdx < 0) initStyleIdx = 0;
+
+        var segStyle = new SegmentedControlHost(
+            [
+                new SegmentedOption("亚克力"),
+                new SegmentedOption("磨砂"),
+                new SegmentedOption("纯色")
+            ],
+            initialIndex: initStyleIdx,
+            compact: true,
+            fixedWidth: 216);
+        segStyle.SelectionChanged += idx =>
+        {
+            if (idx >= 0 && idx < styleOrder.Length)
+                selectedStyle = styleOrder[idx];
+        };
+        segStyle.Root.VerticalAlignment = VerticalAlignment.Center;
+
+        var styleRow = new Grid { ColumnSpacing = 12 };
+        styleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        styleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var styleTextStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        styleTextStack.Children.Add(new TextBlock
+        {
+            Text = "卡片样式",
+            FontFamily = SettingsUiKit.FontRegular,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.ItemTitleFontSize,
+            FontWeight = FontWeights.Normal,
+            Foreground = s_inkPrimary
+        });
+        styleTextStack.Children.Add(new TextBlock
+        {
+            Text = "亚克力通透带细腻纹理，磨砂柔润耐看，纯色背景对比最清晰",
+            FontFamily = SettingsUiKit.FontRegular,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.SubtextFontSize,
+            FontWeight = FontWeights.Normal,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = s_inkMuted
+        });
+        Grid.SetColumn(styleTextStack, 0);
+        Grid.SetColumn(segStyle.Root, 1);
+        styleRow.Children.Add(styleTextStack);
+        styleRow.Children.Add(segStyle.Root);
+        styleBody.Children.Add(styleRow);
+
+        var (opacityRow, sldOpacity, _, _) = SettingsUiKit.CreateSliderRow(
+            "卡片不透明度", "调低更通透，调高文字更醒目（建议 85% ~ 95%）", 55, 100, 1, nh.OpacityPercent, v => $"{Math.Round(v):0}%");
+        styleBody.Children.Add(opacityRow);
+
+        var appearanceCard = SettingsUiKit.CreateCard("卡片外观与材质", styleBody, new Thickness(14, 10, 14, 10));
+        bodyStack.Children.Add(appearanceCard);
+
+        // 卡片 3：显示位置与行为
         var posBody = new StackPanel { Spacing = 8 };
 
         NotificationAnchorCorner selectedCorner = nh.AnchorCorner;
@@ -685,7 +761,7 @@ public static class PreferenceDialogs
             MaxHeight = scrollMaxHeight,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(0, 0, 10, 0),
+            Padding = new Thickness(0, 0, 16, 0),
             Content = bodyStack
         };
         Grid.SetRow(scroll, 1);
@@ -695,7 +771,7 @@ public static class PreferenceDialogs
         {
             var draft = new NotificationHubSettings
             {
-                Enabled = tglEnabled.IsOn,
+                Enabled = nh.Enabled,
                 EnableWeChat = tglWx.IsOn,
                 UseTransparentUiaHideForWeChat = tglWxTrans.IsOn,
                 EnableQQ = tglQq.IsOn,
@@ -706,6 +782,9 @@ public static class PreferenceDialogs
                 DisplayDurationSeconds = (int)Math.Round(sldDuration.Value),
                 MaxVisibleCards = (int)Math.Round(sldMaxCards.Value),
                 AnchorCorner = selectedCorner,
+                CardSize = selectedSize,
+                CardStyle = selectedStyle,
+                OpacityPercent = (int)Math.Round(sldOpacity.Value),
                 MarginRight = (int)Math.Round(sldMarginX.Value),
                 MarginTop = (int)Math.Round(sldMarginY.Value)
             };
@@ -717,16 +796,10 @@ public static class PreferenceDialogs
 
         void SyncEnabledUi()
         {
-            bool on = tglEnabled.IsOn;
-            sourceCard.IsHitTestVisible = on;
-            sourceCard.Opacity = on ? 1.0 : 0.48;
-            posCard.IsHitTestVisible = on;
-            posCard.Opacity = on ? 1.0 : 0.48;
-            bool wxOn = on && tglWx.IsOn;
+            bool wxOn = tglWx.IsOn;
             wxTransRow.IsHitTestVisible = wxOn;
             wxTransRow.Opacity = wxOn ? 1.0 : 0.5;
         }
-        tglEnabled.Toggled += (_, _) => SyncEnabledUi();
         tglWx.Toggled += (_, _) => SyncEnabledUi();
         SyncEnabledUi();
 
@@ -737,7 +810,6 @@ public static class PreferenceDialogs
             return false;
 
         var finalCfg = CollectDraft();
-        nh.Enabled = finalCfg.Enabled;
         nh.EnableWeChat = finalCfg.EnableWeChat;
         nh.UseTransparentUiaHideForWeChat = finalCfg.UseTransparentUiaHideForWeChat;
         nh.EnableQQ = finalCfg.EnableQQ;
@@ -748,6 +820,9 @@ public static class PreferenceDialogs
         nh.DisplayDurationSeconds = finalCfg.DisplayDurationSeconds;
         nh.MaxVisibleCards = finalCfg.MaxVisibleCards;
         nh.AnchorCorner = finalCfg.AnchorCorner;
+        nh.CardSize = finalCfg.CardSize;
+        nh.CardStyle = finalCfg.CardStyle;
+        nh.OpacityPercent = finalCfg.OpacityPercent;
         nh.MarginRight = finalCfg.MarginRight;
         nh.MarginTop = finalCfg.MarginTop;
         nh.Normalize();

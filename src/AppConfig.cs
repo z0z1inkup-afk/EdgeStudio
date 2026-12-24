@@ -9,11 +9,9 @@ public static class PreferenceKeys
 {
     public const string AutoStart = "auto_start";
     public const string Fullscreen = "fullscreen";
-    public const string HideTray = "hide_tray";
     public const string DesktopDbl = "desktop_dbl";
     public const string PinBorder = "pin_border";
     public const string TrayDeepHide = "tray_deep_hide";
-    public const string GlobalSpacing = "global_spacing";
     public const string EdgeBookmark = "edge_bookmark";
     public const string Personalization = "personalization";
 
@@ -28,46 +26,10 @@ public static class PreferenceKeys
         TrayDeepHide
     ];
 
-    public static readonly string[] DefaultTrayOrder =
-    [
-        AutoStart,
-        Fullscreen,
-        DesktopDbl,
-        PinBorder,
-        EdgeBookmark,
-        Personalization,
-        TrayDeepHide
-    ];
-
     private static readonly HashSet<string> s_valid = new(DefaultMainOrder, StringComparer.OrdinalIgnoreCase);
 
     public static bool IsValid(string? key) =>
         !string.IsNullOrWhiteSpace(key) && s_valid.Contains(key.Trim());
-
-    public static IReadOnlyList<string> BuildSortedOrder(IReadOnlyList<string> favorites, string[] defaultOrder)
-    {
-        var favSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var result = new List<string>(defaultOrder.Length);
-
-        foreach (string raw in favorites)
-        {
-            string? canonical = defaultOrder.FirstOrDefault(k => string.Equals(k, raw, StringComparison.OrdinalIgnoreCase));
-            if (canonical != null && favSet.Add(canonical))
-            {
-                result.Add(canonical);
-            }
-        }
-
-        foreach (string k in defaultOrder)
-        {
-            if (!favSet.Contains(k))
-            {
-                result.Add(k);
-            }
-        }
-
-        return result;
-    }
 }
 
 public sealed class HotkeySettings
@@ -766,20 +728,6 @@ public sealed class BindTargetRule
     public bool Enabled { get; set; } = true;
     public BookmarkRuleOverride Bookmark { get; set; } = new();
 
-    public static BindTargetRule CreateDefaultSteamRule(int maxWidth = 900) => new()
-    {
-        Id = "steam-small",
-        DisplayName = "Steam 小型模式列表",
-        ProcessName = "steamwebhelper",
-        ClassName = "SDL_app",
-        TitleFilter = "Steam",
-        ExactTitle = true,
-        MaxWidth = Math.Clamp(maxWidth, 350, 1000),
-        RememberSize = true,
-        AutoRedock = true,
-        Enabled = true
-    };
-
     public static string CleanProcessName(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
@@ -1010,6 +958,26 @@ public enum NotificationAnchorCorner
     BottomLeft
 }
 
+/// <summary>
+/// 桌面消息通知卡片尺寸预设。
+/// </summary>
+public enum NotificationCardSizePreset
+{
+    Compact,
+    Standard,
+    Large
+}
+
+/// <summary>
+/// 桌面消息通知卡片视觉材质样式。
+/// </summary>
+public enum NotificationCardStyle
+{
+    Acrylic,
+    Frosted,
+    Solid
+}
+
 public sealed class NotificationHubSettings
 {
     public bool Enabled { get; set; } = false;
@@ -1026,6 +994,14 @@ public sealed class NotificationHubSettings
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public NotificationAnchorCorner AnchorCorner { get; set; } = NotificationAnchorCorner.TopRight;
 
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public NotificationCardSizePreset CardSize { get; set; } = NotificationCardSizePreset.Standard;
+
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public NotificationCardStyle CardStyle { get; set; } = NotificationCardStyle.Acrylic;
+
+    public int OpacityPercent { get; set; } = 90;
+
     public int MarginRight { get; set; } = 24;
     public int MarginTop { get; set; } = 140;
 
@@ -1033,10 +1009,15 @@ public sealed class NotificationHubSettings
     {
         DisplayDurationSeconds = Math.Clamp(DisplayDurationSeconds, 3, 15);
         MaxVisibleCards = Math.Clamp(MaxVisibleCards, 1, 5);
+        OpacityPercent = Math.Clamp(OpacityPercent, 55, 100);
         MarginRight = Math.Clamp(MarginRight, 0, 400);
         MarginTop = Math.Clamp(MarginTop, 0, 600);
         if (!Enum.IsDefined(typeof(NotificationAnchorCorner), AnchorCorner))
             AnchorCorner = NotificationAnchorCorner.TopRight;
+        if (!Enum.IsDefined(typeof(NotificationCardSizePreset), CardSize))
+            CardSize = NotificationCardSizePreset.Standard;
+        if (!Enum.IsDefined(typeof(NotificationCardStyle), CardStyle))
+            CardStyle = NotificationCardStyle.Acrylic;
 
         MutedSenders ??= [];
         var dedup = new List<string>(MutedSenders.Count);
@@ -1102,6 +1083,9 @@ public sealed class NotificationHubSettings
         DisplayDurationSeconds = DisplayDurationSeconds,
         MaxVisibleCards = MaxVisibleCards,
         AnchorCorner = AnchorCorner,
+        CardSize = CardSize,
+        CardStyle = CardStyle,
+        OpacityPercent = OpacityPercent,
         MarginRight = MarginRight,
         MarginTop = MarginTop
     };
@@ -1135,8 +1119,6 @@ public sealed class AppConfig
     public NotificationHubSettings NotificationHub { get; set; } = new();
     public List<string> FavoritePreferences { get; set; } = [];
     public List<BindTargetRule> Targets { get; set; } = [];
-
-    public bool IsBookmarkEnabledForRule(BindTargetRule? rule) => true;
 
     public BookmarkStyleSettings ResolveBookmarkStyle(BindTargetRule? rule) =>
         rule is { Bookmark.UseCustomStyle: true } ? rule.Bookmark.Style : Bookmark.DefaultStyle;
