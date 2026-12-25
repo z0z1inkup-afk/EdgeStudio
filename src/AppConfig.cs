@@ -60,12 +60,25 @@ public sealed class UpdateSettings
 {
     public bool AutoCheckOnStartup { get; set; } = true;
     public bool UseMirrorAccelerator { get; set; } = false;
+    public string CustomMirrorPrefix { get; set; } = "";
     public string IgnoredVersion { get; set; } = "";
     public DateTimeOffset? LastCheckedUtc { get; set; }
 
     public void Normalize()
     {
         IgnoredVersion = (IgnoredVersion ?? "").Trim();
+        string mirror = (CustomMirrorPrefix ?? "").Trim();
+        if (!string.IsNullOrEmpty(mirror))
+        {
+            if (!mirror.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+                !mirror.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            {
+                mirror = "https://" + mirror;
+            }
+            if (!mirror.EndsWith('/'))
+                mirror += "/";
+        }
+        CustomMirrorPrefix = mirror;
     }
 }
 
@@ -146,12 +159,13 @@ public enum TrayProtectMode
     Gesture
 }
 
+[JsonConverter(typeof(TrayDeepHideSettingsJsonConverter))]
 public sealed class TrayDeepHideSettings
 {
     /// <summary>当前是否处于「深度隐藏」状态（默认开启，程序启动后会自动对名单内软件重新应用）。</summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>被勾选接管的托盘软件进程名（不含 .exe）。</summary>
+    /// <summary>被勾选接管的托盘软件进程名（不含 .exe）。当开启密码/手势保护时，落盘自动转为本机 DPAPI 密文。</summary>
     public List<string> ProcessNames { get; set; } = [];
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -160,6 +174,9 @@ public sealed class TrayDeepHideSettings
     /// <summary>仅保存加盐 PBKDF2-SHA256 哈希，绝不保存明文密码或手势。</summary>
     public string Salt { get; set; } = "";
     public string SecretHash { get; set; } = "";
+
+    /// <summary>开启验证保护时，将隐藏软件列表与路径经本机用户级 DPAPI 加密后写入此字段，防止配置文件明文泄露名单。</summary>
+    public string EncryptedProcessPayload { get; set; } = "";
 
     /// <summary>常驻后台就绪监控：在托盘图标叠加翠绿/琥珀状态灯，并在二级托盘区灰显未运行项支持一键补启。</summary>
     public bool EnableResidentMonitor { get; set; } = false;
@@ -170,6 +187,14 @@ public sealed class TrayDeepHideSettings
     [JsonIgnore]
     public bool IsProtected =>
         ProtectMode != TrayProtectMode.None && !string.IsNullOrEmpty(Salt) && !string.IsNullOrEmpty(SecretHash);
+
+    public void ClearProtection()
+    {
+        ProtectMode = TrayProtectMode.None;
+        Salt = "";
+        SecretHash = "";
+        EncryptedProcessPayload = "";
+    }
 
     public void SetSecret(string secret)
     {
@@ -238,6 +263,120 @@ public sealed class TrayDeepHideSettings
     }
 }
 
+public sealed class TrayDeepHideSettingsJsonConverter : JsonConverter<TrayDeepHideSettings>
+{
+    private sealed class ProtectedTrayPayload
+    {
+        public List<string> ProcessNames { get; set; } = [];
+        public Dictionary<string, string> KnownExePaths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class DiskDto
+    {
+        public bool Enabled { get; set; } = true;
+        public List<string>? ProcessNames { get; set; }
+        [JsonConverter(typeof(JsonStringEnumConverter))]
+        public TrayProtectMode ProtectMode { get; set; } = TrayProtectMode.None;
+        public string Salt { get; set; } = "";
+        public string SecretHash { get; set; } = "";
+        public string EncryptedProcessPayload { get; set; } = "";
+        public bool EnableResidentMonitor { get; set; }
+        public Dictionary<string, string>? KnownExePaths { get; set; }
+    }
+
+    public override TrayDeepHideSettings Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var dto = JsonSerializer.Deserialize<DiskDto>(ref reader, options);
+        if (dto == null)
+            return new TrayDeepHideSettings();
+
+        var res = new TrayDeepHideSettings
+        {
+            Enabled = dto.Enabled,
+            ProtectMode = dto.ProtectMode,
+            Salt = dto.Salt ?? "",
+            SecretHash = dto.SecretHash ?? "",
+            EncryptedProcessPayload = dto.EncryptedProcessPayload ?? "",
+            EnableResidentMonitor = dto.EnableResidentMonitor,
+            ProcessNames = dto.ProcessNames ?? [],
+            KnownExePaths = dto.KnownExePaths != null
+                ? new Dictionary<string, string>(dto.KnownExePaths, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        };
+
+        if (!string.IsNullOrWhiteSpace(res.EncryptedProcessPayload))
+        {
+            string? plainJson = NativeMethods.DpapiUnprotectString(res.EncryptedProcessPayload);
+            if (!string.IsNullOrWhiteSpace(plainJson))
+            {
+                try
+                {
+                    var payload = JsonSerializer.Deserialize<ProtectedTrayPayload>(plainJson, options);
+                    if (payload != null)
+                    {
+                        if (payload.ProcessNames is { Count: > 0 })
+                        {
+                            foreach (string p in payload.ProcessNames)
+                                res.ProcessNames.Add(p);
+                        }
+                        if (payload.KnownExePaths != null)
+                        {
+                            foreach (var kv in payload.KnownExePaths)
+                                res.KnownExePaths[kv.Key] = kv.Value;
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        res.Normalize();
+        return res;
+    }
+
+    public override void Write(Utf8JsonWriter writer, TrayDeepHideSettings value, JsonSerializerOptions options)
+    {
+        value.Normalize();
+        var dto = new DiskDto
+        {
+            Enabled = value.Enabled,
+            ProtectMode = value.ProtectMode,
+            Salt = value.Salt,
+            SecretHash = value.SecretHash,
+            EnableResidentMonitor = value.EnableResidentMonitor
+        };
+
+        if (value.IsProtected)
+        {
+            string payloadJson = JsonSerializer.Serialize(new ProtectedTrayPayload
+            {
+                ProcessNames = value.ProcessNames,
+                KnownExePaths = value.KnownExePaths
+            });
+            string cipher = NativeMethods.DpapiProtectString(payloadJson);
+            if (!string.IsNullOrEmpty(cipher))
+            {
+                dto.EncryptedProcessPayload = cipher;
+                dto.ProcessNames = [];
+                dto.KnownExePaths = new Dictionary<string, string>();
+            }
+            else
+            {
+                dto.ProcessNames = value.ProcessNames;
+                dto.KnownExePaths = value.KnownExePaths;
+            }
+        }
+        else
+        {
+            dto.EncryptedProcessPayload = "";
+            dto.ProcessNames = value.ProcessNames;
+            dto.KnownExePaths = value.KnownExePaths;
+        }
+
+        JsonSerializer.Serialize(writer, dto, options);
+    }
+}
+
 public enum AppThemeMode
 {
     System,
@@ -255,6 +394,9 @@ public enum AppBackdropMode
 public sealed class PersonalizationSettings
 {
     [JsonConverter(typeof(JsonStringEnumConverter))]
+    public AppLanguage Language { get; set; } = AppLanguage.ZhCn;
+
+    [JsonConverter(typeof(JsonStringEnumConverter))]
     public AppThemeMode ThemeMode { get; set; } = AppThemeMode.System;
 
     public bool UseSystemAccent { get; set; } = true;
@@ -267,6 +409,8 @@ public sealed class PersonalizationSettings
 
     public void Normalize()
     {
+        if (!Enum.IsDefined(typeof(AppLanguage), Language))
+            Language = AppLanguage.ZhCn;
         if (!Enum.IsDefined(typeof(AppThemeMode), ThemeMode))
             ThemeMode = AppThemeMode.System;
         if (!Enum.IsDefined(typeof(AppBackdropMode), BackdropMode))
@@ -277,6 +421,7 @@ public sealed class PersonalizationSettings
 
     public PersonalizationSettings Clone() => new()
     {
+        Language = Language,
         ThemeMode = ThemeMode,
         UseSystemAccent = UseSystemAccent,
         AccentColorHex = AccentColorHex,
@@ -552,6 +697,14 @@ public sealed class BookmarkGlobalSettings
     public bool DesktopLyricsLocked { get; set; } = true;
     public int? DesktopLyricsX { get; set; }
     public int? DesktopLyricsY { get; set; }
+    public int LyricFontSizeDip { get; set; } = 23;
+    public int LyricMaxWidthDip { get; set; } = 760;
+    public string LyricTextColorHex { get; set; } = "#FCFDFF";
+    public string LyricStrokeColorHex { get; set; } = "#0C1014";
+    public int LyricStrokeWidthPercent { get; set; } = 100;
+    public bool LyricShowTranslation { get; set; } = true;
+    public double LyricOffsetSeconds { get; set; } = 0.0;
+    public Dictionary<string, string> CustomLocalLrcPaths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, double> MiniDockEdgeOffsets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public BookmarkStyleSettings DefaultStyle { get; set; } = new();
 
@@ -573,6 +726,24 @@ public sealed class BookmarkGlobalSettings
         {
             EnableFullscreenSlotHotkeys = false;
         }
+
+        LyricFontSizeDip = Math.Clamp(LyricFontSizeDip, 14, 42);
+        LyricMaxWidthDip = Math.Clamp(LyricMaxWidthDip, 360, 1600);
+        LyricTextColorHex = PinBorderSettings.NormalizeHexColor(LyricTextColorHex, "#FCFDFF");
+        LyricStrokeColorHex = PinBorderSettings.NormalizeHexColor(LyricStrokeColorHex, "#0C1014");
+        LyricStrokeWidthPercent = Math.Clamp(LyricStrokeWidthPercent, 50, 180);
+        if (double.IsNaN(LyricOffsetSeconds) || double.IsInfinity(LyricOffsetSeconds))
+            LyricOffsetSeconds = 0.0;
+        LyricOffsetSeconds = Math.Round(Math.Clamp(LyricOffsetSeconds, -10.0, 10.0), 2);
+
+        CustomLocalLrcPaths ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var cleanLrc = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in CustomLocalLrcPaths)
+        {
+            if (!string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+                cleanLrc[kv.Key.Trim()] = kv.Value.Trim();
+        }
+        CustomLocalLrcPaths = cleanLrc;
 
         MiniDockEdgeOffsets ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         var cleanOffsets = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
@@ -610,6 +781,14 @@ public sealed class BookmarkGlobalSettings
         DesktopLyricsLocked = DesktopLyricsLocked,
         DesktopLyricsX = DesktopLyricsX,
         DesktopLyricsY = DesktopLyricsY,
+        LyricFontSizeDip = LyricFontSizeDip,
+        LyricMaxWidthDip = LyricMaxWidthDip,
+        LyricTextColorHex = LyricTextColorHex,
+        LyricStrokeColorHex = LyricStrokeColorHex,
+        LyricStrokeWidthPercent = LyricStrokeWidthPercent,
+        LyricShowTranslation = LyricShowTranslation,
+        LyricOffsetSeconds = LyricOffsetSeconds,
+        CustomLocalLrcPaths = new Dictionary<string, string>(CustomLocalLrcPaths, StringComparer.OrdinalIgnoreCase),
         MiniDockEdgeOffsets = new Dictionary<string, double>(MiniDockEdgeOffsets, StringComparer.OrdinalIgnoreCase),
         DefaultStyle = DefaultStyle.Clone()
     };
@@ -978,18 +1157,36 @@ public enum NotificationCardStyle
     Solid
 }
 
+public enum NotificationMonitorMode
+{
+    Primary,
+    CursorMonitor,
+    SpecificIndex
+}
+
 public sealed class NotificationHubSettings
 {
     public bool Enabled { get; set; } = false;
     public bool EnableWeChat { get; set; } = true;
     public bool UseTransparentUiaHideForWeChat { get; set; } = true;
     public bool EnableQQ { get; set; } = true;
+    public bool EnableWeCom { get; set; } = false;
+    public bool EnableDingTalk { get; set; } = false;
+    public bool EnableFeishu { get; set; } = false;
+    public bool EnableTIM { get; set; } = false;
+    public bool EnableTelegram { get; set; } = false;
+    public bool EnableDiscord { get; set; } = false;
     public bool PrivacyMode { get; set; } = false;
     public bool PauseInFullscreen { get; set; } = true;
     public bool AllowAtMentionInMutedGroup { get; set; } = true;
     public List<string> MutedSenders { get; set; } = [];
     public int DisplayDurationSeconds { get; set; } = 5;
     public int MaxVisibleCards { get; set; } = 3;
+
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public NotificationMonitorMode MonitorMode { get; set; } = NotificationMonitorMode.Primary;
+
+    public int MonitorIndex { get; set; } = 0;
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public NotificationAnchorCorner AnchorCorner { get; set; } = NotificationAnchorCorner.TopRight;
@@ -1012,6 +1209,9 @@ public sealed class NotificationHubSettings
         OpacityPercent = Math.Clamp(OpacityPercent, 55, 100);
         MarginRight = Math.Clamp(MarginRight, 0, 400);
         MarginTop = Math.Clamp(MarginTop, 0, 600);
+        MonitorIndex = Math.Clamp(MonitorIndex, 0, 15);
+        if (!Enum.IsDefined(typeof(NotificationMonitorMode), MonitorMode))
+            MonitorMode = NotificationMonitorMode.Primary;
         if (!Enum.IsDefined(typeof(NotificationAnchorCorner), AnchorCorner))
             AnchorCorner = NotificationAnchorCorner.TopRight;
         if (!Enum.IsDefined(typeof(NotificationCardSizePreset), CardSize))
@@ -1038,6 +1238,28 @@ public sealed class NotificationHubSettings
         string app = string.IsNullOrWhiteSpace(appKey) ? "" : appKey.Trim().ToLowerInvariant();
         string sender = string.IsNullOrWhiteSpace(senderName) ? "" : senderName.Trim();
         return app.Length == 0 || sender.Length == 0 ? "" : $"{app}::{sender}";
+    }
+
+    public static (string AppLabel, string SenderName) FormatMutedKeyForDisplay(string rawKey)
+    {
+        if (string.IsNullOrWhiteSpace(rawKey))
+            return ("未知", "");
+        int idx = rawKey.IndexOf("::", StringComparison.Ordinal);
+        if (idx <= 0)
+            return ("会话", rawKey.Trim());
+        string app = rawKey[..idx].ToLowerInvariant() switch
+        {
+            "wechat" => "微信",
+            "qq" => "QQ",
+            "wecom" => "企业微信",
+            "dingtalk" => "钉钉",
+            "feishu" => "飞书",
+            "tim" => "TIM",
+            "telegram" => "Telegram",
+            "discord" => "Discord",
+            var other => other
+        };
+        return (app, rawKey[(idx + 2)..]);
     }
 
     public bool IsSenderMuted(string appKey, string senderName)
@@ -1070,18 +1292,33 @@ public sealed class NotificationHubSettings
         return true;
     }
 
+    public bool RemoveMutedSender(string rawKey)
+    {
+        if (string.IsNullOrWhiteSpace(rawKey) || MutedSenders == null)
+            return false;
+        return MutedSenders.RemoveAll(k => string.Equals(k, rawKey.Trim(), StringComparison.Ordinal)) > 0;
+    }
+
     public NotificationHubSettings Clone() => new()
     {
         Enabled = Enabled,
         EnableWeChat = EnableWeChat,
         UseTransparentUiaHideForWeChat = UseTransparentUiaHideForWeChat,
         EnableQQ = EnableQQ,
+        EnableWeCom = EnableWeCom,
+        EnableDingTalk = EnableDingTalk,
+        EnableFeishu = EnableFeishu,
+        EnableTIM = EnableTIM,
+        EnableTelegram = EnableTelegram,
+        EnableDiscord = EnableDiscord,
         PrivacyMode = PrivacyMode,
         PauseInFullscreen = PauseInFullscreen,
         AllowAtMentionInMutedGroup = AllowAtMentionInMutedGroup,
         MutedSenders = MutedSenders?.ToList() ?? [],
         DisplayDurationSeconds = DisplayDurationSeconds,
         MaxVisibleCards = MaxVisibleCards,
+        MonitorMode = MonitorMode,
+        MonitorIndex = MonitorIndex,
         AnchorCorner = AnchorCorner,
         CardSize = CardSize,
         CardStyle = CardStyle,
@@ -1089,6 +1326,27 @@ public sealed class NotificationHubSettings
         MarginRight = MarginRight,
         MarginTop = MarginTop
     };
+}
+
+public sealed class WorkspacePreset
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public List<string> EnabledProcessNames { get; set; } = [];
+
+    public void Normalize()
+    {
+        if (string.IsNullOrWhiteSpace(Id))
+            Id = Guid.NewGuid().ToString("N")[..8];
+        Name = (Name ?? "").Trim();
+        if (Name.Length == 0)
+            Name = "未命名场景";
+        EnabledProcessNames = (EnabledProcessNames ?? [])
+            .Select(BindTargetRule.CleanProcessName)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
 }
 
 public sealed class AppConfig
@@ -1103,6 +1361,8 @@ public sealed class AppConfig
     public int AnimationDurationMs { get; set; } = 140;
     public bool BlockOnFullscreen { get; set; } = true;
     public bool HideTrayIcon { get; set; } = false;
+    public bool UseElevatedAutoStart { get; set; } = false;
+    public bool FirstBookmarkTipShown { get; set; } = false;
     public bool OnboardingCompleted { get; set; } = false;
     public bool TargetsInitialized { get; set; } = true;
     public bool SizeMemoryUpgraded { get; set; } = true;
@@ -1118,6 +1378,8 @@ public sealed class AppConfig
     public UpdateSettings Update { get; set; } = new();
     public NotificationHubSettings NotificationHub { get; set; } = new();
     public List<string> FavoritePreferences { get; set; } = [];
+    public List<WorkspacePreset> Presets { get; set; } = [];
+    public string ActivePresetId { get; set; } = "";
     public List<BindTargetRule> Targets { get; set; } = [];
 
     public BookmarkStyleSettings ResolveBookmarkStyle(BindTargetRule? rule) =>
@@ -1170,15 +1432,60 @@ public sealed class AppConfig
     }
 
     [JsonIgnore]
-    public static string ConfigDir => Path.Combine(
+    public static string PortableFlagFilePath => Path.Combine(BaseDir, "portable.flag");
+
+    [JsonIgnore]
+    public static bool IsPortableModeEnabled =>
+        string.IsNullOrWhiteSpace(s_customConfigFilePath) && File.Exists(PortableFlagFilePath);
+
+    [JsonIgnore]
+    public static string LocalAppDataConfigDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "EdgeStudio");
 
     [JsonIgnore]
-    public static string ConfigFilePath => s_customConfigFilePath ?? Path.Combine(ConfigDir, "config.json");
+    public static string ConfigDir => IsPortableModeEnabled ? BaseDir : LocalAppDataConfigDir;
+
+    [JsonIgnore]
+    public static string ConfigFilePath =>
+        s_customConfigFilePath ?? Path.Combine(ConfigDir, "config.json");
 
     [JsonIgnore]
     public static string LegacyConfigFilePath => Path.Combine(BaseDir, "config.json");
+
+    public static bool SetPortableMode(bool enable, AppConfig currentConfig, out string? errorMessage)
+    {
+        errorMessage = null;
+        try
+        {
+            if (enable)
+            {
+                File.WriteAllText(
+                    PortableFlagFilePath,
+                    "EdgeStudio Portable Mode Flag\r\nDeleting this file switches configuration back to %LocalAppData%\\EdgeStudio\\config.json\r\n");
+                currentConfig.Save();
+            }
+            else
+            {
+                if (File.Exists(PortableFlagFilePath))
+                    File.Delete(PortableFlagFilePath);
+                // 切回本机模式后立即把当前配置写入 %LocalAppData%\EdgeStudio\config.json，并清理根目录残留
+                currentConfig.Save();
+                try
+                {
+                    if (File.Exists(LegacyConfigFilePath))
+                        File.Delete(LegacyConfigFilePath);
+                }
+                catch { }
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            return false;
+        }
+    }
 
     [JsonIgnore]
     public static string AutoStartExecutablePath
@@ -1307,12 +1614,19 @@ public sealed class AppConfig
         }
 
         Targets.RemoveAll(r => string.IsNullOrWhiteSpace(r.ProcessName));
+
+        Presets ??= [];
+        foreach (var preset in Presets)
+            preset.Normalize();
+        ActivePresetId = (ActivePresetId ?? "").Trim();
+        if (ActivePresetId.Length > 0 && !Presets.Any(p => string.Equals(p.Id, ActivePresetId, StringComparison.Ordinal)))
+            ActivePresetId = "";
     }
 
     private static void CleanupPortableLegacyConfig(string currentMachineId)
     {
-        // 指定 --config 隔离路径时跳过便携遗留配置清理，防止误扫或误删宿主机/测试配置
-        if (!string.IsNullOrWhiteSpace(s_customConfigFilePath))
+        // 指定 --config 隔离路径或已显式开启真便携模式时，严禁清理根目录 config.json
+        if (!string.IsNullOrWhiteSpace(s_customConfigFilePath) || IsPortableModeEnabled)
             return;
 
         try
@@ -1320,25 +1634,56 @@ public sealed class AppConfig
             if (!File.Exists(LegacyConfigFilePath))
                 return;
 
-            // Only migrate a portable config.json if it explicitly carries this exact machine's ID
+            // 若本机 %LocalAppData% 尚无配置，无损迁移便携目录中的规则（不再要求同 MachineId）
             if (!File.Exists(ConfigFilePath))
             {
                 var legacy = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(LegacyConfigFilePath), JsonOptions);
-                if (legacy != null &&
-                    !string.IsNullOrWhiteSpace(legacy.MachineId) &&
-                    string.Equals(legacy.MachineId, currentMachineId, StringComparison.OrdinalIgnoreCase))
+                if (legacy != null)
                 {
+                    legacy.MachineId = currentMachineId;
+                    SanitizeCrossMachinePaths(legacy);
                     legacy.Normalize();
                     legacy.Save();
                 }
             }
 
-            // Always remove stray config.json from the app folder so shared copies stay clean
             File.Delete(LegacyConfigFilePath);
         }
         catch
         {
             // Ignore cleanup errors on read-only media
+        }
+    }
+
+    private static void SanitizeCrossMachinePaths(AppConfig cfg)
+    {
+        if (cfg.Targets != null)
+        {
+            foreach (var r in cfg.Targets)
+            {
+                if (!string.IsNullOrWhiteSpace(r.ExePath) && !File.Exists(r.ExePath))
+                    r.ExePath = "";
+            }
+        }
+
+        if (cfg.TrayDeepHide?.KnownExePaths != null)
+        {
+            var invalidKeys = cfg.TrayDeepHide.KnownExePaths
+                .Where(kv => string.IsNullOrWhiteSpace(kv.Value) || !File.Exists(kv.Value))
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (string k in invalidKeys)
+                cfg.TrayDeepHide.KnownExePaths.Remove(k);
+        }
+
+        if (cfg.Bookmark?.CustomLocalLrcPaths != null)
+        {
+            var deadLrc = cfg.Bookmark.CustomLocalLrcPaths
+                .Where(kv => string.IsNullOrWhiteSpace(kv.Value) || !File.Exists(kv.Value))
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (string k in deadLrc)
+                cfg.Bookmark.CustomLocalLrcPaths.Remove(k);
         }
     }
 
@@ -1369,15 +1714,13 @@ public sealed class AppConfig
 
                             if (!sameMachine)
                             {
-                                // Foreign or unverified machine config: never leak bound apps from another PC
-                                loaded.Targets.Clear();
-                                loaded.TrayDeepHide = new TrayDeepHideSettings();
-                                loaded.FavoritePreferences = [];
-                                loaded.OnboardingCompleted = false;
+                                // 跨电脑迁移/便携 U 盘漫游：完整保留用户的贴边规则、书签样式、快捷键与偏好，仅温和剔除本机不存在的硬编码路径
+                                SanitizeCrossMachinePaths(loaded);
                                 loaded.MachineId = currentMachineId;
                             }
 
                             loaded.Normalize();
+                            LocalizationService.SetLanguage(loaded.Personalization.Language, raiseEvent: false);
                             if (needSave) loaded.Save();
                             return loaded;
                         }
@@ -1396,8 +1739,113 @@ public sealed class AppConfig
 
         var cfg = new AppConfig { MachineId = currentMachineId };
         cfg.Normalize();
+        LocalizationService.SetLanguage(cfg.Personalization.Language, raiseEvent: false);
         cfg.Save();
         return cfg;
+    }
+
+    public bool ExportToFile(string filePath, bool includeLocalPaths, bool includeTrayList, out string? errorMessage)
+    {
+        errorMessage = null;
+        try
+        {
+            string rawJson = JsonSerializer.Serialize(this, JsonOptions);
+            var clone = JsonSerializer.Deserialize<AppConfig>(rawJson, JsonOptions) ?? new AppConfig();
+            clone.MachineId = "";
+
+            // 导出备份始终脱敏密码/手势哈希，杜绝泄漏与跨机锁死
+            clone.TrayDeepHide.ClearProtection();
+            if (!includeTrayList)
+            {
+                clone.TrayDeepHide.ProcessNames.Clear();
+                clone.TrayDeepHide.KnownExePaths.Clear();
+            }
+
+            if (!includeLocalPaths)
+            {
+                foreach (var r in clone.Targets)
+                    r.ExePath = "";
+                clone.TrayDeepHide.KnownExePaths.Clear();
+                clone.Bookmark.CustomLocalLrcPaths.Clear();
+            }
+
+            clone.Normalize();
+            string? dir = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrWhiteSpace(dir))
+                Directory.CreateDirectory(dir);
+            File.WriteAllText(filePath, JsonSerializer.Serialize(clone, JsonOptions));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            return false;
+        }
+    }
+
+    public bool ImportFromFile(string filePath, out string? errorMessage)
+    {
+        errorMessage = null;
+        try
+        {
+            if (!File.Exists(filePath))
+            {
+                errorMessage = "找不到指定的配置文件。";
+                return false;
+            }
+
+            string raw = File.ReadAllText(filePath);
+            var imported = JsonSerializer.Deserialize<AppConfig>(raw, JsonOptions);
+            if (imported == null)
+            {
+                errorMessage = "配置文件格式无效。";
+                return false;
+            }
+
+            SanitizeCrossMachinePaths(imported);
+            imported.Normalize();
+
+            // 将导入的数据应用到当前实例（保留当前机器码，若当前已开启隐私锁且导入包无保护，保留或覆盖非敏感项）
+            SnapThreshold = imported.SnapThreshold;
+            UnsnapThreshold = imported.UnsnapThreshold;
+            MaxSmallModeWidth = imported.MaxSmallModeWidth;
+            HideDelayMs = imported.HideDelayMs;
+            AnimationDurationMs = imported.AnimationDurationMs;
+            BlockOnFullscreen = imported.BlockOnFullscreen;
+            UseElevatedAutoStart = imported.UseElevatedAutoStart;
+            DesktopDoubleClick = imported.DesktopDoubleClick;
+            PinBorder = imported.PinBorder;
+            Personalization = imported.Personalization;
+            Bookmark = imported.Bookmark;
+            Hotkeys = imported.Hotkeys;
+            Update = imported.Update;
+            NotificationHub = imported.NotificationHub;
+            FavoritePreferences = imported.FavoritePreferences;
+            Presets = imported.Presets;
+            ActivePresetId = imported.ActivePresetId;
+            Targets = imported.Targets;
+
+            if (!TrayDeepHide.IsProtected)
+            {
+                TrayDeepHide.Enabled = imported.TrayDeepHide.Enabled;
+                TrayDeepHide.EnableResidentMonitor = imported.TrayDeepHide.EnableResidentMonitor;
+                if (imported.TrayDeepHide.ProcessNames.Count > 0)
+                    TrayDeepHide.ProcessNames = imported.TrayDeepHide.ProcessNames;
+                foreach (var kv in imported.TrayDeepHide.KnownExePaths)
+                    TrayDeepHide.KnownExePaths[kv.Key] = kv.Value;
+            }
+
+            MachineId = GetCurrentMachineId();
+            Normalize();
+            LocalizationService.SetLanguage(Personalization.Language, raiseEvent: true);
+            Save();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            return false;
+        }
     }
 
     public string Save()

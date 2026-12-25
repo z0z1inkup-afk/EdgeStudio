@@ -30,6 +30,12 @@ internal enum BookmarkInteractionKind
     MiddleClick,
     ContextPinCompare,
     ContextToggleTopmost,
+    ContextMoveToLeft,
+    ContextMoveToRight,
+    ContextMoveToTop,
+    ContextMoveToBottom,
+    ContextReorderPrev,
+    ContextReorderNext,
     ContextUndock,
     ContextOpenRuleSettings,
     DragOffsetChanged,
@@ -895,6 +901,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
             case NativeMethods.WM_RBUTTONUP:
                 NativeMethods.GetCursorPos(out var rpt);
+                int singleGroupCount = _entries.Values.Count(e => e.MonitorHandle == entry.MonitorHandle && e.Edge == entry.Edge);
                 ShowContextMenu(
                     rpt,
                     entry.TargetHwnd,
@@ -905,7 +912,9 @@ internal sealed class EdgeBookmarkManager : IDisposable
                     entry.ExePath,
                     entry.SlotState,
                     entry.IsPinnedCompare,
-                    entry.IsWindowPinned);
+                    entry.IsWindowPinned,
+                    entry.Edge,
+                    singleGroupCount);
                 return IntPtr.Zero;
 
             case NativeMethods.WM_XBUTTONDOWN:
@@ -1218,7 +1227,9 @@ internal sealed class EdgeBookmarkManager : IDisposable
                         slotReq.ExePath,
                         slotReq.SlotState,
                         slotReq.IsPinnedCompare,
-                        slotReq.IsWindowPinned);
+                        slotReq.IsWindowPinned,
+                        dock.Key.Edge,
+                        dock.CurrentSlots.Count);
                 }
                 return IntPtr.Zero;
 
@@ -1287,7 +1298,9 @@ internal sealed class EdgeBookmarkManager : IDisposable
         string exePath,
         BookmarkSlotState slotState,
         bool isPinnedCompare,
-        bool isWindowTopmost)
+        bool isWindowTopmost,
+        DockEdge currentEdge = DockEdge.None,
+        int groupSlotCount = 1)
     {
         CloseContextMenu();
 
@@ -1301,26 +1314,71 @@ internal sealed class EdgeBookmarkManager : IDisposable
             new()
             {
                 Action = BookmarkInteractionKind.ContextPinCompare,
-                Label = isPinnedCompare ? "取消临时钉住" : "临时钉住对照",
+                Label = isPinnedCompare
+                    ? LocalizationService.Tr("取消临时钉住 (中键)", "Unpin Compare (Middle-Click)")
+                    : LocalizationService.Tr("临时钉住对照 (中键)", "Pin for Compare (Middle-Click)"),
                 Icon = ContextMenuIconKind.Pin,
                 IsChecked = isPinnedCompare
             },
             new()
             {
                 Action = BookmarkInteractionKind.ContextToggleTopmost,
-                Label = "切换窗口置顶",
+                Label = LocalizationService.Tr("切换窗口置顶", "Toggle Always-on-Top"),
                 Icon = ContextMenuIconKind.Topmost,
                 IsChecked = isWindowTopmost,
                 IsDisabled = slotState == BookmarkSlotState.TrayResident && !NativeMethods.IsWindow(targetHwnd)
             }
         };
 
+        // 显式跨边转移菜单项（附 Ctrl+拖拽 快捷键提示，降低隐形手势学习门槛）
+        (DockEdge Edge, BookmarkInteractionKind Kind, string Zh, string En)[] edgeOptions =
+        [
+            (DockEdge.Left, BookmarkInteractionKind.ContextMoveToLeft, "移至屏幕左侧", "Move to Left Edge"),
+            (DockEdge.Right, BookmarkInteractionKind.ContextMoveToRight, "移至屏幕右侧", "Move to Right Edge"),
+            (DockEdge.Top, BookmarkInteractionKind.ContextMoveToTop, "移至屏幕顶部", "Move to Top Edge"),
+            (DockEdge.Bottom, BookmarkInteractionKind.ContextMoveToBottom, "移至屏幕底部", "Move to Bottom Edge")
+        ];
+        bool firstEdgeAdded = false;
+        foreach (var opt in edgeOptions)
+        {
+            if (opt.Edge == currentEdge) continue;
+            string hint = !firstEdgeAdded
+                ? LocalizationService.Tr(" (Ctrl+拖)", " (Ctrl+Drag)")
+                : "";
+            items.Add(new BookmarkContextMenuItem
+            {
+                Action = opt.Kind,
+                Label = LocalizationService.Tr(opt.Zh, opt.En) + hint,
+                Icon = ContextMenuIconKind.MoveEdge,
+                SeparatorBefore = !firstEdgeAdded
+            });
+            firstEdgeAdded = true;
+        }
+
+        // 同边多槽位时提供显式组内换位项（附 Shift+拖拽 提示）
+        if (groupSlotCount >= 2)
+        {
+            items.Add(new BookmarkContextMenuItem
+            {
+                Action = BookmarkInteractionKind.ContextReorderPrev,
+                Label = LocalizationService.Tr("组内前移一位 (Shift+拖)", "Move Slot Up/Left (Shift+Drag)"),
+                Icon = ContextMenuIconKind.ReorderUp,
+                SeparatorBefore = true
+            });
+            items.Add(new BookmarkContextMenuItem
+            {
+                Action = BookmarkInteractionKind.ContextReorderNext,
+                Label = LocalizationService.Tr("组内后移一位", "Move Slot Down/Right"),
+                Icon = ContextMenuIconKind.ReorderDown
+            });
+        }
+
         if (!string.IsNullOrEmpty(ruleId))
         {
             items.Add(new BookmarkContextMenuItem
             {
                 Action = BookmarkInteractionKind.ContextOpenRuleSettings,
-                Label = "独立规则设置...",
+                Label = LocalizationService.Tr("独立规则设置...", "App Rule Settings..."),
                 Icon = ContextMenuIconKind.Settings,
                 SeparatorBefore = true
             });
@@ -1329,7 +1387,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
         items.Add(new BookmarkContextMenuItem
         {
             Action = BookmarkInteractionKind.ContextUndock,
-            Label = "取消贴边隐藏",
+            Label = LocalizationService.Tr("取消贴边隐藏", "Undock & Restore"),
             Icon = ContextMenuIconKind.Undock,
             IsDanger = true,
             SeparatorBefore = string.IsNullOrEmpty(ruleId)

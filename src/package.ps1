@@ -1,4 +1,8 @@
-﻿$ErrorActionPreference = "Stop"
+﻿param(
+    [switch]$IncludeLiteFrameworkDependent
+)
+
+$ErrorActionPreference = "Stop"
 
 $rootDir    = Split-Path -Parent $PSScriptRoot
 $srcDir     = $PSScriptRoot
@@ -43,8 +47,16 @@ try {
     }
     Copy-Item (Join-Path $srcDir "app.ico") (Join-Path $pkgAppDir "app.ico") -Force
 
-    # Strip any third-party .pdb or .xml doc files to keep package lean and clean (preserves Assets\Fonts\*.ttf & LICENSE)
+    # Strip third-party .pdb/.xml docs, unused locale satellite folders, and unused Windows AI / NPU native payloads (~40 MB savings)
     Get-ChildItem $pkgAppDir -Recurse -Include *.pdb,*.xml -File -ErrorAction SilentlyContinue | Remove-Item -Force
+    $keepLocales = @("zh-CN", "zh-Hans", "en-US")
+    Get-ChildItem $pkgAppDir -Directory -ErrorAction SilentlyContinue | Where-Object {
+        ($_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){1,2}$' -and $keepLocales -notcontains $_.Name) -or ($_.Name -eq "NpuDetect")
+    } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($unusedBin in @("onnxruntime.dll", "DirectML.dll")) {
+        $binPath = Join-Path $pkgAppDir $unusedBin
+        if (Test-Path $binPath) { Remove-Item $binPath -Force -ErrorAction SilentlyContinue }
+    }
 
     Write-Host "[3/5] Compiling root launcher EdgeStudio.exe & writing end-user README..."
     $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -175,6 +187,38 @@ try {
     $sha256 = (Get-FileHash $zipPath -Algorithm SHA256).Hash
     Write-Host "Package complete: $zipPath ($sizeMb MB)"
     Write-Host "SHA-256: $sha256"
+
+    if ($IncludeLiteFrameworkDependent) {
+        Write-Host "[Bonus] Building lightweight framework-dependent package..."
+        $liteStage = Join-Path $env:TEMP ("EdgeStudio_LiteStage_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+        $liteFolder = Join-Path $liteStage "EdgeStudio"
+        $liteAppDir = Join-Path $liteFolder "app"
+        $liteZipPath = Join-Path $releaseDir "EdgeStudio_v${appVersion}_win-x64_lite_fd.zip"
+        try {
+            New-Item -ItemType Directory -Path $liteAppDir -Force | Out-Null
+            dotnet publish (Join-Path $srcDir "EdgeStudio.csproj") `
+                -c Release -r win-x64 --self-contained false `
+                -p:WindowsAppSDKSelfContained=false -p:DebugType=none -p:DebugSymbols=false `
+                -o $liteAppDir
+            if ($LASTEXITCODE -ne 0) { throw "Lite dotnet publish failed" }
+            $lPri = Join-Path $liteAppDir "EdgeStudio.pri"
+            if (Test-Path $lPri) { Copy-Item $lPri (Join-Path $liteAppDir "resources.pri") -Force }
+            Copy-Item (Join-Path $srcDir "app.ico") (Join-Path $liteAppDir "app.ico") -Force
+            Copy-Item $outLauncher (Join-Path $liteFolder "EdgeStudio.exe") -Force
+            Copy-Item (Join-Path $pkgFolder "使用说明（必读）.txt") (Join-Path $liteFolder "使用说明（必读）.txt") -Force
+            Get-ChildItem $liteAppDir -Recurse -Include *.pdb,*.xml -File -ErrorAction SilentlyContinue | Remove-Item -Force
+            Get-ChildItem $liteAppDir -Directory -ErrorAction SilentlyContinue | Where-Object {
+                ($_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){1,2}$' -and $keepLocales -notcontains $_.Name)
+            } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path $liteZipPath) { Remove-Item $liteZipPath -Force }
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($liteStage, $liteZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+            $liteMb = [math]::Round((Get-Item $liteZipPath).Length / 1MB, 2)
+            Write-Host "Lite Package complete: $liteZipPath ($liteMb MB)"
+        }
+        finally {
+            if (Test-Path $liteStage) { Remove-Item $liteStage -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
 }
 finally {
     Remove-Item (Join-Path $srcDir "bin"), (Join-Path $srcDir "obj") -Recurse -Force -ErrorAction SilentlyContinue

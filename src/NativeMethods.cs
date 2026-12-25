@@ -941,6 +941,9 @@ internal static class NativeMethods
     [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool GetOpenFileNameW(ref OPENFILENAMEW lpofn);
 
+    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetSaveFileNameW(ref OPENFILENAMEW lpofn);
+
     [DllImport("ole32.dll")]
     private static extern int CoCreateInstance(
         ref Guid rclsid,
@@ -1512,4 +1515,233 @@ internal static class NativeMethods
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
+
+    // ───────────────────────── 通用文件打开/保存对话框、多显示器枚举与 DPAPI 加密 ─────────────────────────
+
+    public static string? ShowOpenFileDialog(IntPtr ownerHwnd, string title, string filter)
+    {
+        const int maxChars = 1024;
+        IntPtr fileBuffer = Marshal.AllocHGlobal(maxChars * 2);
+        try
+        {
+            Marshal.WriteInt16(fileBuffer, 0, 0);
+            var ofn = new OPENFILENAMEW
+            {
+                lStructSize = Marshal.SizeOf<OPENFILENAMEW>(),
+                hwndOwner = ownerHwnd,
+                lpstrFilter = filter,
+                nFilterIndex = 1,
+                lpstrFile = fileBuffer,
+                nMaxFile = maxChars,
+                lpstrTitle = title,
+                Flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000008
+            };
+            return GetOpenFileNameW(ref ofn) ? Marshal.PtrToStringUni(fileBuffer) : null;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(fileBuffer);
+        }
+    }
+
+    public static string? ShowSaveFileDialog(IntPtr ownerHwnd, string title, string filter, string defaultFileName, string defaultExt)
+    {
+        const int maxChars = 1024;
+        IntPtr fileBuffer = Marshal.AllocHGlobal(maxChars * 2);
+        try
+        {
+            string seed = string.IsNullOrWhiteSpace(defaultFileName) ? "" : defaultFileName.Trim();
+            if (seed.Length >= maxChars - 1) seed = seed[..(maxChars - 2)];
+            byte[] seedBytes = Encoding.Unicode.GetBytes(seed + "\0");
+            Marshal.Copy(seedBytes, 0, fileBuffer, seedBytes.Length);
+
+            var ofn = new OPENFILENAMEW
+            {
+                lStructSize = Marshal.SizeOf<OPENFILENAMEW>(),
+                hwndOwner = ownerHwnd,
+                lpstrFilter = filter,
+                nFilterIndex = 1,
+                lpstrFile = fileBuffer,
+                nMaxFile = maxChars,
+                lpstrTitle = title,
+                lpstrDefExt = defaultExt,
+                // OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR
+                Flags = 0x00080000 | 0x00000002 | 0x00000800 | 0x00000008
+            };
+            return GetSaveFileNameW(ref ofn) ? Marshal.PtrToStringUni(fileBuffer) : null;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(fileBuffer);
+        }
+    }
+
+    public readonly record struct MonitorDisplayInfo(
+        int Index,
+        IntPtr Handle,
+        bool IsPrimary,
+        RECT MonitorArea,
+        RECT WorkArea,
+        uint Dpi);
+
+    private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
+
+    public static List<MonitorDisplayInfo> GetAllMonitorsInfo()
+    {
+        var raw = new List<(IntPtr Handle, bool IsPrimary, RECT Mon, RECT Work, uint Dpi)>();
+        try
+        {
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr _, ref RECT _, IntPtr _) =>
+            {
+                var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (GetMonitorInfo(hMon, ref mi))
+                {
+                    bool primary = (mi.dwFlags & 1u) != 0;
+                    uint dpi = GetMonitorDpi(hMon);
+                    raw.Add((hMon, primary, mi.rcMonitor, mi.rcWork, dpi));
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch { }
+
+        raw.Sort((a, b) =>
+        {
+            if (a.IsPrimary != b.IsPrimary) return a.IsPrimary ? -1 : 1;
+            int cmpX = a.Mon.Left.CompareTo(b.Mon.Left);
+            return cmpX != 0 ? cmpX : a.Mon.Top.CompareTo(b.Mon.Top);
+        });
+
+        var result = new List<MonitorDisplayInfo>(raw.Count);
+        for (int i = 0; i < raw.Count; i++)
+        {
+            var item = raw[i];
+            result.Add(new MonitorDisplayInfo(i, item.Handle, item.IsPrimary, item.Mon, item.Work, item.Dpi));
+        }
+        return result;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DATA_BLOB
+    {
+        public int cbData;
+        public IntPtr pbData;
+    }
+
+    private const uint CRYPTPROTECT_UI_FORBIDDEN = 0x1;
+
+    [DllImport("crypt32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CryptProtectData(
+        ref DATA_BLOB pDataIn,
+        string? szDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("crypt32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CryptUnprotectData(
+        ref DATA_BLOB pDataIn,
+        IntPtr ppszDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr LocalFree(IntPtr hMem);
+
+    public static string DpapiProtectString(string plainText)
+    {
+        if (string.IsNullOrEmpty(plainText))
+            return string.Empty;
+
+        byte[] bytes = Encoding.UTF8.GetBytes(plainText);
+        IntPtr inPtr = Marshal.AllocHGlobal(bytes.Length);
+        try
+        {
+            Marshal.Copy(bytes, 0, inPtr, bytes.Length);
+            var inBlob = new DATA_BLOB { cbData = bytes.Length, pbData = inPtr };
+            if (!CryptProtectData(ref inBlob, "EdgeStudio.TrayPrivacy", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out var outBlob) ||
+                outBlob.pbData == IntPtr.Zero || outBlob.cbData <= 0)
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                byte[] cipher = new byte[outBlob.cbData];
+                Marshal.Copy(outBlob.pbData, cipher, 0, outBlob.cbData);
+                return Convert.ToBase64String(cipher);
+            }
+            finally
+            {
+                LocalFree(outBlob.pbData);
+            }
+        }
+        catch
+        {
+            return string.Empty;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(inPtr);
+        }
+    }
+
+    public static string? DpapiUnprotectString(string? base64Cipher)
+    {
+        if (string.IsNullOrWhiteSpace(base64Cipher))
+            return null;
+
+        byte[] cipher;
+        try
+        {
+            cipher = Convert.FromBase64String(base64Cipher.Trim());
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (cipher.Length == 0)
+            return null;
+
+        IntPtr inPtr = Marshal.AllocHGlobal(cipher.Length);
+        try
+        {
+            Marshal.Copy(cipher, 0, inPtr, cipher.Length);
+            var inBlob = new DATA_BLOB { cbData = cipher.Length, pbData = inPtr };
+            if (!CryptUnprotectData(ref inBlob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out var outBlob) ||
+                outBlob.pbData == IntPtr.Zero || outBlob.cbData < 0)
+            {
+                return null;
+            }
+
+            try
+            {
+                if (outBlob.cbData == 0) return string.Empty;
+                byte[] plain = new byte[outBlob.cbData];
+                Marshal.Copy(outBlob.pbData, plain, 0, outBlob.cbData);
+                return Encoding.UTF8.GetString(plain);
+            }
+            finally
+            {
+                LocalFree(outBlob.pbData);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(inPtr);
+        }
+    }
 }

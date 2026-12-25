@@ -17,7 +17,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>EdgeStudio</AssemblyName>
     <RootNamespace>SteamEdgeHide</RootNamespace>
-    <Version>3.7.1</Version>
+    <Version>3.8.0</Version>
     <Product>EdgeStudio</Product>
     <Description>现代极简桌面窗口贴边隐藏与置顶工作台 (WinUI 3)</Description>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
@@ -25,6 +25,7 @@
     <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
     <GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode>
     <GarbageCollectionConserveMemory>5</GarbageCollectionConserveMemory>
+    <SatelliteResourceLanguages>zh-CN;zh-Hans;en-US</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>

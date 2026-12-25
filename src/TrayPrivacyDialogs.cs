@@ -209,7 +209,67 @@ public static class TrayPrivacyDialogs
         };
         root.Children.Add(err);
 
+        // 忘记密码 / 手势自救折叠面板（二次确认后强制还原全部隐藏图标并解除密码锁）
+        var forgotConfirmPanel = new Border
+        {
+            Visibility = Visibility.Collapsed,
+            CornerRadius = new CornerRadius(10),
+            Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 245, 240, 242)),
+            BorderBrush = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 226, 208, 212)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 10, 12, 10)
+        };
+        var forgotConfirmStack = new StackPanel { Spacing = 8 };
+        forgotConfirmStack.Children.Add(new TextBlock
+        {
+            Text = "安全重置说明：为防止他人在无感知下篡改名单，重置将立即清除密码锁，并把所有已隐藏的托盘图标全部恢复显示到系统任务栏。",
+            FontFamily = SettingsUiKit.EditorialFont,
+            Language = "zh-CN",
+            FontSize = 11.5,
+            LineHeight = 17,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = s_inkPrimary
+        });
+        var btnConfirmForgotReset = new Button
+        {
+            Content = "确认清除密码并还原全部托盘图标",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Language = "zh-CN"
+        };
+        SettingsUiKit.ApplyButtonStyle(btnConfirmForgotReset, "DangerOutlineButtonStyle");
+        btnConfirmForgotReset.Height = 30;
+        btnConfirmForgotReset.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
+        btnConfirmForgotReset.FontSize = 12;
+        forgotConfirmStack.Children.Add(btnConfirmForgotReset);
+        forgotConfirmPanel.Child = forgotConfirmStack;
+
+        var btnForgotToggle = new Button
+        {
+            Content = "忘记密码或手势？点击安全重置",
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Language = "zh-CN"
+        };
+        SettingsUiKit.ApplyButtonStyle(btnForgotToggle, "SubtleGhostButtonStyle");
+        btnForgotToggle.Height = 26;
+        btnForgotToggle.Padding = new Thickness(6, 0, 6, 0);
+        btnForgotToggle.FontSize = 11.5;
+        btnForgotToggle.Click += (_, _) =>
+        {
+            forgotConfirmPanel.Visibility = forgotConfirmPanel.Visibility == Visibility.Visible
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+        };
+        root.Children.Add(btnForgotToggle);
+        root.Children.Add(forgotConfirmPanel);
+
         bool verified = false;
+        btnConfirmForgotReset.Click += (_, _) =>
+        {
+            App.Current.ResetForgottenTrayProtectionAndRestoreAll();
+            verified = true;
+            dlg.Hide();
+        };
+
         int fails = 0;
         dlg.PrimaryButtonClick += (_, args) =>
         {
@@ -222,7 +282,13 @@ public static class TrayPrivacyDialogs
 
             fails++;
             if (fails >= MaxVerifyAttempts)
+            {
+                args.Cancel = true;
+                err.Text = "连续验证失败次数已达上限，若遗忘密码可点击下方「忘记密码或手势」安全重置。";
+                err.Visibility = Visibility.Visible;
+                forgotConfirmPanel.Visibility = Visibility.Visible;
                 return;
+            }
 
             args.Cancel = true;
             err.Text = $"验证未通过，还可尝试 {MaxVerifyAttempts - fails} 次";
@@ -567,8 +633,8 @@ public static class TrayPrivacyDialogs
                 {
                     normalHint = "防闪烁已跳过";
                     normalHintBrush = new SolidColorBrush(Color.FromArgb(255, 217, 119, 6));
-                    hoverHint = "移出名单";
-                    chipTooltip = $"{SystemTrayManager.GetAntiFlickerReason(proc)}\n点击可从列表移除";
+                    hoverHint = "点击重试隐藏";
+                    chipTooltip = $"{SystemTrayManager.GetAntiFlickerReason(proc)}\n左键点击：重置防闪烁保护并立即重试隐藏\n在下方列表取消勾选可移出名单";
                 }
                 else if (iconInfo?.IsHidden == true)
                 {
@@ -630,6 +696,13 @@ public static class TrayPrivacyDialogs
                 };
                 chipBtn.Click += (_, _) =>
                 {
+                    if (applying && SystemTrayManager.IsProcessAntiFlickerSuppressed(proc))
+                    {
+                        SystemTrayManager.ResetAntiFlickerForProcess(proc);
+                        RebuildList();
+                        return;
+                    }
+
                     selected.Remove(proc);
                     if (rowCheckBoxes.TryGetValue(proc, out var cb))
                         cb.IsChecked = false;
@@ -673,18 +746,47 @@ public static class TrayPrivacyDialogs
 
                 bool antiFlicker = SystemTrayManager.IsProcessAntiFlickerSuppressed(g.Key);
                 string place = antiFlicker
-                    ? "防闪烁已跳过（软件自行重显）"
+                    ? "防闪烁已跳过（点上方胶囊或右侧按钮可重试）"
                     : (g.Any(i => i.IsHidden)
                         ? "已深度隐藏"
                         : (g.Any(i => !i.InOverflow) ? "任务栏外显区" : "折叠隐藏区"));
                 string extra = g.Count() > 1 ? $" · {g.Count()} 个图标" : string.Empty;
                 var rowCb = CreateRow(g.Key, first.DisplayText, $"{g.Key}.exe · {place}{extra}", withPixels);
+                rowCheckBoxes[g.Key] = rowCb;
                 if (antiFlicker)
                 {
                     ToolTipService.SetToolTip(rowCb, SystemTrayManager.GetAntiFlickerReason(g.Key));
+                    var retryGrid = new Grid { ColumnSpacing = 8 };
+                    retryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    retryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    Grid.SetColumn(rowCb, 0);
+                    retryGrid.Children.Add(rowCb);
+
+                    string procKey = g.Key;
+                    var btnRetryHide = new Button
+                    {
+                        Content = "重试隐藏",
+                        Height = 26,
+                        Padding = new Thickness(10, 0, 10, 0),
+                        CornerRadius = new CornerRadius(6),
+                        FontSize = 11.5,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    SettingsUiKit.ApplyButtonStyle(btnRetryHide, "RowActionButtonStyle");
+                    ToolTipService.SetToolTip(btnRetryHide, "解除本次防闪烁跳过状态，重新尝试隐藏该托盘图标");
+                    btnRetryHide.Click += (_, _) =>
+                    {
+                        SystemTrayManager.ResetAntiFlickerForProcess(procKey);
+                        RebuildList();
+                    };
+                    Grid.SetColumn(btnRetryHide, 1);
+                    retryGrid.Children.Add(btnRetryHide);
+                    listPanel.Children.Add(retryGrid);
                 }
-                rowCheckBoxes[g.Key] = rowCb;
-                listPanel.Children.Add(rowCb);
+                else
+                {
+                    listPanel.Children.Add(rowCb);
+                }
             }
 
             foreach (string name in selected.Where(n => !shown.Contains(n)).OrderBy(n => n, StringComparer.OrdinalIgnoreCase))

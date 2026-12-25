@@ -403,6 +403,32 @@ public sealed class SystemTrayManager : IDisposable
         return "该软件持续自行重置托盘可见状态（如定时刷新温度/状态），已自动启用防闪烁保护并停止重复隐藏。";
     }
 
+    public static IReadOnlyList<string> GetAllAntiFlickerSuppressedProcesses()
+    {
+        lock (s_gate)
+        {
+            PruneDeadAntiFlickerLocked();
+            return s_antiFlickerSuppressed.Values
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+    }
+
+    public static bool ResetAntiFlickerForProcess(string processName)
+    {
+        if (string.IsNullOrWhiteSpace(processName)) return false;
+        bool hadAny;
+        lock (s_gate)
+        {
+            PruneDeadAntiFlickerLocked();
+            hadAny = s_antiFlickerSuppressed.Values.Any(p => string.Equals(p, processName, StringComparison.OrdinalIgnoreCase));
+            ClearAntiFlickerForProcessLocked(processName);
+        }
+        App.Current?.TrayManager?.Reconcile();
+        return hadAny;
+    }
+
     private static void PruneDeadAntiFlickerLocked()
     {
         if (s_antiFlickerSuppressed.Count > 0)

@@ -1,3 +1,7 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Security;
+using System.Security.Principal;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Win32;
@@ -9,6 +13,23 @@ public partial class App : Application
     private const string AutoStartRegPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string AutoStartValueName = "EdgeStudio";
     private const string LegacyAutoStartValueName = "SteamEdgeHide";
+    private const string AutoStartTaskName = "EdgeStudio_AutoStart";
+
+    public static bool IsRunningAsAdministrator { get; } = DetectIsAdministrator();
+
+    private static bool DetectIsAdministrator()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var principal = new WindowsPrincipal(identity);
+            return principal.IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public static new App Current => (App)Application.Current;
 
@@ -37,6 +58,9 @@ public partial class App : Application
     private MessageNotificationWatcher? _notificationWatcher;
     private NotificationToastOverlay? _notificationOverlay;
     private volatile IReadOnlyList<NotificationTargetWindow> _notificationTargetsSnapshot = [];
+    private readonly object _recentNotifyGate = new();
+    private readonly LinkedList<IncomingMessageNotification> _recentNotifications = new();
+    private const int MaxRecentNotificationHistory = 50;
     private TrayIconActionService _trayActionService = null!;
     private long _secondaryTrayUnlockedUntilTick;
     private IntPtr _mediaHoverCandidateHwnd;
@@ -88,6 +112,8 @@ public partial class App : Application
         _dispatcher = DispatcherQueue.GetForCurrentThread();
         _config = AppConfig.Load();
         _config.HideTrayIcon = false;
+        LocalizationService.SetLanguage(_config.Personalization.Language, raiseEvent: false);
+        LocalizationService.LanguageChanged += _ => _dispatcher.TryEnqueue(ApplyLanguageToOpenWindows);
         ThemeManager.ApplyApplicationTheme(_config.Personalization);
 
         _controller = new EdgeHideController(_config, _dispatcher, SaveConfigInternal);
@@ -263,6 +289,15 @@ public partial class App : Application
     {
         try
         {
+            if (IsElevatedTaskAutoStartActive(forceRefresh: true))
+            {
+                // 若任务计划程序高权限自启已激活，移除注册表重复项防止开机双启动
+                using var cleanKey = Registry.CurrentUser.OpenSubKey(AutoStartRegPath, writable: true);
+                cleanKey?.DeleteValue(AutoStartValueName, throwOnMissingValue: false);
+                cleanKey?.DeleteValue(LegacyAutoStartValueName, throwOnMissingValue: false);
+                return;
+            }
+
             using var key = Registry.CurrentUser.OpenSubKey(AutoStartRegPath, writable: true);
             if (key == null) return;
 
@@ -464,6 +499,7 @@ public partial class App : Application
         SaveConfigInternal();
         _trayManager.Reconcile();
         _controller.UpdateConfig(_config);
+        _lyricProviderService?.ApplyBookmarkSettings(_config.Bookmark);
         _desktopLyricOverlay?.ApplySettings(_config.Bookmark, _config.Personalization);
         _notificationOverlay?.UpdateSettings(_config.NotificationHub);
         _notificationWatcher?.UpdateSettings(_config.NotificationHub);
@@ -538,7 +574,47 @@ public partial class App : Application
         }
     }
 
-    public bool IsAutoStartEnabled()
+    private bool _cachedTaskAutoStart;
+    private long _lastTaskAutoStartCheckTick;
+
+    public bool IsElevatedTaskAutoStartActive(bool forceRefresh = false)
+    {
+        long now = Environment.TickCount64;
+        if (!forceRefresh && _lastTaskAutoStartCheckTick != 0 && now - _lastTaskAutoStartCheckTick < 4000)
+            return _cachedTaskAutoStart;
+
+        bool exists = false;
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "schtasks.exe",
+                Arguments = $"/Query /TN \"{AutoStartTaskName}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using var p = Process.Start(psi);
+            if (p != null)
+            {
+                if (p.WaitForExit(2500))
+                    exists = p.ExitCode == 0;
+                else
+                    try { p.Kill(); } catch { }
+            }
+        }
+        catch
+        {
+            exists = false;
+        }
+
+        _cachedTaskAutoStart = exists;
+        _lastTaskAutoStartCheckTick = now;
+        return exists;
+    }
+
+    public bool IsRegistryAutoStartActive()
     {
         try
         {
@@ -554,30 +630,267 @@ public partial class App : Application
         }
     }
 
+    public bool IsAutoStartEnabled() =>
+        IsRegistryAutoStartActive() || IsElevatedTaskAutoStartActive();
+
     public void SetAutoStart(bool enable)
     {
+        bool preferElevated = _config.UseElevatedAutoStart || IsRunningAsAdministrator;
+        if (!ConfigureAutoStartMode(enable, preferElevated, out _) && enable && preferElevated)
+        {
+            // 若用户拒绝了 UAC 提权创建计划任务，回退为标准注册表自启
+            ConfigureAutoStartMode(true, useElevatedTask: false, out _);
+        }
+    }
+
+    public bool ConfigureAutoStartMode(bool enable, bool useElevatedTask, out string? errorMessage)
+    {
+        errorMessage = null;
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(AutoStartRegPath, writable: true);
-            if (key != null)
+            if (!enable)
             {
-                if (enable)
+                RemoveRegistryAutoStart();
+                RemoveScheduledTaskAutoStart(allowUacPrompt: !IsRunningAsAdministrator && IsElevatedTaskAutoStartActive(forceRefresh: true));
+                _cachedTaskAutoStart = false;
+                _lastTaskAutoStartCheckTick = Environment.TickCount64;
+                UiStateChanged?.Invoke();
+                return true;
+            }
+
+            if (useElevatedTask)
+            {
+                if (!CreateOrUpdateElevatedScheduledTask(out errorMessage))
+                    return false;
+
+                RemoveRegistryAutoStart();
+                _config.UseElevatedAutoStart = true;
+                SaveConfigInternal();
+                _cachedTaskAutoStart = true;
+                _lastTaskAutoStartCheckTick = Environment.TickCount64;
+                UiStateChanged?.Invoke();
+                return true;
+            }
+            else
+            {
+                RemoveScheduledTaskAutoStart(allowUacPrompt: !IsRunningAsAdministrator && IsElevatedTaskAutoStartActive(forceRefresh: true));
+                using var key = Registry.CurrentUser.OpenSubKey(AutoStartRegPath, writable: true);
+                if (key != null)
                 {
                     key.SetValue(AutoStartValueName, $"\"{AppConfig.AutoStartExecutablePath}\" --silent");
                     key.DeleteValue(LegacyAutoStartValueName, throwOnMissingValue: false);
                 }
-                else
-                {
-                    key.DeleteValue(AutoStartValueName, throwOnMissingValue: false);
-                    key.DeleteValue(LegacyAutoStartValueName, throwOnMissingValue: false);
-                }
+                _config.UseElevatedAutoStart = false;
+                SaveConfigInternal();
+                _cachedTaskAutoStart = false;
+                _lastTaskAutoStartCheckTick = Environment.TickCount64;
+                UiStateChanged?.Invoke();
+                return true;
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignore registry permission errors
+            errorMessage = ex.Message;
+            return false;
         }
+    }
+
+    private static void RemoveRegistryAutoStart()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(AutoStartRegPath, writable: true);
+            key?.DeleteValue(AutoStartValueName, throwOnMissingValue: false);
+            key?.DeleteValue(LegacyAutoStartValueName, throwOnMissingValue: false);
+        }
+        catch { }
+    }
+
+    private static void RemoveScheduledTaskAutoStart(bool allowUacPrompt)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "schtasks.exe",
+                Arguments = $"/Delete /TN \"{AutoStartTaskName}\" /F",
+                UseShellExecute = allowUacPrompt,
+                CreateNoWindow = !allowUacPrompt,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            if (allowUacPrompt)
+                psi.Verb = "runas";
+
+            using var p = Process.Start(psi);
+            p?.WaitForExit(3500);
+        }
+        catch { }
+    }
+
+    private static bool CreateOrUpdateElevatedScheduledTask(out string? errorMessage)
+    {
+        errorMessage = null;
+        string xmlPath = Path.Combine(Path.GetTempPath(), $"EdgeStudio_Task_{Guid.NewGuid():N}.xml");
+        try
+        {
+            string userId = WindowsIdentity.GetCurrent().Name;
+            string exePath = SecurityElement.Escape(AppConfig.AutoStartExecutablePath);
+            string workDir = SecurityElement.Escape(AppConfig.BaseDir);
+            string escapedUser = SecurityElement.Escape(userId);
+
+            string taskXml = $"""
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>EdgeStudio Elevated Silent Auto-Start (bypasses UAC prompt at sign-in)</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{escapedUser}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{escapedUser}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{exePath}</Command>
+      <Arguments>--silent</Arguments>
+      <WorkingDirectory>{workDir}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+""";
+            File.WriteAllText(xmlPath, taskXml, System.Text.Encoding.Unicode);
+
+            bool needRunAs = !IsRunningAsAdministrator;
+            var psi = new ProcessStartInfo
+            {
+                FileName = "schtasks.exe",
+                Arguments = $"/Create /TN \"{AutoStartTaskName}\" /XML \"{xmlPath}\" /F",
+                UseShellExecute = needRunAs,
+                CreateNoWindow = !needRunAs,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            if (needRunAs)
+                psi.Verb = "runas";
+
+            using var proc = Process.Start(psi);
+            if (proc == null)
+            {
+                errorMessage = "无法启动 schtasks.exe。";
+                return false;
+            }
+            proc.WaitForExit(8000);
+            if (proc.ExitCode != 0)
+            {
+                errorMessage = $"创建高权限自启计划任务失败（退出码 {proc.ExitCode}）。";
+                return false;
+            }
+            return true;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            errorMessage = "已取消管理员授权，未启用高权限计划任务自启。";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            try { if (File.Exists(xmlPath)) File.Delete(xmlPath); } catch { }
+        }
+    }
+
+    public bool RestartAsAdministrator(out string? errorMessage)
+    {
+        errorMessage = null;
+        if (IsRunningAsAdministrator)
+            return true;
+
+        try
+        {
+            SaveConfigInternal();
+            var psi = new ProcessStartInfo
+            {
+                FileName = AppConfig.AutoStartExecutablePath,
+                Arguments = $"--wait-for-pid {Environment.ProcessId}",
+                WorkingDirectory = AppConfig.BaseDir,
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+            Process.Start(psi);
+            ExitApplicationCleanly("RestartAsAdministrator", terminateProcess: true);
+            return true;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            errorMessage = LocalizationService.Tr("已取消管理员权限授权。", "Administrator elevation was canceled.");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            return false;
+        }
+    }
+
+    public void ResetForgottenTrayProtectionAndRestoreAll()
+    {
+        _config.TrayDeepHide.ClearProtection();
+        _config.TrayDeepHide.Enabled = false;
+        SaveConfigInternal();
+        _trayManager.RestoreAll();
+        RefreshTrayStatusAndBadge();
         UiStateChanged?.Invoke();
+        ShowTrayToast(
+            LocalizationService.Tr("托盘隐私锁已重置", "Tray Privacy Lock Reset"),
+            LocalizationService.Tr("已清除忘记的验证密码，并将所有被隐藏的托盘图标还原回系统托盘。", "Cleared forgotten lock and restored all hidden tray icons."));
+    }
+
+    private void ApplyLanguageToOpenWindows()
+    {
+        if (_mainWindow?.Content is DependencyObject mainRoot)
+            LocalizationService.ApplyToVisualTree(mainRoot);
+        if (_trayFlyout?.Content is DependencyObject trayRoot)
+            LocalizationService.ApplyToVisualTree(trayRoot);
+        if (_secondaryTrayFlyout?.Content is DependencyObject secRoot)
+            LocalizationService.ApplyToVisualTree(secRoot);
+        UiStateChanged?.Invoke();
+    }
+
+    public void RefreshConfigWatcherPath()
+    {
+        try
+        {
+            _configWatcher?.Dispose();
+            _configWatcher = null;
+        }
+        catch { }
+        SetupConfigWatcher();
     }
 
     private void OnHotkeyPressed(HotkeyAction action)
@@ -1016,6 +1329,7 @@ public partial class App : Application
     {
         _mediaControlService = new MediaControlService();
         _lyricProviderService = new LyricProviderService(_dispatcher);
+        _lyricProviderService.ApplyBookmarkSettings(_config.Bookmark);
         _desktopLyricOverlay = new DesktopLyricOverlay();
 
         _desktopLyricOverlay.PositionCommitted += (x, y) => _dispatcher.TryEnqueue(() =>
@@ -1024,6 +1338,7 @@ public partial class App : Application
             _config.Bookmark.DesktopLyricsY = y;
             SaveConfigInternal();
         });
+        _desktopLyricOverlay.MenuActionRequested += act => _dispatcher.TryEnqueue(() => HandleDesktopLyricMenuAction(act));
 
         _mediaControlService.MediaStateChanged += () => _dispatcher.TryEnqueue(SyncMediaAndLyricsState);
         _lyricProviderService.CurrentLyricChanged += _ => _dispatcher.TryEnqueue(UpdateMediaViewsWithCurrentLyric);
@@ -1243,8 +1558,61 @@ public partial class App : Application
         {
             var lyricSnap = _mediaControlService.GetBestActiveSnapshot(
                 string.IsNullOrWhiteSpace(_activeMediaProcessName) ? null : _activeMediaProcessName);
-            _desktopLyricOverlay.UpdateLyric(lyricText, lyricSnap);
+            _desktopLyricOverlay.UpdateLyric(
+                lyricText,
+                lyricSnap,
+                _lyricProviderService.CurrentLyricTranslation,
+                _lyricProviderService.CurrentLineProgress);
         }
+    }
+
+    private void HandleDesktopLyricMenuAction(DesktopLyricMenuAction action)
+    {
+        if (IsExiting) return;
+        switch (action)
+        {
+            case DesktopLyricMenuAction.LockLyrics:
+                _config.Bookmark.DesktopLyricsLocked = true;
+                break;
+            case DesktopLyricMenuAction.ToggleTranslation:
+                _config.Bookmark.LyricShowTranslation = !_config.Bookmark.LyricShowTranslation;
+                break;
+            case DesktopLyricMenuAction.OffsetEarlierHalfSec:
+                _config.Bookmark.LyricOffsetSeconds = Math.Clamp(Math.Round(_config.Bookmark.LyricOffsetSeconds + 0.5, 2), -10.0, 10.0);
+                break;
+            case DesktopLyricMenuAction.OffsetLaterHalfSec:
+                _config.Bookmark.LyricOffsetSeconds = Math.Clamp(Math.Round(_config.Bookmark.LyricOffsetSeconds - 0.5, 2), -10.0, 10.0);
+                break;
+            case DesktopLyricMenuAction.OffsetReset:
+                _config.Bookmark.LyricOffsetSeconds = 0.0;
+                break;
+            case DesktopLyricMenuAction.CycleNextCandidate:
+                _lyricProviderService?.CycleCandidateAndRefetch();
+                return;
+            case DesktopLyricMenuAction.BindLocalLrcFile:
+            {
+                string? lrcPath = NativeMethods.ShowOpenFileDialog(
+                    IntPtr.Zero,
+                    LocalizationService.Tr("选择当前播放歌曲的本地 .lrc 歌词文件", "Select local .lrc lyric file for current track"),
+                    "LRC 歌词文件 (*.lrc)\0*.lrc\0所有文件 (*.*)\0*.*\0\0");
+                if (!string.IsNullOrWhiteSpace(lrcPath))
+                {
+                    _lyricProviderService?.BindLocalLrcForCurrentTrack(lrcPath, _config.Bookmark);
+                    SaveConfigInternal();
+                }
+                return;
+            }
+            case DesktopLyricMenuAction.DisableDesktopLyrics:
+                _config.Bookmark.EnableDesktopLyrics = false;
+                break;
+        }
+
+        _config.Bookmark.Normalize();
+        SaveConfigInternal();
+        _lyricProviderService?.ApplyBookmarkSettings(_config.Bookmark);
+        _desktopLyricOverlay?.ApplySettings(_config.Bookmark, _config.Personalization);
+        UpdateMediaViewsWithCurrentLyric();
+        UiStateChanged?.Invoke();
     }
 
     private void RefreshNotificationTargetsSnapshot()
@@ -1261,17 +1629,12 @@ public partial class App : Application
         _notificationOverlay.CardActivated += msg => _dispatcher.TryEnqueue(() =>
         {
             if (IsExiting) return;
-            _controller.TryActivateNotificationTarget(msg.SourceHwnd, msg.ProcessName);
+            _controller.TryActivateNotificationTarget(msg.SourceHwnd, msg.ProcessName, msg.AppKey, msg.SenderName);
         });
         _notificationOverlay.CardMuteRequested += msg => _dispatcher.TryEnqueue(() =>
         {
             if (IsExiting) return;
-            if (_config.NotificationHub.AddMutedSender(msg.AppKey, msg.SenderName))
-            {
-                _config.NotificationHub.Normalize();
-                SaveConfigInternal();
-                _notificationWatcher?.UpdateSettings(_config.NotificationHub);
-            }
+            MuteNotificationSender(msg.AppKey, msg.SenderName);
         });
 
         RefreshNotificationTargetsSnapshot();
@@ -1280,10 +1643,60 @@ public partial class App : Application
         _notificationWatcher.MessageReceived += msg => _dispatcher.TryEnqueue(() =>
         {
             if (IsExiting) return;
+            RecordRecentNotification(msg);
             _notificationOverlay?.PushNotification(msg);
         });
         _notificationWatcher.Start(_config.NotificationHub);
         _controller.SyncWeChatOffscreenHideMode();
+    }
+
+    private void RecordRecentNotification(IncomingMessageNotification msg)
+    {
+        lock (_recentNotifyGate)
+        {
+            _recentNotifications.AddFirst(msg);
+            while (_recentNotifications.Count > MaxRecentNotificationHistory)
+                _recentNotifications.RemoveLast();
+        }
+    }
+
+    public List<IncomingMessageNotification> GetRecentNotificationsSnapshot()
+    {
+        lock (_recentNotifyGate)
+        {
+            return _recentNotifications.ToList();
+        }
+    }
+
+    public void ClearRecentNotifications()
+    {
+        lock (_recentNotifyGate)
+        {
+            _recentNotifications.Clear();
+        }
+    }
+
+    public void MuteNotificationSender(string appKey, string senderName)
+    {
+        if (_config.NotificationHub.AddMutedSender(appKey, senderName))
+        {
+            _config.NotificationHub.Normalize();
+            SaveConfigInternal();
+            _notificationWatcher?.UpdateSettings(_config.NotificationHub);
+            UiStateChanged?.Invoke();
+        }
+    }
+
+    public IReadOnlyList<(string AppKey, string AppLabel, bool Enabled, bool Healthy, string StatusText)> GetNotificationDiagnostics() =>
+        _notificationWatcher?.GetDiagnosticsSnapshot() ?? [];
+
+    public void OpenNotificationHistoryFromTray()
+    {
+        ShowMainWindow();
+        if (_mainWindow != null)
+        {
+            _ = _mainWindow.OpenNotificationHistoryDialogAsync();
+        }
     }
 
     public void SendTestNotification(NotificationHubSettings previewSettings)

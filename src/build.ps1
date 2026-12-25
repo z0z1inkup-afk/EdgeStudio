@@ -64,6 +64,17 @@ try {
     }
     Copy-Item (Join-Path $srcDir "app.ico") (Join-Path $appDir "app.ico") -Force
 
+    # Prune unused locale satellite folders and unused Windows AI / NPU native binaries (~40 MB savings)
+    $keepLocales = @("zh-CN", "zh-Hans", "en-US")
+    Get-ChildItem $appDir -Directory -ErrorAction SilentlyContinue | Where-Object {
+        ($_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){1,2}$' -and $keepLocales -notcontains $_.Name) -or ($_.Name -eq "NpuDetect")
+    } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($unusedBin in @("onnxruntime.dll", "DirectML.dll")) {
+        $binPath = Join-Path $appDir $unusedBin
+        if (Test-Path $binPath) { Remove-Item $binPath -Force -ErrorAction SilentlyContinue }
+    }
+    Get-ChildItem $appDir -Recurse -Include *.pdb,*.xml -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
     $outLauncher = Join-Path $targetRoot "EdgeStudio.exe"
     Write-Host "[3/4] Compiling root launcher $outLauncher..."
     $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"

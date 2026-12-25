@@ -15,6 +15,7 @@ public sealed partial class RuleEditDialog : ContentDialog
 
     public bool HideTrayIconSelected { get; private set; }
     public bool DeleteRequested { get; private set; }
+    public Action? RequestPickTargetWindow { get; set; }
 
     public RuleEditDialog(
         BindTargetRule rule,
@@ -32,6 +33,7 @@ public sealed partial class RuleEditDialog : ContentDialog
             double scrollH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(XamlRoot, chromeOverhead: 184, minHeight: 240, maxHeight: 486);
             TabGeneral.MaxHeight = scrollH;
             TabBookmarkScroll.MaxHeight = scrollH;
+            LocalizationService.ApplyToDialog(this);
         };
         if (App.Current?.Config?.Personalization != null)
             ThemeManager.ApplyToDialog(this, App.Current.Config.Personalization);
@@ -223,6 +225,15 @@ public sealed partial class RuleEditDialog : ContentDialog
     {
         DeleteRequested = true;
         Hide();
+    }
+
+    private void OnPickWindowInDialogClick(object sender, RoutedEventArgs e)
+    {
+        if (RequestPickTargetWindow != null)
+        {
+            RequestPickTargetWindow.Invoke();
+            Hide();
+        }
     }
 
     private void OnPrimarySaveClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)

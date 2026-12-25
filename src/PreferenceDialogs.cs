@@ -42,7 +42,77 @@ public static class PreferenceDialogs
             dlg.CloseButtonStyle = secStyle;
         }
 
+        LocalizationService.ApplyToDialog(dlg);
         return dlg;
+    }
+
+    public static async Task<bool> ShowAutoStartModeDialogAsync(XamlRoot xamlRoot, AppConfig config)
+    {
+        var dlg = CreateStyledDialog(xamlRoot);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 560, minWidth: 480, maxWidth: 600, maxHeight: 520, xamlRoot: xamlRoot);
+
+        double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 520, 380);
+        var root = new StackPanel { Width = contentW, Spacing = 12 };
+        root.Children.Add(SettingsUiKit.CreateDialogHeader(
+            "开机自动启动方式",
+            "普通权限推荐标准注册表自启；若需开机无感接管管理员权限软件，可启用任务计划最高权限自启"));
+
+        bool currentEnabled = App.Current.IsAutoStartEnabled();
+        bool currentElevated = App.Current.IsElevatedTaskAutoStartActive(forceRefresh: true) || config.UseElevatedAutoStart;
+
+        var (enableRow, tglEnable, _) = SettingsUiKit.CreateToggleRow(
+            "登录 Windows 后自动静默启动",
+            "在后台静默就绪（--silent），不弹出主界面干扰工作",
+            currentEnabled);
+        root.Children.Add(SettingsUiKit.CreateCard(null, enableRow, new Thickness(14, 10, 14, 10)));
+
+        int selectedMode = currentElevated ? 1 : 0;
+        var modeRadio = SettingsUiKit.CreateOptionCardRadioGroup(
+            [
+                ("标准注册表启动（默认 · 无需管理员授权）", "通过 HKCU\\...\\Run 启动，以普通用户权限运行，轻量无打扰"),
+                ("任务计划最高权限启动（推荐接管管理员软件使用）", "通过 Windows 任务计划程序以最高权限静默自启，开机不弹 UAC，可自由贴边/隐身管理员权限窗口")
+            ],
+            selectedMode,
+            idx => selectedMode = idx);
+
+        var modeCard = SettingsUiKit.CreateCard("自启权限模式", modeRadio.Root, new Thickness(14, 10, 14, 10));
+        modeCard.Opacity = currentEnabled ? 1.0 : 0.55;
+        modeCard.IsHitTestVisible = currentEnabled;
+        tglEnable.Toggled += (_, _) =>
+        {
+            modeCard.Opacity = tglEnable.IsOn ? 1.0 : 0.55;
+            modeCard.IsHitTestVisible = tglEnable.IsOn;
+        };
+        root.Children.Add(modeCard);
+
+        var errText = new TextBlock
+        {
+            Visibility = Visibility.Collapsed,
+            FontFamily = SettingsUiKit.EditorialFont,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ThemeManager.GetBrush("DangerTextBrush", Color.FromArgb(255, 220, 38, 38))
+        };
+        root.Children.Add(errText);
+
+        bool applied = false;
+        dlg.PrimaryButtonClick += (_, args) =>
+        {
+            bool wantEnable = tglEnable.IsOn;
+            bool wantElevated = selectedMode == 1;
+            if (!App.Current.ConfigureAutoStartMode(wantEnable, wantElevated, out string? err))
+            {
+                args.Cancel = true;
+                errText.Text = err ?? "配置开机自启失败。";
+                errText.Visibility = Visibility.Visible;
+                return;
+            }
+            applied = true;
+        };
+
+        dlg.Content = root;
+        await dlg.ShowAsync();
+        return applied;
     }
 
     internal static StackPanel CreateDialogHeader(string title, string subtitle) =>
@@ -89,6 +159,25 @@ public static class PreferenceDialogs
 
         var actionCard = SettingsUiKit.CreateCard("双击触发动作", radioGroup.Root, new Thickness(14, 11, 14, 11));
         bodyStack.Children.Add(actionCard);
+
+        bodyStack.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
+            BorderBrush = s_hairline,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(11, 8, 11, 8),
+            Child = new TextBlock
+            {
+                Text = "透明机制说明：EdgeStudio 默认零全局钩子；仅当开启「桌面双击控制」时按需挂载系统低级鼠标监听（WH_MOUSE_LL），关闭开关即刻彻底卸载。游玩高帧率竞技 FPS 游戏或使用 4K/8K 高回报率鼠标时，若追求极致零输入延迟可按需关闭。",
+                FontFamily = SettingsUiKit.EditorialFont,
+                Language = "zh-CN",
+                FontSize = 11.5,
+                LineHeight = 17,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = s_inkMuted
+            }
+        });
 
         var rulesBody = new StackPanel { Spacing = 8 };
         rulesBody.Children.Add(SettingsUiKit.CreateFieldLabel("目标软件", "不勾选时默认控制全部已绑定软件"));
@@ -430,6 +519,19 @@ public static class PreferenceDialogs
             Language = "zh-CN"
         };
 
+        var btnHistory = new Button
+        {
+            Content = "最近记录",
+            Language = "zh-CN"
+        };
+        SettingsUiKit.ApplyButtonStyle(btnHistory, "SubtleGhostButtonStyle");
+        btnHistory.Height = 32;
+        btnHistory.Padding = new Thickness(10, 0, 10, 0);
+        btnHistory.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
+        btnHistory.FontSize = 12;
+        ToolTipService.SetToolTip(btnHistory, "查看本次运行收到的最近通知记录，支持一键回跳会话");
+        InteractionMotionHelper.AttachTactilePressFeedback(btnHistory, hoverScale: 1.0f, pressScale: 0.96f);
+
         var btnTest = new Button
         {
             Content = "发送测试通知",
@@ -443,16 +545,66 @@ public static class PreferenceDialogs
         ToolTipService.SetToolTip(btnTest, "按当前页面调节好的大小、样式和位置立即弹出一条预览卡片");
         InteractionMotionHelper.AttachTactilePressFeedback(btnTest, hoverScale: 1.0f, pressScale: 0.96f);
 
+        var headerRightActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        headerRightActions.Children.Add(btnHistory);
+        headerRightActions.Children.Add(btnTest);
+
+        bool openHistoryAfterClose = false;
+        btnHistory.Click += (_, _) =>
+        {
+            openHistoryAfterClose = true;
+            dlg.Hide();
+        };
+
         var header = SettingsUiKit.CreateDialogHeader(
             "桌面消息通知区",
-            "在桌面角落实时提醒微信 / QQ 新消息，不抢焦点，点击卡片即可唤出窗口",
-            rightControl: btnTest);
+            "在指定显示器角落实时提醒微信 / QQ / 办公 IM 新消息，点击卡片自动直达会话",
+            rightControl: headerRightActions);
         Grid.SetRow(header, 0);
         outerGrid.Children.Add(header);
 
         var nh = config.NotificationHub;
 
-        // 卡片 1：监听来源与隐私（2x2 紧凑开关 + 免打扰特例 + 屏蔽列表管理）
+        // 实时监听健康状态条（解决 UIA 树变化或未开启时无感知的痛点）
+        var diagItems = App.Current.GetNotificationDiagnostics().Where(d => d.Enabled).ToList();
+        var diagText = new TextBlock
+        {
+            FontFamily = SettingsUiKit.EditorialFont,
+            FontSize = 11.5,
+            LineHeight = 17,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = diagItems.Any(d => !d.Healthy)
+                ? new SolidColorBrush(Color.FromArgb(255, 217, 119, 6))
+                : s_inkMuted
+        };
+        if (!nh.Enabled)
+        {
+            diagText.Text = LocalizationService.Tr(
+                "监听状态：总开关当前已关闭（打开主界面「桌面消息通知区」右侧开关后生效）",
+                "Status: Notification Hub master switch is currently OFF");
+        }
+        else if (diagItems.Count == 0)
+        {
+            diagText.Text = LocalizationService.Tr(
+                "监听状态：尚未勾选任何监听软件来源",
+                "Status: No IM sources enabled yet");
+        }
+        else
+        {
+            diagText.Text = LocalizationService.Tr("实时监听诊断：", "Live Watcher Health: ") +
+                            string.Join("  ·  ", diagItems.Select(d => $"{d.AppLabel}：{d.StatusText}"));
+        }
+        bodyStack.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
+            BorderBrush = s_hairline,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 8, 12, 8),
+            Child = diagText
+        });
+
+        // 卡片 1：监听来源与隐私（2x2 紧凑开关 + 扩展 IM 折叠区 + 可视化单条屏蔽管理）
         var (wxRow, tglWx, _) = SettingsUiKit.CreateToggleRow("监听微信消息", "支持新版 Weixin 4.0 与旧版 WeChat", nh.EnableWeChat);
         var (qqRow, tglQq, _) = SettingsUiKit.CreateToggleRow("监听 QQ 消息", "支持 QQNT 与经典 QQ", nh.EnableQQ);
         var (wxTransRow, tglWxTrans, _) = SettingsUiKit.CreateToggleRow(
@@ -474,7 +626,7 @@ public static class PreferenceDialogs
         };
         var txtMutedHint = new TextBlock
         {
-            Text = "卡片上按 Shift+右键 或中键可快捷屏蔽",
+            Text = "卡片上按 Shift+右键 或中键可快捷屏蔽；展开下方可单独恢复误屏蔽群聊",
             FontFamily = SettingsUiKit.EditorialFont,
             Language = "zh-CN",
             FontSize = SettingsUiKit.SubtextFontSize,
@@ -486,9 +638,28 @@ public static class PreferenceDialogs
         mutedTextStack.Children.Add(txtMutedCount);
         mutedTextStack.Children.Add(txtMutedHint);
 
+        var mutedListHost = new StackPanel
+        {
+            Spacing = 6,
+            Visibility = Visibility.Collapsed,
+            Margin = new Thickness(0, 6, 0, 2)
+        };
+
+        var btnToggleMutedList = new Button
+        {
+            Content = "管理列表",
+            VerticalAlignment = VerticalAlignment.Center,
+            Language = "zh-CN"
+        };
+        SettingsUiKit.ApplyButtonStyle(btnToggleMutedList, "RowActionButtonStyle");
+        btnToggleMutedList.Height = 28;
+        btnToggleMutedList.Padding = new Thickness(10, 0, 10, 0);
+        btnToggleMutedList.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
+        btnToggleMutedList.FontSize = 12;
+
         var btnClearMuted = new Button
         {
-            Content = "清空已屏蔽",
+            Content = "清空",
             VerticalAlignment = VerticalAlignment.Center,
             Language = "zh-CN"
         };
@@ -499,33 +670,134 @@ public static class PreferenceDialogs
         btnClearMuted.FontSize = 12;
         InteractionMotionHelper.AttachTactilePressFeedback(btnClearMuted, hoverScale: 1.0f, pressScale: 0.96f);
 
+        void RebuildMutedItemsUi()
+        {
+            mutedListHost.Children.Clear();
+            foreach (string rawKey in draftMutedSenders.ToList())
+            {
+                var (appLbl, senderLbl) = NotificationHubSettings.FormatMutedKeyForDisplay(rawKey);
+                var itemRow = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = s_white,
+                    BorderBrush = s_hairline,
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(10, 5, 8, 5)
+                };
+                var itemGrid = new Grid { ColumnSpacing = 8 };
+                itemGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                itemGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var lbl = new TextBlock
+                {
+                    Text = $"[{appLbl}] {senderLbl}",
+                    FontFamily = SettingsUiKit.EditorialFont,
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Foreground = s_inkPrimary
+                };
+                var btnUnmute = new Button
+                {
+                    Content = "取消屏蔽",
+                    Height = 24,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    CornerRadius = new CornerRadius(6),
+                    FontSize = 11
+                };
+                SettingsUiKit.ApplyButtonStyle(btnUnmute, "SubtleGhostButtonStyle");
+                string keyToRemove = rawKey;
+                btnUnmute.Click += (_, _) =>
+                {
+                    draftMutedSenders.RemoveAll(k => string.Equals(k, keyToRemove, StringComparison.Ordinal));
+                    RefreshMutedUi();
+                };
+
+                Grid.SetColumn(lbl, 0);
+                Grid.SetColumn(btnUnmute, 1);
+                itemGrid.Children.Add(lbl);
+                itemGrid.Children.Add(btnUnmute);
+                itemRow.Child = itemGrid;
+                mutedListHost.Children.Add(itemRow);
+            }
+        }
+
         void RefreshMutedUi()
         {
             txtMutedCount.Text = $"已屏蔽会话（{draftMutedSenders.Count} 个）";
             btnClearMuted.IsEnabled = draftMutedSenders.Count > 0;
+            btnToggleMutedList.IsEnabled = draftMutedSenders.Count > 0;
+            if (draftMutedSenders.Count == 0)
+                mutedListHost.Visibility = Visibility.Collapsed;
+            RebuildMutedItemsUi();
         }
         RefreshMutedUi();
+
+        btnToggleMutedList.Click += (_, _) =>
+        {
+            mutedListHost.Visibility = mutedListHost.Visibility == Visibility.Visible
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+        };
         btnClearMuted.Click += (_, _) =>
         {
             draftMutedSenders.Clear();
             RefreshMutedUi();
         };
 
+        var mutedBtnsStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        mutedBtnsStack.Children.Add(btnToggleMutedList);
+        mutedBtnsStack.Children.Add(btnClearMuted);
+
         var mutedRow = new Grid { ColumnSpacing = 12, VerticalAlignment = VerticalAlignment.Center };
         mutedRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         mutedRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(mutedTextStack, 0);
-        Grid.SetColumn(btnClearMuted, 1);
+        Grid.SetColumn(mutedBtnsStack, 1);
         mutedRow.Children.Add(mutedTextStack);
-        mutedRow.Children.Add(btnClearMuted);
+        mutedRow.Children.Add(mutedBtnsStack);
+
+        // 扩展办公与社交软件监听开关（企业微信 / 钉钉 / 飞书 / TIM / Telegram / Discord）
+        var (wecomRow, tglWeCom, _) = SettingsUiKit.CreateToggleRow("企业微信 (WXWork)", "监听未读角标与会话提醒", nh.EnableWeCom);
+        var (dingRow, tglDing, _) = SettingsUiKit.CreateToggleRow("钉钉 (DingTalk)", "监听未读消息变化", nh.EnableDingTalk);
+        var (feishuRow, tglFeishu, _) = SettingsUiKit.CreateToggleRow("飞书 / Lark", "监听窗口标题与列表未读", nh.EnableFeishu);
+        var (timRow, tglTim, _) = SettingsUiKit.CreateToggleRow("TIM 办公版", "监听未读会话变化", nh.EnableTIM);
+        var (tgRow, tglTg, _) = SettingsUiKit.CreateToggleRow("Telegram Desktop", "监听标题未读计数提醒", nh.EnableTelegram);
+        var (dcRow, tglDc, _) = SettingsUiKit.CreateToggleRow("Discord", "监听频道新消息与 @提及标识", nh.EnableDiscord);
+
+        var extGrid = new Grid { ColumnSpacing = 18, RowSpacing = 6, Padding = new Thickness(0, 6, 0, 2) };
+        extGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        extGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int r = 0; r < 3; r++)
+            extGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(wecomRow, 0); Grid.SetColumn(wecomRow, 0);
+        Grid.SetRow(dingRow, 0); Grid.SetColumn(dingRow, 1);
+        Grid.SetRow(feishuRow, 1); Grid.SetColumn(feishuRow, 0);
+        Grid.SetRow(timRow, 1); Grid.SetColumn(timRow, 1);
+        Grid.SetRow(tgRow, 2); Grid.SetColumn(tgRow, 0);
+        Grid.SetRow(dcRow, 2); Grid.SetColumn(dcRow, 1);
+        extGrid.Children.Add(wecomRow);
+        extGrid.Children.Add(dingRow);
+        extGrid.Children.Add(feishuRow);
+        extGrid.Children.Add(timRow);
+        extGrid.Children.Add(tgRow);
+        extGrid.Children.Add(dcRow);
+
+        var extExpander = new Expander
+        {
+            Header = "更多办公与社交软件监听（企业微信 / 钉钉 / 飞书 / TIM / Telegram / Discord）",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = new CornerRadius(10),
+            IsExpanded = nh.EnableWeCom || nh.EnableDingTalk || nh.EnableFeishu || nh.EnableTIM || nh.EnableTelegram || nh.EnableDiscord,
+            Content = extGrid
+        };
 
         var sourceGrid = new Grid { ColumnSpacing = 18, RowSpacing = 6 };
         sourceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         sourceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int r = 0; r < 6; r++)
+            sourceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         Grid.SetRow(wxRow, 0); Grid.SetColumn(wxRow, 0);
         Grid.SetRow(qqRow, 0); Grid.SetColumn(qqRow, 1);
@@ -533,14 +805,18 @@ public static class PreferenceDialogs
         Grid.SetRow(fsRow, 1); Grid.SetColumn(fsRow, 1);
         Grid.SetRow(mentionRow, 2); Grid.SetColumn(mentionRow, 0);
         Grid.SetRow(mutedRow, 2); Grid.SetColumn(mutedRow, 1);
-        Grid.SetRow(wxTransRow, 3); Grid.SetColumn(wxTransRow, 0); Grid.SetColumnSpan(wxTransRow, 2);
+        Grid.SetRow(mutedListHost, 3); Grid.SetColumn(mutedListHost, 0); Grid.SetColumnSpan(mutedListHost, 2);
+        Grid.SetRow(wxTransRow, 4); Grid.SetColumn(wxTransRow, 0); Grid.SetColumnSpan(wxTransRow, 2);
+        Grid.SetRow(extExpander, 5); Grid.SetColumn(extExpander, 0); Grid.SetColumnSpan(extExpander, 2);
         sourceGrid.Children.Add(wxRow);
         sourceGrid.Children.Add(qqRow);
         sourceGrid.Children.Add(privRow);
         sourceGrid.Children.Add(fsRow);
         sourceGrid.Children.Add(mentionRow);
         sourceGrid.Children.Add(mutedRow);
+        sourceGrid.Children.Add(mutedListHost);
         sourceGrid.Children.Add(wxTransRow);
+        sourceGrid.Children.Add(extExpander);
 
         var sourceCard = SettingsUiKit.CreateCard("监听来源与隐私", sourceGrid, new Thickness(14, 10, 14, 10));
         bodyStack.Children.Add(sourceCard);
@@ -665,8 +941,62 @@ public static class PreferenceDialogs
         var appearanceCard = SettingsUiKit.CreateCard("卡片外观与材质", styleBody, new Thickness(14, 10, 14, 10));
         bodyStack.Children.Add(appearanceCard);
 
-        // 卡片 3：显示位置与行为
+        // 卡片 3：显示位置与行为（支持多显示器定位）
         var posBody = new StackPanel { Spacing = 8 };
+
+        var monitors = NativeMethods.GetAllMonitorsInfo();
+        var cmbMonitor = new ComboBox
+        {
+            Width = 268,
+            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        cmbMonitor.Items.Add(new ComboBoxItem { Content = "主显示器（默认）" });
+        cmbMonitor.Items.Add(new ComboBoxItem { Content = "跟随当前鼠标所在显示器" });
+        for (int mIdx = 0; mIdx < monitors.Count; mIdx++)
+        {
+            var m = monitors[mIdx];
+            string tag = m.IsPrimary ? "主屏" : "副屏";
+            cmbMonitor.Items.Add(new ComboBoxItem
+            {
+                Content = $"指定屏幕 {mIdx + 1}（{tag} · {m.MonitorArea.Width}×{m.MonitorArea.Height}）"
+            });
+        }
+        cmbMonitor.SelectedIndex = nh.MonitorMode switch
+        {
+            NotificationMonitorMode.CursorMonitor => 1,
+            NotificationMonitorMode.SpecificIndex when nh.MonitorIndex >= 0 && nh.MonitorIndex < monitors.Count => 2 + nh.MonitorIndex,
+            _ => 0
+        };
+
+        var monitorRow = new Grid { ColumnSpacing = 12 };
+        monitorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        monitorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var monitorTextStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        monitorTextStack.Children.Add(new TextBlock
+        {
+            Text = "弹出目标显示器",
+            FontFamily = SettingsUiKit.FontRegular,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.ItemTitleFontSize,
+            FontWeight = FontWeights.Normal,
+            Foreground = s_inkPrimary
+        });
+        monitorTextStack.Children.Add(new TextBlock
+        {
+            Text = "双屏或多屏办公时，可固定在副屏弹出或自动跟随鼠标活动屏幕",
+            FontFamily = SettingsUiKit.FontRegular,
+            Language = "zh-CN",
+            FontSize = SettingsUiKit.SubtextFontSize,
+            FontWeight = FontWeights.Normal,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = s_inkMuted
+        });
+        Grid.SetColumn(monitorTextStack, 0);
+        Grid.SetColumn(cmbMonitor, 1);
+        monitorRow.Children.Add(monitorTextStack);
+        monitorRow.Children.Add(cmbMonitor);
+        posBody.Children.Add(monitorRow);
 
         NotificationAnchorCorner selectedCorner = nh.AnchorCorner;
         NotificationAnchorCorner[] cornerOrder =
@@ -769,18 +1099,38 @@ public static class PreferenceDialogs
 
         NotificationHubSettings CollectDraft()
         {
+            NotificationMonitorMode monMode = NotificationMonitorMode.Primary;
+            int monIdx = 0;
+            if (cmbMonitor.SelectedIndex == 1)
+            {
+                monMode = NotificationMonitorMode.CursorMonitor;
+            }
+            else if (cmbMonitor.SelectedIndex >= 2)
+            {
+                monMode = NotificationMonitorMode.SpecificIndex;
+                monIdx = cmbMonitor.SelectedIndex - 2;
+            }
+
             var draft = new NotificationHubSettings
             {
                 Enabled = nh.Enabled,
                 EnableWeChat = tglWx.IsOn,
                 UseTransparentUiaHideForWeChat = tglWxTrans.IsOn,
                 EnableQQ = tglQq.IsOn,
+                EnableWeCom = tglWeCom.IsOn,
+                EnableDingTalk = tglDing.IsOn,
+                EnableFeishu = tglFeishu.IsOn,
+                EnableTIM = tglTim.IsOn,
+                EnableTelegram = tglTg.IsOn,
+                EnableDiscord = tglDc.IsOn,
                 PrivacyMode = tglPrivacy.IsOn,
                 PauseInFullscreen = tglFullscreen.IsOn,
                 AllowAtMentionInMutedGroup = tglAllowMention.IsOn,
                 MutedSenders = [.. draftMutedSenders],
                 DisplayDurationSeconds = (int)Math.Round(sldDuration.Value),
                 MaxVisibleCards = (int)Math.Round(sldMaxCards.Value),
+                MonitorMode = monMode,
+                MonitorIndex = monIdx,
                 AnchorCorner = selectedCorner,
                 CardSize = selectedSize,
                 CardStyle = selectedStyle,
@@ -804,8 +1154,14 @@ public static class PreferenceDialogs
         SyncEnabledUi();
 
         dlg.Content = outerGrid;
+        LocalizationService.ApplyToDialog(dlg);
 
         var res = await dlg.ShowAsync();
+        if (openHistoryAfterClose)
+        {
+            await NotificationHistoryDialog.ShowAsync(xamlRoot);
+            return false;
+        }
         if (res != ContentDialogResult.Primary)
             return false;
 
@@ -813,12 +1169,20 @@ public static class PreferenceDialogs
         nh.EnableWeChat = finalCfg.EnableWeChat;
         nh.UseTransparentUiaHideForWeChat = finalCfg.UseTransparentUiaHideForWeChat;
         nh.EnableQQ = finalCfg.EnableQQ;
+        nh.EnableWeCom = finalCfg.EnableWeCom;
+        nh.EnableDingTalk = finalCfg.EnableDingTalk;
+        nh.EnableFeishu = finalCfg.EnableFeishu;
+        nh.EnableTIM = finalCfg.EnableTIM;
+        nh.EnableTelegram = finalCfg.EnableTelegram;
+        nh.EnableDiscord = finalCfg.EnableDiscord;
         nh.PrivacyMode = finalCfg.PrivacyMode;
         nh.PauseInFullscreen = finalCfg.PauseInFullscreen;
         nh.AllowAtMentionInMutedGroup = finalCfg.AllowAtMentionInMutedGroup;
         nh.MutedSenders = finalCfg.MutedSenders;
         nh.DisplayDurationSeconds = finalCfg.DisplayDurationSeconds;
         nh.MaxVisibleCards = finalCfg.MaxVisibleCards;
+        nh.MonitorMode = finalCfg.MonitorMode;
+        nh.MonitorIndex = finalCfg.MonitorIndex;
         nh.AnchorCorner = finalCfg.AnchorCorner;
         nh.CardSize = finalCfg.CardSize;
         nh.CardStyle = finalCfg.CardStyle;

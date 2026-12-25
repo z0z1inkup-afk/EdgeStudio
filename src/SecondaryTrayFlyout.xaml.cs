@@ -259,6 +259,7 @@ public sealed partial class SecondaryTrayFlyout : Window
         _shownAtTick = Environment.TickCount64;
 
         RefreshView();
+        LocalizationService.ApplyToVisualTree(RootBorder);
 
         if (!_firstActivatedDone)
         {

@@ -11,7 +11,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v3.7.1-2563EB?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-v3.8.0-2563EB?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-09090B?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/UI-WinUI%203%20(Windows%20App%20SDK%201.8)-27272A?style=flat-square" alt="WinUI 3" />
   <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square" alt=".NET 10" />
@@ -20,7 +20,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 Download Latest v3.7.1</strong></a>
+  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 Download Latest v3.8.0</strong></a>
   &nbsp;·&nbsp;
   <a href="./CHANGELOG.md"><strong>📋 Changelog</strong></a>
   &nbsp;·&nbsp;
@@ -57,8 +57,9 @@
 
 ## 💡 Why EdgeStudio?
 
-- **Zero-Injection & AV-Friendly**: No DLL injection into `explorer.exe` or target processes, no remote memory writes, and no global hooks—built strictly on documented Windows APIs and native `IUIAutomation`.
-- **Zero Dependencies, Truly Portable**: Ships self-contained with `.NET 10`, Windows App SDK 1.8, and embedded **HarmonyOS Sans SC** fonts. Extract and run.
+- **Zero-Injection & AV-Friendly**: No DLL injection into `explorer.exe` or target processes, no remote memory writes, and **zero global hooks by default** (an optional low-level mouse hook `WH_MOUSE_LL` is mounted strictly on-demand when Desktop Double-Click is enabled and unloaded immediately when turned off).
+- **Truly Portable & Backup-Ready**: Ships self-contained with `.NET 10`, Windows App SDK 1.8, and embedded **HarmonyOS Sans SC** fonts. Supports true roaming portable mode (`portable.flag` in root directory) plus sanitized JSON **Import / Export** without wiping rules across PCs.
+- **Seamless Admin Takeover & Bilingual UI**: Built-in **简体中文 / English** live UI language switcher, one-click **Restart as Administrator**, and optional **Windows Task Scheduler elevated silent auto-start** (zero UAC prompts at sign-in).
 - **Lightweight Background Footprint**: Tuned with adaptive polling backoff, target window caching, and conservative Workstation GC—steady idle usage around **`60 MB` working set** and **`~0.13%` CPU**.
 - **Crash-Proof Watchdog**: Atomic snapshots plus an external kernel-wait watchdog automatically restore every hidden window and tray icon within milliseconds even after a force-kill or crash.
 
@@ -66,7 +67,7 @@
 
 ## 📥 Quick Start (Portable · 3 Steps)
 
-1. Download **`EdgeStudio_v3.7.1_win-x64_portable.zip`** from the **[Releases page](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)**;
+1. Download **`EdgeStudio_v3.8.0_win-x64_portable.zip`** from the **[Releases page](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)**;
 2. **Extract the entire archive** to a non-temporary folder (do not launch directly inside an archive viewer);
 3. Double-click **`EdgeStudio.exe`** and toggle on any app in the workspace list to dock it to the screen edge (64-bit Windows 10 `1809+` and Windows 11).
 
@@ -132,7 +133,7 @@ All hotkeys can be customized or cleared in **Hotkey Settings**:
 # 1. Local build to .\app and root watchdog EdgeStudio.exe
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
 
-# 2. Build zero-dependency portable release ZIP (.\release\EdgeStudio_v3.7.1_win-x64_portable.zip)
+# 2. Build zero-dependency portable release ZIP (.\release\EdgeStudio_v3.8.0_win-x64_portable.zip)
 powershell -ExecutionPolicy Bypass -File .\src\package.ps1
 
 # 3. Verify Single Source of Truth (SSOT) version & docs consistency

@@ -4,8 +4,21 @@ using SteamEdgeHide.UIEffects;
 
 namespace SteamEdgeHide;
 
+public enum DesktopLyricMenuAction
+{
+    LockLyrics,
+    OffsetEarlierHalfSec,
+    OffsetLaterHalfSec,
+    OffsetReset,
+    CycleNextCandidate,
+    BindLocalLrcFile,
+    ToggleTranslation,
+    DisableDesktopLyrics
+}
+
 /// <summary>
-/// 纯 GDI+ 32bpp 预乘 ARGB 鼠标穿透桌面歌词悬浮条（Win10 / Win11 通用，PerMonitorV2 高 DPI 自适应）。
+/// 纯 GDI+ 32bpp 预乘 ARGB 桌面歌词悬浮条：
+/// 支持自定义字号、最大宽度、文字/描边色与描边粗细、双行双语翻译显示、超长歌词平滑水平滚动以及解锁态原生右键菜单。
 /// </summary>
 public sealed class DesktopLyricOverlay : IDisposable
 {
@@ -56,6 +69,18 @@ public sealed class DesktopLyricOverlay : IDisposable
     [DllImport("user32.dll")]
     private static extern IntPtr LoadCursorW(IntPtr hInstance, IntPtr lpCursorName);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr CreatePopupMenu();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool AppendMenuW(IntPtr hMenu, uint uFlags, UIntPtr uIDNewItem, string? lpNewItem);
+
+    [DllImport("user32.dll")]
+    private static extern int TrackPopupMenuEx(IntPtr hmenu, uint fuFlags, int x, int y, IntPtr hwnd, IntPtr lptpm);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyMenu(IntPtr hMenu);
+
     [DllImport("gdiplus.dll")]
     private static extern int GdipCreateBitmapFromScan0(int width, int height, int stride, int format, IntPtr scan0, out IntPtr bitmap);
 
@@ -79,6 +104,21 @@ public sealed class DesktopLyricOverlay : IDisposable
         ref BookmarkGdiPlus.RectF layoutRect,
         IntPtr format);
 
+    [DllImport("gdiplus.dll")]
+    private static extern int GdipGetPathWorldBounds(IntPtr path, out BookmarkGdiPlus.RectF bounds, IntPtr matrix, IntPtr pen);
+
+    [DllImport("gdiplus.dll")]
+    private static extern int GdipSetClipRect(IntPtr graphics, float x, float y, float width, float height, int combineMode);
+
+    [DllImport("gdiplus.dll")]
+    private static extern int GdipResetClip(IntPtr graphics);
+
+    private const uint MF_STRING = 0x0000;
+    private const uint MF_CHECKED = 0x0008;
+    private const uint MF_SEPARATOR = 0x0800;
+    private const uint TPM_RETURNCMD = 0x0100;
+    private const uint TPM_RIGHTBUTTON = 0x0002;
+
     private IntPtr _hwnd;
     private bool _isShown;
     private bool _enabled;
@@ -87,7 +127,19 @@ public sealed class DesktopLyricOverlay : IDisposable
     private bool _isDarkTheme;
     private int? _savedX;
     private int? _savedY;
+
+    // 样式定制参数
+    private int _fontSizeDip = 23;
+    private int _maxWidthDip = 760;
+    private (byte R, byte G, byte B) _textRgb = (252, 253, 255);
+    private (byte R, byte G, byte B) _strokeRgb = (12, 16, 20);
+    private float _strokeScale = 1.0f;
+    private bool _showTranslation = true;
+    private double _offsetSeconds;
+
     private string _lyricText = "";
+    private string _translationText = "";
+    private double _lineProgress;
     private string _fallbackTrackText = "";
     private bool _isPlaying;
     private string _lastRenderKey = "";
@@ -101,7 +153,6 @@ public sealed class DesktopLyricOverlay : IDisposable
     private int _dragStartWndY;
     private bool _disposed;
 
-    // 复用实例级 32bpp 离屏 DIB 缓冲（仅尺寸变化时重建）
     private IntPtr _memDc;
     private IntPtr _hDib;
     private IntPtr _oldBmp;
@@ -109,16 +160,16 @@ public sealed class DesktopLyricOverlay : IDisposable
     private int _dibW;
     private int _dibH;
 
-    // 切句 100ms 轻量淡入（收敛后立即停表，静止态严格 0 轮询）
     private const int FadeDurationMs = 100;
     private DispatcherQueueTimer? _fadeTimer;
     private bool _isFading;
     private long _fadeStartTick;
     private byte _fadeStartAlpha = 255;
     private byte _currentAlpha = 255;
-    private string _lastDisplayedText = "";
+    private string _lastDisplayedPrimary = "";
 
     public event Action<int, int>? PositionCommitted;
+    public event Action<DesktopLyricMenuAction>? MenuActionRequested;
 
     public DesktopLyricOverlay()
     {
@@ -209,6 +260,14 @@ public sealed class DesktopLyricOverlay : IDisposable
                 }
                 break;
 
+            case NativeMethods.WM_RBUTTONUP:
+                if (!_locked)
+                {
+                    ShowNativeContextMenu(hWnd);
+                    return IntPtr.Zero;
+                }
+                break;
+
             case NativeMethods.WM_CAPTURECHANGED:
                 if (_isDragging)
                 {
@@ -218,6 +277,49 @@ public sealed class DesktopLyricOverlay : IDisposable
         }
 
         return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    private void ShowNativeContextMenu(IntPtr hWnd)
+    {
+        IntPtr hMenu = CreatePopupMenu();
+        if (hMenu == IntPtr.Zero) return;
+        try
+        {
+            string offsetTag = _offsetSeconds >= 0 ? $"+{_offsetSeconds:0.0}s" : $"{_offsetSeconds:0.0}s";
+            AppendMenuW(hMenu, MF_STRING, (UIntPtr)1, LocalizationService.Tr("锁定桌面歌词（恢复鼠标穿透）", "Lock Lyrics (Click-Through)"));
+            AppendMenuW(hMenu, MF_SEPARATOR, UIntPtr.Zero, null);
+            AppendMenuW(hMenu, MF_STRING | (_showTranslation ? MF_CHECKED : 0), (UIntPtr)2, LocalizationService.Tr("显示双语翻译歌词", "Show Bilingual Translation"));
+            AppendMenuW(hMenu, MF_STRING, (UIntPtr)3, LocalizationService.Tr("切换下一候选匹配歌词", "Switch Next Matched Lyric Source"));
+            AppendMenuW(hMenu, MF_STRING, (UIntPtr)4, LocalizationService.Tr("加载本地 .lrc 歌词文件...", "Bind Local .lrc File..."));
+            AppendMenuW(hMenu, MF_SEPARATOR, UIntPtr.Zero, null);
+            AppendMenuW(hMenu, MF_STRING, (UIntPtr)5, LocalizationService.Tr("歌词提前 0.5 秒", "Lyric Offset -0.5s (Earlier)"));
+            AppendMenuW(hMenu, MF_STRING, (UIntPtr)6, LocalizationService.Tr("歌词延后 0.5 秒", "Lyric Offset +0.5s (Later)"));
+            AppendMenuW(hMenu, MF_STRING, (UIntPtr)7, LocalizationService.Tr($"重置时间轴偏移 (当前 {offsetTag})", $"Reset Offset (Current {offsetTag})"));
+            AppendMenuW(hMenu, MF_SEPARATOR, UIntPtr.Zero, null);
+            AppendMenuW(hMenu, MF_STRING, (UIntPtr)8, LocalizationService.Tr("关闭桌面歌词", "Hide Desktop Lyrics"));
+
+            NativeMethods.GetCursorPos(out var pt);
+            NativeMethods.SetForegroundWindow(hWnd);
+            int cmd = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.X, pt.Y, hWnd, IntPtr.Zero);
+            DesktopLyricMenuAction? act = cmd switch
+            {
+                1 => DesktopLyricMenuAction.LockLyrics,
+                2 => DesktopLyricMenuAction.ToggleTranslation,
+                3 => DesktopLyricMenuAction.CycleNextCandidate,
+                4 => DesktopLyricMenuAction.BindLocalLrcFile,
+                5 => DesktopLyricMenuAction.OffsetEarlierHalfSec,
+                6 => DesktopLyricMenuAction.OffsetLaterHalfSec,
+                7 => DesktopLyricMenuAction.OffsetReset,
+                8 => DesktopLyricMenuAction.DisableDesktopLyrics,
+                _ => null
+            };
+            if (act.HasValue)
+                MenuActionRequested?.Invoke(act.Value);
+        }
+        finally
+        {
+            DestroyMenu(hMenu);
+        }
     }
 
     public void ApplySettings(BookmarkGlobalSettings bookmark, PersonalizationSettings personalization)
@@ -230,6 +332,13 @@ public sealed class DesktopLyricOverlay : IDisposable
         _isDarkTheme = ThemeManager.ResolveIsDark(personalization);
         _savedX = bookmark.DesktopLyricsX;
         _savedY = bookmark.DesktopLyricsY;
+        _fontSizeDip = Math.Clamp(bookmark.LyricFontSizeDip, 14, 42);
+        _maxWidthDip = Math.Clamp(bookmark.LyricMaxWidthDip, 360, 1600);
+        _textRgb = PinBorderSettings.ParseRgb(bookmark.LyricTextColorHex);
+        _strokeRgb = PinBorderSettings.ParseRgb(bookmark.LyricStrokeColorHex);
+        _strokeScale = Math.Clamp(bookmark.LyricStrokeWidthPercent, 50, 180) / 100f;
+        _showTranslation = bookmark.LyricShowTranslation;
+        _offsetSeconds = bookmark.LyricOffsetSeconds;
 
         if (lockChanged && _hwnd != IntPtr.Zero)
         {
@@ -239,11 +348,13 @@ public sealed class DesktopLyricOverlay : IDisposable
         SyncVisibilityAndRender();
     }
 
-    public void UpdateLyric(string lyricText, MediaTrackSnapshot? snapshot)
+    public void UpdateLyric(string lyricText, MediaTrackSnapshot? snapshot, string translationText = "", double lineProgress = 0.0)
     {
         if (_disposed) return;
 
         _lyricText = (lyricText ?? "").Trim();
+        _translationText = (translationText ?? "").Trim();
+        _lineProgress = Math.Clamp(lineProgress, 0.0, 1.0);
         _isPlaying = snapshot?.IsPlaying ?? false;
         _fallbackTrackText = snapshot != null && !string.IsNullOrWhiteSpace(snapshot.Title)
             ? (string.IsNullOrWhiteSpace(snapshot.Artist) ? snapshot.Title : $"{snapshot.Title} - {snapshot.Artist}")
@@ -269,8 +380,8 @@ public sealed class DesktopLyricOverlay : IDisposable
             return;
         }
 
-        string display = ResolveDisplayText();
-        if (string.IsNullOrWhiteSpace(display))
+        string primary = ResolvePrimaryDisplayText(out string secondary);
+        if (string.IsNullOrWhiteSpace(primary))
         {
             HideWindow();
             return;
@@ -280,8 +391,13 @@ public sealed class DesktopLyricOverlay : IDisposable
         if (_hwnd == IntPtr.Zero) return;
 
         double scale = ResolveTargetScale(out var workArea);
-        int targetW = Math.Clamp((int)Math.Round(Math.Min(760 * scale, workArea.Width - 32 * scale)), 260, 1200);
-        int targetH = Math.Clamp((int)Math.Round(56 * scale), 42, 120);
+        bool hasTransLine = !string.IsNullOrWhiteSpace(secondary);
+        double baseHeightDip = hasTransLine
+            ? (_fontSizeDip * 2.38 + 20)
+            : (_fontSizeDip * 1.65 + 18);
+
+        int targetW = Math.Clamp((int)Math.Round(Math.Min(_maxWidthDip * scale, workArea.Width - 28 * scale)), 260, 1800);
+        int targetH = Math.Clamp((int)Math.Round(baseHeightDip * scale), 42, 220);
 
         if (!_isDragging)
         {
@@ -294,12 +410,15 @@ public sealed class DesktopLyricOverlay : IDisposable
         _currentW = targetW;
         _currentH = targetH;
 
-        string renderKey = $"{display}|{_locked}|{_isDarkTheme}|{targetW}x{targetH}|{scale:F2}|{_currentX},{_currentY}|{GdiFontProvider.IsPrivateFontActive}";
-        bool textChanged = !string.Equals(display, _lastDisplayedText, StringComparison.Ordinal);
+        int bucketedProg = (int)Math.Round(_lineProgress * 40); // 2.5% 步进防无效重绘，同时保持超长句滚动平滑
+        string styleSig = $"{_fontSizeDip}|{_maxWidthDip}|{_textRgb}|{_strokeRgb}|{_strokeScale:F2}|{_showTranslation}";
+        string renderKey = $"{primary}|{secondary}|{bucketedProg}|{_locked}|{_isDarkTheme}|{targetW}x{targetH}|{scale:F2}|{_currentX},{_currentY}|{styleSig}|{GdiFontProvider.IsPrivateFontActive}";
+        bool textChanged = !string.Equals(primary, _lastDisplayedPrimary, StringComparison.Ordinal);
+
         if (!string.Equals(renderKey, _lastRenderKey, StringComparison.Ordinal))
         {
             bool shouldFade = textChanged && !_isDragging && InteractionMotionHelper.AnimationsEnabled;
-            _lastDisplayedText = display;
+            _lastDisplayedPrimary = primary;
 
             if (shouldFade && EnsureFadeTimer())
             {
@@ -308,13 +427,13 @@ public sealed class DesktopLyricOverlay : IDisposable
                 _fadeStartTick = Environment.TickCount64;
                 _isFading = true;
             }
-            else
+            else if (textChanged)
             {
                 StopFadeTimer();
                 _currentAlpha = 255;
             }
 
-            RenderLayeredText(display, _currentX, _currentY, _currentW, _currentH, scale, _currentAlpha);
+            RenderLayeredText(primary, secondary, _lineProgress, _currentX, _currentY, _currentW, _currentH, scale, _currentAlpha);
             _lastRenderKey = renderKey;
 
             if (_isFading && _fadeTimer != null && !_fadeTimer.IsRunning)
@@ -335,14 +454,28 @@ public sealed class DesktopLyricOverlay : IDisposable
         }
     }
 
-    private string ResolveDisplayText()
+    private string ResolvePrimaryDisplayText(out string secondary)
     {
+        secondary = "";
         if (!string.IsNullOrWhiteSpace(_lyricText))
+        {
+            if (_showTranslation && !string.IsNullOrWhiteSpace(_translationText))
+                secondary = _translationText;
             return _lyricText;
+        }
         if (_isPlaying && !string.IsNullOrWhiteSpace(_fallbackTrackText))
+        {
+            if (!_locked)
+                secondary = LocalizationService.Tr("右键打开歌词快捷菜单（锁定 / 偏移 / 本地 LRC）", "Right-click for lyrics menu (Lock / Offset / Local LRC)");
             return _fallbackTrackText;
+        }
         if (!_locked)
-            return string.IsNullOrWhiteSpace(_fallbackTrackText) ? "桌面歌词已解锁 · 可拖拽调整位置" : _fallbackTrackText;
+        {
+            secondary = LocalizationService.Tr("拖拽可移动位置 · 右键可锁定、调时间偏移或加载本地 LRC", "Drag to move · Right-click to lock, adjust offset, or load .lrc");
+            return string.IsNullOrWhiteSpace(_fallbackTrackText)
+                ? LocalizationService.Tr("桌面歌词已解锁", "Desktop Lyrics Unlocked")
+                : _fallbackTrackText;
+        }
         return "";
     }
 
@@ -576,7 +709,16 @@ public sealed class DesktopLyricOverlay : IDisposable
         }
     }
 
-    private void RenderLayeredText(string text, int x, int y, int width, int height, double scale, byte windowAlpha)
+    private void RenderLayeredText(
+        string primaryText,
+        string secondaryText,
+        double lineProgress,
+        int x,
+        int y,
+        int width,
+        int height,
+        double scale,
+        byte windowAlpha)
     {
         BookmarkGdiPlus.EnsureInitialized();
         if (!BookmarkGdiPlus.IsInitialized || width <= 0 || height <= 0) return;
@@ -595,14 +737,13 @@ public sealed class DesktopLyricOverlay : IDisposable
                 return;
 
             GdipGraphicsClear(graphics, 0x00000000);
-            BookmarkGdiPlus.GdipSetSmoothingMode(graphics, 4); // AntiAlias
-            // 低 DPI (<=125%) 固定 AntiAliasGridFit(3) 保持边缘锐利，高 DPI 使用 AntiAlias(4)
+            BookmarkGdiPlus.GdipSetSmoothingMode(graphics, 4);
             BookmarkGdiPlus.GdipSetTextRenderingHint(graphics, scale <= 1.25 ? 3 : 4);
 
             if (!_locked)
             {
-                uint pillBg = _isDarkTheme ? BookmarkGdiPlus.ToArgb(140, 20, 24, 22) : BookmarkGdiPlus.ToArgb(150, 245, 248, 252);
-                uint pillBorder = BookmarkGdiPlus.ToArgb(180, 16, 185, 129);
+                uint pillBg = _isDarkTheme ? BookmarkGdiPlus.ToArgb(150, 20, 24, 22) : BookmarkGdiPlus.ToArgb(165, 245, 248, 252);
+                uint pillBorder = BookmarkGdiPlus.ToArgb(190, 16, 185, 129);
                 IntPtr pillPath = CreateRoundedRectPath(1f, 1f, width - 2f, height - 2f, 12f * (float)scale);
                 if (pillPath != IntPtr.Zero)
                 {
@@ -620,7 +761,20 @@ public sealed class DesktopLyricOverlay : IDisposable
                 }
             }
 
-            DrawOutlinedLyricText(graphics, text, width, height, (float)scale);
+            float sc = (float)scale;
+            float primaryFontPx = _fontSizeDip * sc;
+            bool dualLine = !string.IsNullOrWhiteSpace(secondaryText);
+            if (dualLine)
+            {
+                float topH = height * 0.56f;
+                float botH = height - topH;
+                DrawSingleScrollableOutlinedLine(graphics, primaryText, 0f, topH, width, primaryFontPx, sc, lineProgress, alphaScale: 1.0f);
+                DrawSingleScrollableOutlinedLine(graphics, secondaryText, topH - 2f * sc, botH, width, Math.Max(12f * sc, primaryFontPx * 0.68f), sc, lineProgress, alphaScale: 0.90f);
+            }
+            else
+            {
+                DrawSingleScrollableOutlinedLine(graphics, primaryText, 0f, height, width, primaryFontPx, sc, lineProgress, alphaScale: 1.0f);
+            }
         }
         finally
         {
@@ -631,9 +785,17 @@ public sealed class DesktopLyricOverlay : IDisposable
         PresentCurrentDib(x, y, width, height, windowAlpha);
     }
 
-    private static void DrawOutlinedLyricText(IntPtr g, string text, int width, int height, float scale)
+    private void DrawSingleScrollableOutlinedLine(
+        IntPtr g,
+        string text,
+        float rowY,
+        float rowH,
+        int canvasW,
+        float fontSizePx,
+        float scale,
+        double lineProgress,
+        float alphaScale)
     {
-        // 由 GdiFontProvider 托管的 FontFamily 句柄，严禁调用 GdipDeleteFontFamily
         IntPtr family = GdiFontProvider.GetFontFamily(GdiFontWeight.Medium, out int effectiveStyle);
         if (family == IntPtr.Zero)
             return;
@@ -643,24 +805,56 @@ public sealed class DesktopLyricOverlay : IDisposable
 
         try
         {
+            float padX = 14f * scale;
+            float availW = Math.Max(40f, canvasW - padX * 2f);
+
+            // 先用无限宽不换行测量整句像素总宽，超长时平滑水平平移滚动而非 ... 截断
             BookmarkGdiPlus.GdipSetStringFormatFlags(fmt, 0x1000); // NoWrap
-            BookmarkGdiPlus.GdipSetStringFormatTrimming(fmt, 3);  // EllipsisCharacter
-            BookmarkGdiPlus.GdipSetStringFormatAlign(fmt, 1);    // Center
+            BookmarkGdiPlus.GdipSetStringFormatTrimming(fmt, 0);  // None
+            BookmarkGdiPlus.GdipSetStringFormatAlign(fmt, 0);     // Near (Left)
             BookmarkGdiPlus.GdipSetStringFormatLineAlign(fmt, 1); // Center
 
-            float fontSize = 23f * scale;
-            float padX = 14f * scale;
-            var shadowRect = new BookmarkGdiPlus.RectF { X = padX, Y = 1.8f * scale, Width = Math.Max(40f, width - padX * 2f), Height = height };
-            var mainRect = new BookmarkGdiPlus.RectF { X = padX, Y = 0f, Width = Math.Max(40f, width - padX * 2f), Height = height };
+            var measureRect = new BookmarkGdiPlus.RectF { X = 0f, Y = rowY, Width = 8000f, Height = rowH };
+            float measuredW = 0f;
+            if (BookmarkGdiPlus.GdipCreatePath(0, out IntPtr mPath) == 0 && mPath != IntPtr.Zero)
+            {
+                GdipAddPathString(mPath, text, text.Length, family, effectiveStyle, fontSizePx, ref measureRect, fmt);
+                if (GdipGetPathWorldBounds(mPath, out var bounds, IntPtr.Zero, IntPtr.Zero) == 0)
+                {
+                    measuredW = bounds.Width + bounds.X;
+                }
+                BookmarkGdiPlus.GdipDeletePath(mPath);
+            }
 
-            // 适配 HarmonyOS Sans SC Medium 更匀称的字腔宽度，描边适度收细避免发紧
-            float shadowWidth = (GdiFontProvider.IsPrivateFontActive ? 4.4f : 5.0f) * scale;
-            float strokeWidth = (GdiFontProvider.IsPrivateFontActive ? 2.8f : 3.4f) * scale;
+            BookmarkGdiPlus.RectF drawRect;
+            bool needClip = false;
+            if (measuredW <= availW + 4f)
+            {
+                BookmarkGdiPlus.GdipSetStringFormatAlign(fmt, 1); // Center
+                drawRect = new BookmarkGdiPlus.RectF { X = padX, Y = rowY, Width = availW, Height = rowH };
+            }
+            else
+            {
+                needClip = true;
+                float overflow = measuredW - availW + 12f * scale;
+                double scrollT = Math.Clamp((lineProgress - 0.14) / 0.72, 0.0, 1.0);
+                float scrollOffset = (float)(overflow * scrollT);
+                drawRect = new BookmarkGdiPlus.RectF { X = padX - scrollOffset, Y = rowY, Width = measuredW + 40f * scale, Height = rowH };
+                GdipSetClipRect(g, padX, rowY, availW, rowH, 0);
+            }
+
+            var shadowRect = drawRect with { Y = drawRect.Y + 1.6f * scale };
+            float shadowWidth = (GdiFontProvider.IsPrivateFontActive ? 4.4f : 5.0f) * scale * _strokeScale;
+            float strokeWidth = (GdiFontProvider.IsPrivateFontActive ? 2.8f : 3.4f) * scale * _strokeScale;
+
+            byte shAlpha = (byte)Math.Clamp(Math.Round(115 * alphaScale), 0, 255);
+            byte stAlpha = (byte)Math.Clamp(Math.Round(220 * alphaScale), 0, 255);
+            byte txAlpha = (byte)Math.Clamp(Math.Round(255 * alphaScale), 0, 255);
 
             if (BookmarkGdiPlus.GdipCreatePath(0, out IntPtr shadowPath) == 0 && shadowPath != IntPtr.Zero)
             {
-                GdipAddPathString(shadowPath, text, text.Length, family, effectiveStyle, fontSize, ref shadowRect, fmt);
-                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(115, 0, 0, 0), shadowWidth, 2, out IntPtr shPen) == 0 && shPen != IntPtr.Zero)
+                GdipAddPathString(shadowPath, text, text.Length, family, effectiveStyle, fontSizePx, ref shadowRect, fmt);
+                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(shAlpha, 0, 0, 0), shadowWidth, 2, out IntPtr shPen) == 0 && shPen != IntPtr.Zero)
                 {
                     GdipSetPenLineJoin(shPen, 2);
                     BookmarkGdiPlus.GdipDrawPath(g, shPen, shadowPath);
@@ -671,19 +865,24 @@ public sealed class DesktopLyricOverlay : IDisposable
 
             if (BookmarkGdiPlus.GdipCreatePath(0, out IntPtr textPath) == 0 && textPath != IntPtr.Zero)
             {
-                GdipAddPathString(textPath, text, text.Length, family, effectiveStyle, fontSize, ref mainRect, fmt);
-                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(215, 12, 16, 20), strokeWidth, 2, out IntPtr strokePen) == 0 && strokePen != IntPtr.Zero)
+                GdipAddPathString(textPath, text, text.Length, family, effectiveStyle, fontSizePx, ref drawRect, fmt);
+                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(stAlpha, _strokeRgb.R, _strokeRgb.G, _strokeRgb.B), strokeWidth, 2, out IntPtr strokePen) == 0 && strokePen != IntPtr.Zero)
                 {
                     GdipSetPenLineJoin(strokePen, 2);
                     BookmarkGdiPlus.GdipDrawPath(g, strokePen, textPath);
                     BookmarkGdiPlus.GdipDeletePen(strokePen);
                 }
-                if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(255, 252, 253, 255), out IntPtr fillBrush) == 0 && fillBrush != IntPtr.Zero)
+                if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(txAlpha, _textRgb.R, _textRgb.G, _textRgb.B), out IntPtr fillBrush) == 0 && fillBrush != IntPtr.Zero)
                 {
                     BookmarkGdiPlus.GdipFillPath(g, fillBrush, textPath);
                     BookmarkGdiPlus.GdipDeleteBrush(fillBrush);
                 }
                 BookmarkGdiPlus.GdipDeletePath(textPath);
+            }
+
+            if (needClip)
+            {
+                GdipResetClip(g);
             }
         }
         finally

@@ -36,6 +36,19 @@ public static class PersonalizationDialogs
         // ── 左侧控制区 ──
         var leftStack = new StackPanel { Spacing = 10 };
 
+        // 卡片 0：界面语言 / UI Language
+        var langBody = new StackPanel { Spacing = 6 };
+        langBody.Children.Add(SettingsUiKit.CreateFieldLabel("界面语言 / UI Language", "保存后立即全站生效，无需重启软件"));
+        var segLang = new SegmentedControlHost(
+            [
+                new SegmentedOption("简体中文"),
+                new SegmentedOption("English")
+            ],
+            initialIndex: draft.Language == AppLanguage.EnUs ? 1 : 0,
+            compact: true);
+        langBody.Children.Add(segLang.Root);
+        leftStack.Children.Add(SettingsUiKit.CreateCard(null, langBody, padding: new Thickness(14, 10, 14, 10)));
+
         // 卡片 1：主题与色彩
         var themeColorBody = new StackPanel { Spacing = 10 };
 
@@ -311,6 +324,7 @@ public static class PersonalizationDialogs
 
         void SyncDraftAndPreview()
         {
+            draft.Language = segLang.SelectedIndex == 1 ? AppLanguage.EnUs : AppLanguage.ZhCn;
             draft.ThemeMode = segTheme.SelectedIndex switch
             {
                 1 => AppThemeMode.Light,
@@ -352,6 +366,7 @@ public static class PersonalizationDialogs
             var (tr, tg, tb) = AppIconColorExtractor.ResolveReadableTextColor(ar, ag, ab);
 
             SettingsUiKit.RefreshWallpaperBrush(wallpaperBox, dark);
+            segLang.RefreshTheme();
             segTheme.RefreshTheme();
             segBackdrop.RefreshTheme();
 
@@ -423,6 +438,12 @@ public static class PersonalizationDialogs
             txtPreviewBtn.Foreground = new SolidColorBrush(Color.FromArgb(255, tr, tg, tb));
         }
 
+        segLang.SelectionChanged += _ =>
+        {
+            SyncDraftAndPreview();
+            LocalizationService.SetLanguage(draft.Language, raiseEvent: true);
+            LocalizationService.ApplyToDialog(dlg);
+        };
         segTheme.SelectionChanged += _ => SyncDraftAndPreview();
         tglSysAccent.Toggled += (_, _) => SyncDraftAndPreview();
         txtAccentHex.TextChanged += (_, _) => SyncDraftAndPreview();
@@ -436,12 +457,14 @@ public static class PersonalizationDialogs
         if (res != ContentDialogResult.Primary)
         {
             config.Personalization = snapshot;
+            LocalizationService.SetLanguage(snapshot.Language, raiseEvent: true);
             applyLivePreview(snapshot);
             return false;
         }
 
         draft.Normalize();
         config.Personalization = draft;
+        LocalizationService.SetLanguage(draft.Language, raiseEvent: true);
         applyLivePreview(draft);
         return true;
     }
@@ -692,12 +715,73 @@ public static class PersonalizationDialogs
             config.Bookmark.EnableDesktopLyrics);
         var (lyricLockRow, tglLyricLock, _) = SettingsUiKit.CreateToggleRow(
             "锁定桌面歌词穿透",
-            "关闭后可直接鼠标拖拽歌词条调整位置并自动保存",
+            "关闭后可鼠标拖拽调整位置，并可右键打开歌词快捷菜单（锁定/偏移/切换词源/加载本地 LRC）",
             config.Bookmark.DesktopLyricsLocked);
-        lyricLockRow.Visibility = tglDesktopLyric.IsOn ? Visibility.Visible : Visibility.Collapsed;
+
+        var lyricCustomStack = new StackPanel
+        {
+            Spacing = 8,
+            Visibility = tglDesktopLyric.IsOn ? Visibility.Visible : Visibility.Collapsed
+        };
+        lyricCustomStack.Children.Add(lyricLockRow);
+
+        var (lyricTransRow, tglLyricTrans, _) = SettingsUiKit.CreateToggleRow(
+            "显示双语翻译歌词",
+            "外语歌曲存在中文翻译时自动双行展示，超长句自动平滑滚动",
+            config.Bookmark.LyricShowTranslation);
+        lyricCustomStack.Children.Add(lyricTransRow);
+
+        var (lyricFontRow, sldLyricFont, _, _) = SettingsUiKit.CreateSliderRow(
+            "歌词字号大小", null, 14, 42, 1, config.Bookmark.LyricFontSizeDip, v => $"{Math.Round(v):0}px");
+        var (lyricWidthRow, sldLyricWidth, _, _) = SettingsUiKit.CreateSliderRow(
+            "歌词条最大宽度", null, 360, 1600, 20, config.Bookmark.LyricMaxWidthDip, v => $"{Math.Round(v):0}px");
+        var (lyricStrokeRow, sldLyricStroke, _, _) = SettingsUiKit.CreateSliderRow(
+            "文字描边粗细", null, 50, 180, 5, config.Bookmark.LyricStrokeWidthPercent, v => $"{Math.Round(v):0}%");
+        var (lyricOffsetRow, sldLyricOffset, _, _) = SettingsUiKit.CreateSliderRow(
+            "时间轴偏移微调", "正值提前显示，负值延后显示", -5.0, 5.0, 0.5, Math.Clamp(config.Bookmark.LyricOffsetSeconds, -5.0, 5.0), v => v >= 0 ? $"+{v:0.0}s" : $"{v:0.0}s");
+
+        lyricCustomStack.Children.Add(lyricFontRow);
+        lyricCustomStack.Children.Add(lyricWidthRow);
+        lyricCustomStack.Children.Add(lyricStrokeRow);
+        lyricCustomStack.Children.Add(lyricOffsetRow);
+
+        // 歌词配色快捷预设与色值
+        var lyricColorRow = new Grid { ColumnSpacing = 8 };
+        lyricColorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        lyricColorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        lyricColorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var txtLyricFgHex = new TextBox
+        {
+            Text = config.Bookmark.LyricTextColorHex,
+            Width = 96,
+            Height = 30,
+            FontSize = 12,
+            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
+            PlaceholderText = "#FCFDFF"
+        };
+        ToolTipService.SetToolTip(txtLyricFgHex, "歌词文字主色 (#RRGGBB)");
+        var txtLyricStrokeHex = new TextBox
+        {
+            Text = config.Bookmark.LyricStrokeColorHex,
+            Width = 96,
+            Height = 30,
+            FontSize = 12,
+            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
+            PlaceholderText = "#0C1014"
+        };
+        ToolTipService.SetToolTip(txtLyricStrokeHex, "歌词外描边颜色 (#RRGGBB)");
+        var lblLyricColors = SettingsUiKit.CreateFieldLabel("文字与描边色", "左侧为文字色，右侧为描边色");
+        Grid.SetColumn(lblLyricColors, 0);
+        Grid.SetColumn(txtLyricFgHex, 1);
+        Grid.SetColumn(txtLyricStrokeHex, 2);
+        lyricColorRow.Children.Add(lblLyricColors);
+        lyricColorRow.Children.Add(txtLyricFgHex);
+        lyricColorRow.Children.Add(txtLyricStrokeHex);
+        lyricCustomStack.Children.Add(lyricColorRow);
+
         tglDesktopLyric.Toggled += (_, _) =>
         {
-            lyricLockRow.Visibility = tglDesktopLyric.IsOn ? Visibility.Visible : Visibility.Collapsed;
+            lyricCustomStack.Visibility = tglDesktopLyric.IsOn ? Visibility.Visible : Visibility.Collapsed;
         };
 
         mediaBody.Children.Add(hoverMediaRow);
@@ -707,7 +791,7 @@ public static class PersonalizationDialogs
             Background = ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 223, 229, 238))
         });
         mediaBody.Children.Add(desktopLyricRow);
-        mediaBody.Children.Add(lyricLockRow);
+        mediaBody.Children.Add(lyricCustomStack);
         tabTriggerLeft.Children.Add(SettingsUiKit.CreateCard("媒体控件与桌面歌词", mediaBody, new Thickness(14, 11, 14, 11)));
 
         // 底部交互速查提示条（覆盖全部书签与底座操作）
@@ -780,6 +864,13 @@ public static class PersonalizationDialogs
             tglHoverMedia.IsOn = defGlobal.EnableHoverMediaWidget;
             tglDesktopLyric.IsOn = defGlobal.EnableDesktopLyrics;
             tglLyricLock.IsOn = defGlobal.DesktopLyricsLocked;
+            tglLyricTrans.IsOn = defGlobal.LyricShowTranslation;
+            sldLyricFont.Value = defGlobal.LyricFontSizeDip;
+            sldLyricWidth.Value = defGlobal.LyricMaxWidthDip;
+            sldLyricStroke.Value = defGlobal.LyricStrokeWidthPercent;
+            sldLyricOffset.Value = defGlobal.LyricOffsetSeconds;
+            txtLyricFgHex.Text = defGlobal.LyricTextColorHex;
+            txtLyricStrokeHex.Text = defGlobal.LyricStrokeColorHex;
             styleEditor.ApplyStyle(defGlobal.DefaultStyle, defGlobal.LuminousDisplayMode, defGlobal.BookmarkAnchorMode);
             styleEditor.SetTopmostPreview(defGlobal.IsBookmarkTopmost);
             onTopmostPreviewChanged?.Invoke(defGlobal.IsBookmarkTopmost);
@@ -815,6 +906,13 @@ public static class PersonalizationDialogs
         config.Bookmark.EnableHoverMediaWidget = tglHoverMedia.IsOn;
         config.Bookmark.EnableDesktopLyrics = tglDesktopLyric.IsOn;
         config.Bookmark.DesktopLyricsLocked = tglLyricLock.IsOn;
+        config.Bookmark.LyricShowTranslation = tglLyricTrans.IsOn;
+        config.Bookmark.LyricFontSizeDip = (int)Math.Round(sldLyricFont.Value);
+        config.Bookmark.LyricMaxWidthDip = (int)Math.Round(sldLyricWidth.Value);
+        config.Bookmark.LyricStrokeWidthPercent = (int)Math.Round(sldLyricStroke.Value);
+        config.Bookmark.LyricOffsetSeconds = Math.Round(sldLyricOffset.Value, 2);
+        config.Bookmark.LyricTextColorHex = PinBorderSettings.NormalizeHexColor(txtLyricFgHex.Text, "#FCFDFF");
+        config.Bookmark.LyricStrokeColorHex = PinBorderSettings.NormalizeHexColor(txtLyricStrokeHex.Text, "#0C1014");
         if (resetClicked)
         {
             config.Bookmark.DesktopLyricsX = null;

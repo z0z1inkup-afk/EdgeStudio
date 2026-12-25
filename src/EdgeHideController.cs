@@ -4649,17 +4649,14 @@ public sealed class EdgeHideController : IDisposable
 
     internal IReadOnlyList<NotificationTargetWindow> GetTrackedTargetWindowsForNotification()
     {
-        var list = new List<NotificationTargetWindow>(2);
+        var list = new List<NotificationTargetWindow>(4);
         foreach (var s in _sessions.Values)
         {
             if (s.Hwnd == IntPtr.Zero || s.Hwnd.ToInt64() < 0 || !NativeMethods.IsWindow(s.Hwnd))
                 continue;
 
             string pn = BindTargetRule.CleanProcessName(s.ProcessName);
-            string appKey = pn.Equals("Weixin", StringComparison.OrdinalIgnoreCase) ||
-                            pn.Equals("WeChat", StringComparison.OrdinalIgnoreCase)
-                ? "wechat"
-                : (pn.Equals("QQ", StringComparison.OrdinalIgnoreCase) ? "qq" : "");
+            string appKey = MessageNotificationWatcher.ResolveAppKeyForProcess(pn);
             if (appKey.Length == 0)
                 continue;
 
@@ -4668,7 +4665,11 @@ public sealed class EdgeHideController : IDisposable
         return list;
     }
 
-    public bool TryActivateNotificationTarget(IntPtr sourceHwnd, string processName)
+    public bool TryActivateNotificationTarget(
+        IntPtr sourceHwnd,
+        string processName,
+        string? appKey = null,
+        string? senderName = null)
     {
         long now = Environment.TickCount64;
         DockedSession? target = null;
@@ -4706,6 +4707,7 @@ public sealed class EdgeHideController : IDisposable
                     _timer.Interval = TimeSpan.FromMilliseconds(14);
                 }
                 StateChanged?.Invoke();
+                MessageNotificationWatcher.TryFocusConversationBySenderAsync(target.Hwnd, appKey, senderName);
                 return true;
             }
         }
@@ -4718,6 +4720,7 @@ public sealed class EdgeHideController : IDisposable
                 NativeMethods.ShowWindow(sourceHwnd, NativeMethods.SW_SHOW);
 
             BringWindowToFrontReliably(sourceHwnd, activateInput: true, keepTopMost: _pinnedWindows.Contains(sourceHwnd));
+            MessageNotificationWatcher.TryFocusConversationBySenderAsync(sourceHwnd, appKey, senderName);
             return true;
         }
 
@@ -5219,6 +5222,50 @@ public sealed class EdgeHideController : IDisposable
                 case BookmarkInteractionKind.ContextOpenRuleSettings:
                     if (!string.IsNullOrEmpty(ev.RuleId))
                         OpenRuleSettingsRequested?.Invoke(ev.RuleId);
+                    break;
+
+                case BookmarkInteractionKind.ContextMoveToLeft:
+                case BookmarkInteractionKind.ContextMoveToRight:
+                case BookmarkInteractionKind.ContextMoveToTop:
+                case BookmarkInteractionKind.ContextMoveToBottom:
+                    if (TryResolveSession(ev.TargetHwnd, ev.RuleId, out var moveSess) && moveSess != null)
+                    {
+                        DockEdge destEdge = ev.Kind switch
+                        {
+                            BookmarkInteractionKind.ContextMoveToLeft => DockEdge.Left,
+                            BookmarkInteractionKind.ContextMoveToRight => DockEdge.Right,
+                            BookmarkInteractionKind.ContextMoveToTop => DockEdge.Top,
+                            _ => DockEdge.Bottom
+                        };
+                        var moveRule = GetRuleForSession(moveSess);
+                        double pct = moveRule?.EdgeOffsetPercent ?? 0.35;
+                        IntPtr targetMon = moveSess.LastMonitorHandle != IntPtr.Zero
+                            ? moveSess.LastMonitorHandle
+                            : NativeMethods.MonitorFromWindow(moveSess.Hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+                        MigrateDockedEdge([moveSess.Hwnd], destEdge, targetMon, pct, isMiniDock: false);
+                        changed = true;
+                    }
+                    break;
+
+                case BookmarkInteractionKind.ContextReorderPrev:
+                case BookmarkInteractionKind.ContextReorderNext:
+                    if (TryResolveSession(ev.TargetHwnd, ev.RuleId, out var ordSess) && ordSess != null && ordSess.Edge != DockEdge.None)
+                    {
+                        var groupSlots = GetOrderedEdgeSessions(ordSess.LastMonitorHandle, ordSess.Edge);
+                        int idx = groupSlots.FindIndex(s => s.Hwnd == ordSess.Hwnd);
+                        int swapIdx = ev.Kind == BookmarkInteractionKind.ContextReorderPrev ? idx - 1 : idx + 1;
+                        if (idx >= 0 && swapIdx >= 0 && swapIdx < groupSlots.Count)
+                        {
+                            (groupSlots[idx], groupSlots[swapIdx]) = (groupSlots[swapIdx], groupSlots[idx]);
+                            for (int i = 0; i < groupSlots.Count; i++)
+                            {
+                                var r = GetRuleForSession(groupSlots[i]);
+                                if (r != null) r.MiniDockSlotOrder = i;
+                            }
+                            _persistConfigCallback();
+                            changed = true;
+                        }
+                    }
                     break;
 
                 case BookmarkInteractionKind.DragOffsetChanged:

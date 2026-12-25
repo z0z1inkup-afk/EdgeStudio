@@ -16,10 +16,11 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <!-- Custom Minimalist TitleBar (Clean draggable region + Update badge + Theme pill + Guide & About pill) -->
+            <!-- Custom Minimalist TitleBar (Clean draggable region + Update badge + Backup/Portable pill + Theme pill + Guide & About pill) -->
             <Grid Grid.Row="0" Padding="36,0,148,0" ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -49,8 +50,23 @@
                     </StackPanel>
                 </Button>
                 <Button
-                    x:Name="BtnOpenPersonalization"
+                    x:Name="BtnOpenBackupPortable"
                     Grid.Column="2"
+                    Style="{StaticResource SubtleGhostButtonStyle}"
+                    Height="28"
+                    Padding="10,0"
+                    CornerRadius="8"
+                    VerticalAlignment="Center"
+                    ToolTipService.ToolTip="导入/导出配置文件，或开启真便携模式"
+                    Click="OnOpenBackupPortableClick">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <FontIcon Glyph="&#xE74E;" FontSize="11" Foreground="{StaticResource InkMutedBrush}" />
+                        <TextBlock Text="配置与便携" FontSize="11.5" Foreground="{StaticResource InkSecondaryBrush}" />
+                    </StackPanel>
+                </Button>
+                <Button
+                    x:Name="BtnOpenPersonalization"
+                    Grid.Column="3"
                     Style="{StaticResource SubtleGhostButtonStyle}"
                     Height="28"
                     Padding="8,0"
@@ -71,7 +87,7 @@
                 </Button>
                 <Button
                     x:Name="BtnOpenGuide"
-                    Grid.Column="3"
+                    Grid.Column="4"
                     Style="{StaticResource SubtleGhostButtonStyle}"
                     Height="28"
                     Padding="10,0"
@@ -529,28 +545,37 @@
 
                                             <Border Height="1" Background="{StaticResource SoftDividerBrush}" />
 
-                                            <Grid x:Name="PrefRowAutoStart" ColumnSpacing="8" MinHeight="46" Padding="8,7,0,7">
+                                            <Grid x:Name="PrefRowAutoStart" ColumnSpacing="8" MinHeight="46">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                                                    <TextBlock
-                                                        Text="开机自动启动"
-                                                        FontFamily="{StaticResource AppFontMedium}"
-                                                        FontSize="13"
-                                                        FontWeight="Normal"
-                                                        Foreground="{StaticResource InkPrimaryBrush}" />
-                                                    <TextBlock
-                                                        Text="登录系统后静默接管窗口"
-                                                        FontFamily="{StaticResource AppFontRegular}"
-                                                        FontSize="11"
-                                                        LineHeight="16"
-                                                        TextWrapping="Wrap"
-                                                        MaxLines="2"
-                                                        TextTrimming="CharacterEllipsis"
-                                                        Foreground="{StaticResource InkMutedBrush}" />
-                                                </StackPanel>
+                                                <ui:InteractiveNavRowButton
+                                                    Grid.Column="0"
+                                                    Style="{StaticResource PrefNavRowButtonStyle}"
+                                                    Padding="8,7"
+                                                    MinHeight="46"
+                                                    ToolTipService.ToolTip="点击切换标准注册表自启或管理员任务计划高权限自启"
+                                                    Click="OnOpenAutoStartSettingsClick">
+                                                    <StackPanel Spacing="2" VerticalAlignment="Center" IsHitTestVisible="False">
+                                                        <TextBlock
+                                                            Text="开机自动启动"
+                                                            FontFamily="{StaticResource AppFontMedium}"
+                                                            FontSize="13"
+                                                            FontWeight="Normal"
+                                                            Foreground="{StaticResource InkPrimaryBrush}" />
+                                                        <TextBlock
+                                                            x:Name="TxtAutoStartHint"
+                                                            Text="登录系统后静默接管窗口"
+                                                            FontFamily="{StaticResource AppFontRegular}"
+                                                            FontSize="11"
+                                                            LineHeight="16"
+                                                            TextWrapping="Wrap"
+                                                            MaxLines="2"
+                                                            TextTrimming="CharacterEllipsis"
+                                                            Foreground="{StaticResource InkMutedBrush}" />
+                                                    </StackPanel>
+                                                </ui:InteractiveNavRowButton>
                                                 <ToggleSwitch
                                                     x:Name="TglAutoStart"
                                                     Grid.Column="1"
@@ -870,7 +895,7 @@
                                                     Padding="12,0"
                                                     HorizontalContentAlignment="Center"
                                                     Tag="{Binding}"
-                                                    ToolTipService.ToolTip="微调该软件的贴边方向、露出宽度、窗口大小与图标隐藏"
+                                                    ToolTipService.ToolTip="微调该软件的贴边方向、多形态尺寸记忆、窗口过滤与书签外观"
                                                     Loaded="OnGhostButtonLoaded"
                                                     Click="OnConfigureRowClick">
                                                     <StackPanel Orientation="Horizontal" Spacing="6" IsHitTestVisible="False">
@@ -904,6 +929,7 @@
                         </Grid.Resources>
 
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
@@ -946,6 +972,19 @@
                                 </Button>
 
                                 <Button
+                                    x:Name="BtnPickWindow"
+                                    Style="{StaticResource SecondarySoftButtonStyle}"
+                                    Height="36"
+                                    VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="按住或点击后将十字准星移至目标窗口，精准识别同进程多窗口的类名与标题"
+                                    Click="OnPickWindowClick">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" IsHitTestVisible="False">
+                                        <FontIcon Glyph="&#xEF20;" FontSize="12" />
+                                        <TextBlock Text="准星取窗" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button
                                     x:Name="BtnBrowseExe"
                                     Style="{StaticResource PrimaryInkButtonStyle}"
                                     Height="36"
@@ -959,10 +998,49 @@
                             </StackPanel>
                         </Grid>
 
+                        <!-- Workspace Filter & Presets Bar -->
+                        <Grid Grid.Row="1" ColumnSpacing="8" Margin="0,0,16,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBox
+                                x:Name="TxtWorkspaceSearch"
+                                Grid.Column="0"
+                                Height="32"
+                                CornerRadius="8"
+                                FontSize="12.5"
+                                PlaceholderText="搜索软件名、进程或标题..."
+                                TextChanged="OnWorkspaceSearchTextChanged" />
+
+                            <Border
+                                x:Name="WorkspaceFilterSegHost"
+                                Grid.Column="1"
+                                VerticalAlignment="Center" />
+
+                            <Button
+                                x:Name="BtnWorkspacePresets"
+                                Grid.Column="2"
+                                Style="{StaticResource SecondarySoftButtonStyle}"
+                                Height="32"
+                                Padding="10,0"
+                                CornerRadius="8"
+                                FontSize="12"
+                                ToolTipService.ToolTip="切换或保存一组贴边软件开关方案（如办公/游戏模式）"
+                                Click="OnOpenPresetsDialogClick">
+                                <StackPanel Orientation="Horizontal" Spacing="5" IsHitTestVisible="False">
+                                    <FontIcon Glyph="&#xE71D;" FontSize="11" />
+                                    <TextBlock x:Name="TxtPresetsBtnLabel" Text="场景预设" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
                         <!-- Empty State -->
                         <Border
                             x:Name="EmptyWorkspaceState"
-                            Grid.Row="1"
+                            Grid.Row="2"
                             Margin="0,0,10,0"
                             Visibility="Collapsed"
                             Background="{StaticResource HoverSurfaceBrush}"
@@ -990,7 +1068,7 @@
                         </Border>
 
                         <!-- 右侧列表留足 20px 安全边距，确保滚动条 hover 展开时绝不遮挡开关 -->
-                        <ScrollViewer x:Name="WorkspaceScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,2,20,2">
+                        <ScrollViewer x:Name="WorkspaceScrollViewer" Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="0,2,20,2">
                             <StackPanel Spacing="12">
                                 <ItemsControl
                                     x:Name="WorkspaceItemsControl"
@@ -1004,39 +1082,58 @@
 
                                 <!-- Collapsible Offline Active Rules Section -->
                                 <StackPanel x:Name="OfflineRulesSection" Spacing="8" Visibility="Collapsed" Padding="0,4,0,0">
-                                    <Button
-                                        x:Name="BtnToggleOfflineRules"
-                                        Style="{StaticResource PrefNavRowButtonStyle}"
-                                        HorizontalAlignment="Stretch"
-                                        HorizontalContentAlignment="Stretch"
-                                        BorderBrush="{StaticResource SoftDividerBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="10"
-                                        MinHeight="36"
-                                        Padding="14,8"
-                                        Click="OnToggleOfflineRulesClick">
-                                        <Grid IsHitTestVisible="False">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock
-                                                x:Name="TxtOfflineSectionHeader"
-                                                Grid.Column="0"
-                                                Text="未运行的已配置软件 (0)"
-                                                FontFamily="{StaticResource AppFontRegular}"
-                                                FontSize="12"
-                                                VerticalAlignment="Center"
-                                                Foreground="{StaticResource InkMutedBrush}" />
-                                            <FontIcon
-                                                x:Name="IconOfflineChevron"
-                                                Grid.Column="1"
-                                                Glyph="&#xE70D;"
-                                                FontSize="11"
-                                                VerticalAlignment="Center"
-                                                Foreground="{StaticResource InkMutedBrush}" />
-                                        </Grid>
-                                    </Button>
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button
+                                            x:Name="BtnToggleOfflineRules"
+                                            Grid.Column="0"
+                                            Style="{StaticResource PrefNavRowButtonStyle}"
+                                            HorizontalAlignment="Stretch"
+                                            HorizontalContentAlignment="Stretch"
+                                            BorderBrush="{StaticResource SoftDividerBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            MinHeight="36"
+                                            Padding="14,8"
+                                            Click="OnToggleOfflineRulesClick">
+                                            <Grid IsHitTestVisible="False">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock
+                                                    x:Name="TxtOfflineSectionHeader"
+                                                    Grid.Column="0"
+                                                    Text="未运行的已配置软件 (0)"
+                                                    FontFamily="{StaticResource AppFontRegular}"
+                                                    FontSize="12"
+                                                    VerticalAlignment="Center"
+                                                    Foreground="{StaticResource InkMutedBrush}" />
+                                                <FontIcon
+                                                    x:Name="IconOfflineChevron"
+                                                    Grid.Column="1"
+                                                    Glyph="&#xE70D;"
+                                                    FontSize="11"
+                                                    VerticalAlignment="Center"
+                                                    Foreground="{StaticResource InkMutedBrush}" />
+                                            </Grid>
+                                        </Button>
+
+                                        <Button
+                                            x:Name="BtnCleanStaleOfflineRules"
+                                            Grid.Column="1"
+                                            Style="{StaticResource SubtleGhostButtonStyle}"
+                                            Height="36"
+                                            Padding="10,0"
+                                            CornerRadius="10"
+                                            FontSize="11.5"
+                                            Content="清理失效"
+                                            ToolTipService.ToolTip="一键清理本地可执行文件路径已不存在的离线残留规则"
+                                            Click="OnCleanStaleOfflineRulesClick" />
+                                    </Grid>
 
                                     <ItemsControl
                                         x:Name="OfflineRulesItemsControl"

@@ -247,14 +247,73 @@ public static class UpdateDialog
             initialIndex: cfg.Update.UseMirrorAccelerator ? 1 : 0,
             compact: true,
             fixedWidth: 224);
+        var customMirrorRow = new Grid
+        {
+            ColumnSpacing = 10,
+            Visibility = cfg.Update.UseMirrorAccelerator ? Visibility.Visible : Visibility.Collapsed
+        };
+        customMirrorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        customMirrorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var lblCustomMirror = new TextBlock
+        {
+            Text = "自定义镜像前缀",
+            FontFamily = font,
+            Language = "zh-CN",
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = ThemeManager.GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42))
+        };
+        var txtCustomMirror = new TextBox
+        {
+            Text = cfg.Update.CustomMirrorPrefix,
+            Height = 30,
+            FontSize = 12,
+            CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
+            PlaceholderText = "可选：留空使用内置加速源，或填 https://your-gh-proxy.com/"
+        };
+        txtCustomMirror.TextChanged += (_, _) =>
+        {
+            cfg.Update.CustomMirrorPrefix = txtCustomMirror.Text;
+            cfg.Update.Normalize();
+            App.Current.SaveConfigInternal();
+        };
+        Grid.SetColumn(lblCustomMirror, 0);
+        Grid.SetColumn(txtCustomMirror, 1);
+        customMirrorRow.Children.Add(lblCustomMirror);
+        customMirrorRow.Children.Add(txtCustomMirror);
+
+        // 备用通道无官方 SHA-256 摘要时的显式风险确认栏
+        bool unverifiedConfirmed = false;
+        var unverifiedWarnPanel = new Border
+        {
+            Visibility = Visibility.Collapsed,
+            CornerRadius = new CornerRadius(10),
+            Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 254, 243, 199)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(180, 217, 119, 6)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 9, 12, 9)
+        };
+        var chkAcceptUnverified = new CheckBox
+        {
+            Content = "已知晓本次备用通道未提供官方 SHA-256 摘要，确认继续下载并覆盖更新（也可点右上角前往 GitHub Releases 手动核对）",
+            FontSize = 11.5,
+            IsChecked = false
+        };
+        chkAcceptUnverified.Checked += (_, _) => unverifiedConfirmed = true;
+        chkAcceptUnverified.Unchecked += (_, _) => unverifiedConfirmed = false;
+        unverifiedWarnPanel.Child = chkAcceptUnverified;
+
         channelSeg.SelectionChanged += idx =>
         {
             cfg.Update.UseMirrorAccelerator = idx == 1;
+            customMirrorRow.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
             App.Current.SaveConfigInternal();
         };
         Grid.SetColumn(channelSeg.Root, 1);
         channelRow.Children.Add(channelSeg.Root);
         updatePanel.Children.Add(channelRow);
+        updatePanel.Children.Add(customMirrorRow);
+        updatePanel.Children.Add(unverifiedWarnPanel);
 
         // Progress section (visible while downloading/extracting)
         var progressPanel = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
@@ -495,11 +554,13 @@ public static class UpdateDialog
                         string dateText = rel.PublishedAtUtc.HasValue
                             ? rel.PublishedAtUtc.Value.ToLocalTime().ToString("yyyy-MM-dd")
                             : "最新发布";
-                        string shaBadge = !string.IsNullOrWhiteSpace(rel.ExpectedSha256)
-                            ? " · 支持 SHA-256 校验"
-                            : "";
+                        bool hasSha = !string.IsNullOrWhiteSpace(rel.ExpectedSha256);
+                        string shaBadge = hasSha
+                            ? " · 支持 SHA-256 强制校验"
+                            : " · ⚠ 备用通道（无官方 SHA-256 摘要）";
                         txtNewVerMeta.Text = $"发布于 {dateText} · {sizeText}{shaBadge}";
                         txtReleaseNotes.Text = rel.ReleaseNotesFormatted;
+                        unverifiedWarnPanel.Visibility = hasSha ? Visibility.Collapsed : Visibility.Visible;
                     }
                     dlg.PrimaryButtonText = "立即下载并更新";
                     dlg.IsPrimaryButtonEnabled = true;
@@ -616,11 +677,16 @@ public static class UpdateDialog
 
             try
             {
+                cfg.Update.CustomMirrorPrefix = txtCustomMirror.Text;
+                cfg.Update.Normalize();
+                App.Current.SaveConfigInternal();
+
                 var staged = await App.Current.Updater.DownloadAndStageAsync(
                     rel,
                     cfg.Update.UseMirrorAccelerator,
                     progress,
-                    token);
+                    token,
+                    cfg.Update.CustomMirrorPrefix);
 
                 if (token.IsCancellationRequested) return;
 
@@ -669,6 +735,13 @@ public static class UpdateDialog
             }
             else if (phase == DialogPhase.UpdateAvailable)
             {
+                var relCheck = currentResult?.LatestRelease;
+                if (relCheck != null && string.IsNullOrWhiteSpace(relCheck.ExpectedSha256) && !unverifiedConfirmed)
+                {
+                    unverifiedWarnPanel.Visibility = Visibility.Visible;
+                    chkAcceptUnverified.Focus(FocusState.Programmatic);
+                    return;
+                }
                 await RunDownloadAndApplyAsync();
             }
         };

@@ -1261,6 +1261,9 @@ internal enum ContextMenuIconKind
 {
     Pin,
     Topmost,
+    MoveEdge,
+    ReorderUp,
+    ReorderDown,
     Settings,
     Undock
 }
@@ -1291,7 +1294,7 @@ internal sealed class BookmarkContextMenuModel
 internal static class BookmarkContextMenuRenderer
 {
     public const int ShadowPadDip = 8;
-    public const int CardWidthDip = 224;
+    public const int CardWidthDip = 252;
     public const int HeaderHeightDip = 38;
     public const int ItemHeightDip = 34;
     public const int ItemInsetDip = 6;
@@ -1432,10 +1435,10 @@ internal static class BookmarkContextMenuRenderer
 
         string statusText = model.SlotState switch
         {
-            BookmarkSlotState.Visible => "已展开",
-            BookmarkSlotState.Minimized => "最小化",
-            BookmarkSlotState.TrayResident => "后台驻留",
-            _ => "贴边"
+            BookmarkSlotState.Visible => LocalizationService.Tr("已展开", "Open"),
+            BookmarkSlotState.Minimized => LocalizationService.Tr("最小化", "Min"),
+            BookmarkSlotState.TrayResident => LocalizationService.Tr("后台驻留", "Tray"),
+            _ => LocalizationService.Tr("贴边", "Docked")
         };
         float pillW = (statusText.Length >= 4 ? 50f : 40f) * sc;
         float pillH = 18f * sc;
@@ -1588,6 +1591,25 @@ internal static class BookmarkContextMenuRenderer
                     BookmarkGdiPlus.GdipDrawLine(g, pen, cx, cy - 1.6f * sc, cx, cy + 4.6f * sc);
                     BookmarkGdiPlus.GdipDrawLine(g, pen, cx - 3.0f * sc, cy + 1.2f * sc, cx, cy - 1.8f * sc);
                     BookmarkGdiPlus.GdipDrawLine(g, pen, cx + 3.0f * sc, cy + 1.2f * sc, cx, cy - 1.8f * sc);
+                    break;
+
+                case ContextMenuIconKind.MoveEdge:
+                    BookmarkGdiPlus.GdipDrawLine(g, pen, cx - 4.4f * sc, cy, cx + 4.4f * sc, cy);
+                    BookmarkGdiPlus.GdipDrawLine(g, pen, cx, cy - 4.4f * sc, cx, cy + 4.4f * sc);
+                    BookmarkGdiPlus.GdipDrawLine(g, pen, cx + 4.4f * sc, cy, cx + 2.2f * sc, cy - 2.0f * sc);
+                    BookmarkGdiPlus.GdipDrawLine(g, pen, cx + 4.4f * sc, cy, cx + 2.2f * sc, cy + 2.0f * sc);
+                    break;
+
+                case ContextMenuIconKind.ReorderUp:
+                    BookmarkGdiPlus.GdipDrawLine(g, pen, cx, cy - 3.8f * sc, cx, cy + 4.2f * sc);
+                    BookmarkGdiPlus.GdipDrawLine(g, pen, cx - 3.2f * sc, cy - 0.6f * sc, cx, cy - 3.8f * sc);
+                    BookmarkGdiPlus.GdipDrawLine(g, pen, cx + 3.2f * sc, cy - 0.6f * sc, cx, cy - 3.8f * sc);
+                    break;
+
+                case ContextMenuIconKind.ReorderDown:
+                    BookmarkGdiPlus.GdipDrawLine(g, pen, cx, cy - 4.2f * sc, cx, cy + 3.8f * sc);
+                    BookmarkGdiPlus.GdipDrawLine(g, pen, cx - 3.2f * sc, cy + 0.6f * sc, cx, cy + 3.8f * sc);
+                    BookmarkGdiPlus.GdipDrawLine(g, pen, cx + 3.2f * sc, cy + 0.6f * sc, cx, cy + 3.8f * sc);
                     break;
 
                 case ContextMenuIconKind.Settings:

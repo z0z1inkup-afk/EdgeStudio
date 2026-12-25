@@ -4,6 +4,24 @@
 
 ---
 
+## [v3.8.0] - 2026-12-26
+
+### ✨ 全方位用户体验与核心能力升级（10 项深度反馈落地）
+- **真便携漫游与配置备份中心**（`src/AppConfig.cs`、`src/MainWindow.xaml.cs`）：支持一键开启根目录 `portable.flag` 真便携模式并移除跨设备静默清空规则的限制；新增脱敏 JSON 配置导入/导出面板。
+- **管理员一键提权重启 & 任务计划最高权限自启**（`src/App.xaml.cs`、`src/Program.cs`、`src/PreferenceDialogs.cs`）：UIPI 提权提示弹窗新增「以管理员身份重启」平滑锁交接；开机自启支持切换「Windows 任务计划程序最高权限静默自启」，彻底解决提权软件开机被 UAC 拦截的问题。
+- **桌面消息通知区全面进化**（`src/MessageNotificationWatcher.cs`、`src/NotificationToastOverlay.cs`、`src/NotificationHistoryDialog.cs`、`src/PreferenceDialogs.cs`）：
+  - 支持**多显示器弹窗定位**（主显示器 / 跟随鼠标当前屏幕 / 指定副屏）；
+  - 已屏蔽会话升级为可视化清单，支持**逐条取消屏蔽**；
+  - 新增**最近通知历史抽屉**（内存暂存最近 50 条）与**点击通知自动定位聊天会话**；
+  - 扩展可选监听 **企业微信、钉钉、飞书/Lark、TIM、Telegram、Discord**，并在设置页提供实时监听健康诊断条。
+- **工作台高效检索、场景预设与十字准星取窗器**（`src/WindowPickerOverlay.cs`、`src/MainWindow.xaml(.cs)`、`src/RuleEditDialog.xaml(.cs)`）：新增可视化十字准星取窗器（自动提取进程名、窗口类名与标题，轻松配置同进程多窗口）、实时搜索框、状态筛选胶囊、多场景预设（如办公/游戏模式）一键切换及失效离线规则清理。
+- **双语平滑滚动桌面歌词 & 词源升级**（`src/LyricProviderService.cs`、`src/DesktopLyricOverlay.cs`、`src/PersonalizationDialogs.cs`）：支持双行双语翻译歌词、歌名/歌手/时长多维打分与候选词源循环切换、本地 `.lrc` 绑定与磁盘持久化缓存；修复网络抖动导致空结果永久缓存的问题；支持自定义字号、最大宽度、文字/描边色、时间轴偏移（`±10s`）、超长歌词平滑水平滚动与解锁态原生右键快捷菜单。
+- **托盘隐私保护加固与防闪烁可控重试**（`src/AppConfig.cs`、`src/SystemTrayManager.cs`、`src/TrayPrivacyDialogs.cs`）：受保护托盘名单采用本机用户级 DPAPI 加密落盘；验证弹窗新增「忘记密码/手势」安全重置（清空锁并强制还原全部隐藏图标）；防闪烁跳过项支持一键重置并重试隐藏。
+- **显式书签右键菜单 & 界面中英双语切换**（`src/LocalizationService.cs`、`src/EdgeBookmarkManager.cs`、`src/BookmarkRenderers.cs`）：书签右键菜单新增显式四向跨边移动与组内前移/后移（附快捷键提示）；个性化中心支持 **简体中文 / English** 免重启实时切换。
+- **安装包大幅瘦身、自定义加速镜像与校验透明化**（`src/EdgeStudio.csproj`、`src/build.ps1`、`src/package.ps1`、`src/UpdateService.cs`、`src/UpdateDialog.cs`）：裁剪多余多国语言卫星目录及未使用的 Windows AI NPU 推理二进制（缩减近 40 MB 未压缩体积），支持 `-IncludeLiteFrameworkDependent` 输出轻量包；支持自定义 GitHub 镜像加速前缀，并对无官方 SHA-256 摘要的备用更新通道增加显式风险确认提示。
+
+---
+
 ## [v3.7.1] - 2026-12-25
 
 ### ⚡ 后台资源占用深度优化

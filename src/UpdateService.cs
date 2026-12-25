@@ -95,7 +95,7 @@ public sealed class UpdateService
     public static string CurrentVersionDisplay =>
         $"v{CurrentVersion.Major}.{CurrentVersion.Minor}.{Math.Max(0, CurrentVersion.Build)}";
 
-    public static string UpdatesRootDir => Path.Combine(AppConfig.ConfigDir, "Updates");
+    public static string UpdatesRootDir => Path.Combine(AppConfig.LocalAppDataConfigDir, "Updates");
 
     public static string LastUpdateErrorLogPath => Path.Combine(UpdatesRootDir, "last_update_error.txt");
 
@@ -479,7 +479,8 @@ public sealed class UpdateService
         UpdateReleaseInfo release,
         bool useMirror,
         IProgress<UpdateDownloadProgress>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? customMirrorPrefix = null)
     {
         Directory.CreateDirectory(UpdatesRootDir);
         string safeTag = SanitizeFileToken(release.TagName);
@@ -490,13 +491,21 @@ public sealed class UpdateService
         TryDeleteFile(partPath);
         TryDeleteFile(zipPath);
 
-        // Build candidate URLs: mirrors first when enabled, always falling back to official GitHub URL
+        // Build candidate URLs: user custom mirror first (if set), built-in mirrors second, always falling back to official GitHub URL
         var urls = new List<string>();
         if (useMirror)
         {
+            if (!string.IsNullOrWhiteSpace(customMirrorPrefix))
+            {
+                string normPrefix = customMirrorPrefix.Trim();
+                if (!normPrefix.EndsWith('/')) normPrefix += "/";
+                urls.Add(normPrefix + release.DownloadUrl);
+            }
             foreach (string prefix in MirrorPrefixes)
             {
-                urls.Add(prefix + release.DownloadUrl);
+                string candidate = prefix + release.DownloadUrl;
+                if (!urls.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+                    urls.Add(candidate);
             }
         }
         urls.Add(release.DownloadUrl);

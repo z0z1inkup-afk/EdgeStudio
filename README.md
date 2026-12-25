@@ -12,7 +12,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v3.7.1-2563EB?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-v3.8.0-2563EB?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-09090B?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/UI-WinUI%203%20(Windows%20App%20SDK%201.8)-27272A?style=flat-square" alt="WinUI 3" />
   <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square" alt=".NET 10" />
@@ -21,7 +21,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 下载最新版 v3.7.1</strong></a>
+  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 下载最新版 v3.8.0</strong></a>
   &nbsp;·&nbsp;
   <a href="./CHANGELOG.md"><strong>📋 更新日志 (CHANGELOG)</strong></a>
   &nbsp;·&nbsp;
@@ -58,8 +58,9 @@
 
 ## 💡 为什么选择 EdgeStudio？
 
-- **零注入、不报毒**：不向 `explorer.exe` 或目标进程注入 DLL、不写远程内存、不装全局钩子，全部基于微软公开 API 与原生 `IUIAutomation` 实现。
-- **开箱即用、真便携**：内置完整 `.NET 10` + Windows App SDK 运行环境与 **HarmonyOS Sans SC** 字体，解压即用，无需装任何运行库。
+- **零注入、不报毒**：不向 `explorer.exe` 或目标进程注入 DLL、不写远程内存、**默认零全局钩子**（仅在主动开启「桌面双击控制」时按需挂载低级鼠标监听，关闭即彻底卸载），全部基于微软公开 API 与原生 `IUIAutomation` 实现。
+- **开箱即用、真便携漫游**：内置精简 `.NET 10` + Windows App SDK 运行环境与 **HarmonyOS Sans SC** 字体；支持一键开启根目录 `portable.flag` **真便携模式**（U 盘/跨电脑漫游保留全部规则）以及脱敏 JSON **配置导入/导出**。
+- **提权无忧、高权限静默自启**：支持管理员软件一键提权重启接管，并提供 **Windows 任务计划程序最高权限开机自启**（开机免 UAC 静默接管提权窗口）。
 - **轻量化低占用**：经过深度后台退避、目标窗口缓存复用与保守 GC 调优，静默稳态工作集约 **`60 MB`**、后台 CPU 约 **`0.13%`**。
 - **异常退出不丢窗**：内置外部阻塞看门狗 + 实时快照自愈，即使被强杀或意外崩溃，也会自动拉回全部贴边窗口与被隐藏的托盘图标。
 
@@ -67,7 +68,7 @@
 
 ## 📥 快速开始（免安装 · 3 步上手）
 
-1. 前往 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载 **`EdgeStudio_v3.7.1_win-x64_portable.zip`**；
+1. 前往 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载 **`EdgeStudio_v3.8.0_win-x64_portable.zip`**；
 2. 将压缩包**完整解压**到任意非临时文件夹（请勿直接在压缩软件预览窗口中双击运行）；
 3. 双击 **`EdgeStudio.exe`** 打开主工作台，在右侧列表中打开任意软件的开关即可立即贴边隐藏（支持 64 位 Windows 10 `1809+` 及 Windows 11）。
 
@@ -88,19 +89,19 @@
 - **隐私保护与一键还原**：支持密码 / PIN 与 **3×3 九宫格手势**无痕保护；右键菜单 **「一键还原」** 可同时彻底还原全部贴边窗口、恢复任务栏图标、关闭托盘深度隐藏并保留规则配置。
 - **直观交互**：左键单击打开二级托盘区（支持临时全放/一键收回与原生右键菜单代理），左键双击打开主工作台，右键单击打开紧凑分区控制中心。
 
-### 3. 微信 / QQ 桌面消息通知卡片
-- **零注入后台监听**：基于原生 VTable `IUIAutomation` 低频监听微信 4.0 与 QQNT 新消息，支持免打扰过滤、@我放行与黑名单屏蔽（无焦点抢占 `WS_EX_NOACTIVATE`，点击卡片直达主窗）。
-- **2x 超采样抗锯齿重绘**：独立灰度抗锯齿与精确 `2×2` Premultiplied BGRA 降采样，中英文、时间戳与未读红点角标锐利清晰无黑边。
+### 3. 多平台桌面消息通知卡片 & 历史回看
+- **多源零注入后台监听**：基于原生 VTable `IUIAutomation` 与未读跟踪监听 **微信 4.0、QQNT**，并可选扩展监听 **企业微信、钉钉、飞书、TIM、Telegram、Discord**；支持实时监听健康诊断、免打扰过滤、@我放行、可视化单条取消屏蔽与最近消息历史回看（点击卡片自动唤窗并尝试直达对应会话）。
+- **多显示器自由定位 & 2x 超采样重绘**：支持固定在**主屏、指定副屏或跟随鼠标当前所在显示器**弹出；独立灰度抗锯齿与 `2×2` Premultiplied BGRA 降采样，锐利清晰无黑边。
 - **尺寸与材质自由定制**：支持 **紧凑 / 标准 / 宽大** 三档尺寸预设，**亚克力毛玻璃 / 磨砂玻璃 / 极简纯色** 三种视觉样式与 `55%–100%` 不透明度调节，弹窗内点击「发送测试通知」即时预览。
 
-### 4. 悬停迷你音乐控件 & 独立桌面歌词
+### 4. 悬停迷你音乐控件 & 双语滚动桌面歌词
 - **SMTC 通用媒体适配**：悬停已贴边的音乐软件书签（网易云等）即可弹出玻璃态迷你播放卡片（与名称气泡及 `HoverClassic` 自动互斥，不重叠穿帮），支持封面主色光晕与 **WASAPI 单应用滚轮调音**。
-- **穿透桌面歌词**：可选开启独立无焦点桌面歌词条，全屏自动隐藏，解除锁定后可拖拽自定义位置。
+- **高度可定制双语桌面歌词**：支持 **双行双语翻译歌词**、多维时长精准匹配与候选词源切换、本地 `.lrc` 绑定与磁盘持久化缓存；开放自定义字号、宽度、文字/描边色、时间轴偏移（`±10s`），超长歌词自动平滑水平滚动，解锁态右键直达快捷菜单。
 
-### 5. 统一清晰的工作台与个性化中心
-- **主界面「全局偏好与控制」全面统一**：书签设置（右侧开关控制全局贴边引擎启停并与托盘双向同步）、桌面双击控制、置顶窗口高亮、桌面消息通知区、开机自动启动、隐藏系统托盘、全屏自动隐藏均采用「左点进详情 + 右统一开关」布局，分组卡片清晰、滚动条预留充足安全边距。
-- **内置 HarmonyOS Sans SC 全栈字体**：支持深色 / 浅色 / 跟随系统、自定义强调色、亚克力/云母/纯色材质；所有二级弹窗按钮样式与比例统一，彻底根治焦点切换浅蓝直角闪烁。
-- **右侧软件管理一目了然**：每行操作按钮组（删除 | 置顶钉住 · 隐藏任务栏）带独立底色与细边框，未运行软件图标同样清晰易辨，附通俗中文悬停提示与 3 步新手引导。
+### 5. 高效工作台、准星取窗与中英双语个性化中心
+- **主界面「全局偏好与控制」全面统一**：书签设置、桌面双击控制、置顶窗口高亮、桌面消息通知区、开机自动启动（可选注册表或任务计划最高权限）、隐藏系统托盘（DPAPI 加密保护 + 忘记密码安全重置 + 防闪烁手动重试）、全屏自动隐藏均采用「左点进详情 + 右统一开关」布局。
+- **内置 HarmonyOS Sans SC 全栈字体 & 中英双语切换**：个性化中心支持 **简体中文 / English** 免重启实时切换，支持深色 / 浅色 / 跟随系统、自定义强调色与亚克力/云母/纯色材质。
+- **可视化准星取窗 & 搜索/场景预设**：右侧工作台配备**十字准星取窗器**（自动识别同进程多窗口的类名与标题）、**实时搜索与筛选标签**、**工作/游戏多场景预设一键切换**及失效离线规则一键清理。
 
 ### 6. 置顶高亮、四层防丢失看门狗与在线自更新
 - **32 位鼠标穿透置顶描边**：一键钉住任意窗口，自定义颜色、粗细、圆角与不透明度。
@@ -171,7 +172,7 @@ EdgeStudio/
 # 1. 本地编译并输出到 .\app 与根目录看门狗 EdgeStudio.exe
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
 
-# 2. 打包零依赖全自包含免安装发布版（自动输出至 .\release\EdgeStudio_v3.7.1_win-x64_portable.zip）
+# 2. 打包零依赖全自包含免安装发布版（自动输出至 .\release\EdgeStudio_v3.8.0_win-x64_portable.zip）
 powershell -ExecutionPolicy Bypass -File .\src\package.ps1
 
 # 3. 校验全仓库版本号与文档一致性（升版只需修改 src\EdgeStudio.csproj 中的 <Version>）

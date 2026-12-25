@@ -151,6 +151,7 @@ public sealed partial class TrayFlyoutWindow : Window
         _hasAcquiredFocus = false;
         _shownAtTick = Environment.TickCount64;
         RefreshView();
+        LocalizationService.ApplyToVisualTree(RootLayout);
 
         if (!_firstActivatedDone)
         {
@@ -749,6 +750,12 @@ public sealed partial class TrayFlyoutWindow : Window
     {
         HideFlyout();
         App.Current.OpenPinBorderDialogFromTray();
+    }
+
+    private void OnOpenNotificationHistoryClick(object sender, RoutedEventArgs e)
+    {
+        HideFlyout();
+        App.Current.OpenNotificationHistoryFromTray();
     }
 
     private void OnOpenPersonalizationClick(object sender, RoutedEventArgs e)

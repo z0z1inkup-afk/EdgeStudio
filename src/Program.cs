@@ -96,6 +96,21 @@ internal static class Program
             DiagLogPath = Path.GetFullPath(diagLog);
         }
 
+        string? waitPidRaw = TryGetArgValue(args, "--wait-for-pid");
+        if (int.TryParse(waitPidRaw, out int waitPid) && waitPid > 0)
+        {
+            try
+            {
+                using var oldProc = System.Diagnostics.Process.GetProcessById(waitPid);
+                oldProc.WaitForExit(5000);
+                Thread.Sleep(120);
+            }
+            catch
+            {
+                // Old instance already exited
+            }
+        }
+
         if (args.Any(a => a.Equals("--restore-all", StringComparison.OrdinalIgnoreCase)))
         {
             WindowRestoreHelper.RestoreFromDiskSnapshot("CliRestoreAll", 0, false, true);

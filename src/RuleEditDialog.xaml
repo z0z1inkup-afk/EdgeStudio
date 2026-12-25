@@ -81,12 +81,35 @@
                     CornerRadius="12"
                     Padding="16,14">
                     <StackPanel Spacing="12">
-                        <TextBlock
-                            Text="基础信息与贴边"
-                            FontFamily="{StaticResource AppFontMedium}"
-                            FontSize="14"
-                            FontWeight="Normal"
-                            Foreground="{StaticResource InkPrimaryBrush}" />
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                Grid.Column="0"
+                                Text="基础信息与贴边"
+                                FontFamily="{StaticResource AppFontMedium}"
+                                FontSize="14"
+                                FontWeight="Normal"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource InkPrimaryBrush}" />
+                            <Button
+                                x:Name="BtnPickWindowInDialog"
+                                Grid.Column="1"
+                                Style="{StaticResource RowActionButtonStyle}"
+                                Height="28"
+                                Padding="10,0"
+                                CornerRadius="8"
+                                FontSize="12"
+                                ToolTipService.ToolTip="点击后用十字准星点选屏幕上的窗口，自动填入进程名、类名与标题"
+                                Click="OnPickWindowInDialogClick">
+                                <StackPanel Orientation="Horizontal" Spacing="5" IsHitTestVisible="False">
+                                    <FontIcon Glyph="&#xEF20;" FontSize="11" />
+                                    <TextBlock Text="吸管抓取目标窗口" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
 
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>

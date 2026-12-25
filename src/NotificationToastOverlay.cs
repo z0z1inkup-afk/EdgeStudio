@@ -566,7 +566,7 @@ internal sealed class NotificationToastOverlay : IDisposable
 
     private LayoutMetrics ComputeLayoutMetrics(NotificationHubSettings cfg)
     {
-        IntPtr hMon = NativeMethods.MonitorFromPoint(new NativeMethods.POINT { X = 0, Y = 0 }, 1 /* MONITOR_DEFAULTTOPRIMARY */);
+        IntPtr hMon = ResolveTargetMonitorHandle(cfg);
         var areas = NativeMethods.GetMonitorAreas(hMon);
         var work = areas?.WorkArea ?? new NativeMethods.RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
         double scale = NativeMethods.GetMonitorDpi(hMon) / 96.0;
@@ -592,6 +592,25 @@ internal sealed class NotificationToastOverlay : IDisposable
         float anchorBottomY = work.Bottom - my - slotH + padB;
 
         return new LayoutMetrics(scale, slotW, slotH, baseX, anchorTopY, anchorBottomY, isLeft, isBottom);
+    }
+
+    private static IntPtr ResolveTargetMonitorHandle(NotificationHubSettings cfg)
+    {
+        if (cfg.MonitorMode == NotificationMonitorMode.CursorMonitor &&
+            NativeMethods.GetCursorPos(out var pt))
+        {
+            IntPtr curMon = NativeMethods.MonitorFromPoint(pt, NativeMethods.MONITOR_DEFAULTTONEAREST);
+            if (curMon != IntPtr.Zero)
+                return curMon;
+        }
+        else if (cfg.MonitorMode == NotificationMonitorMode.SpecificIndex)
+        {
+            var monitors = NativeMethods.GetAllMonitorsInfo();
+            if (cfg.MonitorIndex >= 0 && cfg.MonitorIndex < monitors.Count && monitors[cfg.MonitorIndex].Handle != IntPtr.Zero)
+                return monitors[cfg.MonitorIndex].Handle;
+        }
+
+        return NativeMethods.MonitorFromPoint(new NativeMethods.POINT { X = 0, Y = 0 }, 1 /* MONITOR_DEFAULTTOPRIMARY */);
     }
 
     private void RelayoutCards(bool immediate)

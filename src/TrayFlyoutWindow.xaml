@@ -487,6 +487,54 @@
 
                     <Border Height="1" Margin="8,0" Background="{StaticResource SoftDividerBrush}" />
 
+                    <Button
+                        Style="{StaticResource PrefNavRowButtonStyle}"
+                        MinHeight="36"
+                        Padding="8,4"
+                        ToolTipService.ToolTip="查看最近收到的桌面消息通知记录，并可一键回跳定位会话"
+                        Click="OnOpenNotificationHistoryClick">
+                        <Grid IsHitTestVisible="False">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Viewbox Grid.Column="0" Width="13" Height="13" Margin="0,0,8,0" VerticalAlignment="Center">
+                                <Canvas Width="16" Height="16">
+                                    <Path
+                                        Stroke="{StaticResource InkMutedBrush}"
+                                        StrokeThickness="1.35"
+                                        StrokeLineJoin="Round"
+                                        StrokeStartLineCap="Round"
+                                        StrokeEndLineCap="Round"
+                                        Data="M3,3.5 L13,3.5 C13.55,3.5 14,3.95 14,4.5 L14,10.5 C14,11.05 13.55,11.5 13,11.5 L6.5,11.5 L3,14 L3,11.5 C2.45,11.5 2,11.05 2,10.5 L2,4.5 C2,3.95 2.45,3.5 3,3.5 Z" />
+                                </Canvas>
+                            </Viewbox>
+                            <TextBlock
+                                Grid.Column="1"
+                                Text="通知消息记录"
+                                FontFamily="{StaticResource AppFontRegular}"
+                                FontSize="12"
+                                FontWeight="Normal"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource InkPrimaryBrush}" />
+                            <Path
+                                Grid.Column="2"
+                                Width="5.5"
+                                Height="9"
+                                Stretch="Uniform"
+                                Stroke="{StaticResource InkSubtleBrush}"
+                                StrokeThickness="1.5"
+                                StrokeStartLineCap="Round"
+                                StrokeEndLineCap="Round"
+                                StrokeLineJoin="Round"
+                                VerticalAlignment="Center"
+                                Data="M1,1 L5,5 L1,9" />
+                        </Grid>
+                    </Button>
+
+                    <Border Height="1" Margin="8,0" Background="{StaticResource SoftDividerBrush}" />
+
                     <Grid
                         MinHeight="36"
                         Padding="8,4"
