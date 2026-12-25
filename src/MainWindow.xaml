@@ -8,11 +8,7 @@
     <Grid
         x:Name="RootCanvasGrid"
         Background="{StaticResource CanvasTintBrush}"
-        Language="zh-CN"
-        PointerMoved="OnRootPointerMoved"
-        PointerExited="OnRootPointerExited">
-        <!-- Bridson Poisson-Disk Organic Particle Background (GPU Accelerated, Zero Background Cost) -->
-        <ui:PoissonParticleCanvas x:Name="ParticleBackground" />
+        Language="zh-CN">
 
         <Grid RowSpacing="0">
             <Grid.RowDefinitions>

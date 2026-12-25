@@ -4,14 +4,14 @@
 
 # EdgeStudio
 
-**A minimalist native WinUI 3 desktop utility for 4-edge auto-hide window docking, floating bookmarks, always-on-top highlights, and zero-injection system tray management on Windows 10 & 11.**
+**A clean, lightweight native WinUI 3 utility for 4-edge auto-hide docking, layered bookmarks, zero-injection tray hiding, crisp message toasts, and hover media controls on Windows 10 & 11.**
 
 <p>
   <a href="./README.md">简体中文</a> · <strong>English</strong>
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v3.7.0-2563EB?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-v3.7.1-2563EB?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-09090B?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/UI-WinUI%203%20(Windows%20App%20SDK%201.8)-27272A?style=flat-square" alt="WinUI 3" />
   <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square" alt=".NET 10" />
@@ -20,7 +20,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 Download Latest v3.7.0</strong></a>
+  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 Download Latest v3.7.1</strong></a>
   &nbsp;·&nbsp;
   <a href="./CHANGELOG.md"><strong>📋 Changelog</strong></a>
   &nbsp;·&nbsp;
@@ -41,64 +41,69 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/images/feature-edge-dock.png" alt="4-Edge Docking, MiniDock Capsules & Always-on-Top Highlight" />
+      <img src="./docs/images/feature-edge-dock.png" alt="4-Edge Docking, MiniDock Capsules & Click-Through Pin Border" />
       <br />
       <sub><strong>4-Edge Auto-Hide Docking · MiniDock & Luminous Thread Bookmarks · Click-Through Pin Border</strong></sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/images/feature-tray-hub.png" alt="Secondary Tray Vault & Compact Zero-Scroll Control Center" />
+      <img src="./docs/images/feature-tray-hub.png" alt="Secondary Tray Vault & Compact Tray Control Center" />
       <br />
-      <sub><strong>Secondary Tray Vault · Zero-Scroll Tray Control Center · Resident Status Indicator</strong></sub>
+      <sub><strong>Secondary Tray Vault · Compact Tray Control Center · Resident Status Indicator</strong></sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## 📥 Quick Start (Portable · Zero Dependencies)
+## 💡 Why EdgeStudio?
 
-No compilation or external `.NET` / Windows App SDK runtime installation is required:
+- **Zero-Injection & AV-Friendly**: No DLL injection into `explorer.exe` or target processes, no remote memory writes, and no global hooks—built strictly on documented Windows APIs and native `IUIAutomation`.
+- **Zero Dependencies, Truly Portable**: Ships self-contained with `.NET 10`, Windows App SDK 1.8, and embedded **HarmonyOS Sans SC** fonts. Extract and run.
+- **Lightweight Background Footprint**: Tuned with adaptive polling backoff, target window caching, and conservative Workstation GC—steady idle usage around **`60 MB` working set** and **`~0.13%` CPU**.
+- **Crash-Proof Watchdog**: Atomic snapshots plus an external kernel-wait watchdog automatically restore every hidden window and tray icon within milliseconds even after a force-kill or crash.
 
-1. Download **`EdgeStudio_v3.7.0_win-x64_portable.zip`** from the **[Releases page](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)**;
-2. **Extract the entire archive** to a non-temporary folder;
-3. Double-click **`EdgeStudio.exe`** to launch (supports 64-bit Windows 10 `1809+` and Windows 11).
+---
+
+## 📥 Quick Start (Portable · 3 Steps)
+
+1. Download **`EdgeStudio_v3.7.1_win-x64_portable.zip`** from the **[Releases page](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)**;
+2. **Extract the entire archive** to a non-temporary folder (do not launch directly inside an archive viewer);
+3. Double-click **`EdgeStudio.exe`** and toggle on any app in the workspace list to dock it to the screen edge (64-bit Windows 10 `1809+` and Windows 11).
 
 ---
 
 ## ✨ Key Features
 
-### 1. 4-Edge Auto-Hide Docking & Dual-Form Edge Bookmarks
-- **Flicker-Free Atomic Hide & Cold-Start Edge Anchoring**: Combines single atomic `SetWindowPos`, hide-before-attribute-sync `SW_HIDE`, DWM transition suppression, and a `200ms` cooldown lock to eliminate focus-loss flicker; intercepts `EVENT_OBJECT_SHOW` on the very first frame with on-demand `3s` launch anchoring (preserving Splash dimensions and releasing immediately on drag).
-- **Dual-Form GDI+ Layered Renderer**: Choose between **MiniDock** (compact stacked icon/label capsule cluster, default) and **Luminous Thread** (`3px` sleek edge indicator with `14px` invisible hit target). Supports automatic app accent color extraction with WCAG 2.1 contrast adjustment, `25%–100%` opacity, and a live `260px` interactive preview stage.
-- **Persistent Slots & Frictionless Interaction**: Minimizing, maximizing, or closing an app to the tray keeps its slot intact in MiniDock. Supports click-to-lock + auto-hide on focus loss, middle/right-click pin-to-compare, custom 32bpp rounded context menus, **`Ctrl + Drag`** cross-edge magnetic snapping, **`Shift + Drag`** slot reordering, mouse-wheel switching, side-button peek, and customizable **`Alt + 1~0`** slot hotkeys.
-- **Multi-Process Deduplication & Auxiliary Popup Guard**: Prevents duplicate slots for multi-process apps, elevates same-process secondary windows/popups (image viewers, emoji pickers, nested menus) above pinned main windows, and enforces `HWND_TOPMOST` Z-Order across focus changes and browser maximizations.
-- **Multi-Form Window Size Memory**: Automatically distinguishes fixed-size login/dialog windows from resizable main windows even when they share the same window class (such as WeChat 4.0), keeping fixed dialogs unstretched while independently saving and restoring main window dimensions.
-- **Smart Fullscreen Detection**: Automatically hides docked windows, bookmarks, and system taskbars during borderless fullscreen games/videos while accurately excluding normal maximized browsers (e.g., Chrome, even with auto-hide taskbar enabled).
+### 1. 4-Edge Auto-Hide Docking & Dual-Form Bookmarks
+- **Two Clean Styles**: **MiniDock** (compact stacked capsule cluster, default; icon only / icon + label / label only) and **Luminous Thread** (edge sliver / expanded list), with automatic app accent color extraction, `25%–100%` opacity, and a live preview stage.
+- **Flexible Triggers**: **Click Auto-Hide**, **Hover Classic** (configurable delay), and **Edge Bump**, plus **`Ctrl + Drag`** cross-edge snapping, **`Shift + Drag`** slot reordering, wheel switching, and customizable **`Alt + 1~0`** slot hotkeys.
+- **Multi-Form Size Memory & Popup Guard**: Separates fixed-size login dialogs from resizable main windows sharing the same class (e.g., WeChat 4.0), and keeps interactive popups/menus elevated above pinned main windows.
+- **Smart Fullscreen Detection**: Auto-hides docked windows, bookmarks, and system taskbars during fullscreen games/videos while excluding normal maximized browsers.
 
-### 2. Secondary Tray Vault & Zero-Injection Tray Deep Hide (Win10 & Win11)
-- **Zero-Injection Architecture**: No DLL injection into `explorer.exe` and no remote memory writes. Automatically routes between Windows 10 (`ToolbarWindow32`) and **Windows 11 22H2+ native VTable `IUIAutomation`**, using **100% read-only `Shell_NotifyIconGetRect`** probing (compatible with **MyDockFinder** and third-party docks with zero ghost icons) and toggling visibility strictly via `Shell_NotifyIconW(NIM_MODIFY, NIS_HIDDEN)` (supporting dynamic-HWND `uID` / MFC / elevated apps such as `MSIAfterburner` / `RTSS`, real `UID` passthrough for `NIF_GUID`, and `TaskbarCreated` auto-rehide on shell restart).
-- **Zero-Latency Tray Trigger State Machine**:
-  - **Left-Click** EdgeStudio tray icon: instantly toggles the **Secondary Tray Vault** (automatically falls back to opening the main workspace when 0 icons are hidden);
-  - **Double-Click**: immediately closes the vault and brings the main workspace to front;
-  - **Right-Click**: opens the compact zero-scroll **Tray Control Center**.
-- **Cross-OS Native Context Menu Proxy**:
-  - **Left-Click hidden icon**: directly restores and focuses the app window with zero taskbar flicker;
-  - **Right-Click hidden icon**: on Windows 10, forwards native `TRAYDATA` callback messages in-place; on Windows 11 22H2+, briefly unhides the single icon, locates it via VTable `IUIAutomation`, triggers the native context menu via `SendInput`, and quietly rehides it `300ms` after the menu closes; automatically falls back to temporary single-icon release (auto-rehiding 5s after leaving the taskbar) for overflow or elevated apps;
-  - **Middle-Click / `Shift + Right-Click`**: opens a quick management menu (Open / Temporary Release / Permanently Unhide / Terminate), plus a one-click **Release All / Rehide All** toggle.
-- **Privacy Lock & Resident Health Badge**: Protect hidden icons with a **Password / PIN** or **3×3 Gesture Pattern** (zero icon leakage before verification). Optional **Resident Monitor** overlays a green dot when all configured apps are running, or an amber dot with dimmed one-click relaunch slots when any app exits.
+### 2. Zero-Injection Tray Deep Hide & Secondary Tray Vault (Win10 & Win11)
+- **Cross-OS Native Routing**: Supports Windows 10 (`ToolbarWindow32`, including `NIF_GUID` icon reading) and **Windows 11 22H2+ native VTable `IUIAutomation`**, compatible with **MyDockFinder** with zero ghost icons.
+- **Automatic Anti-Flicker Protection**: Detects apps that periodically reset their own tray visibility (e.g., hardware monitors like ThrottleStop), automatically stops repeated hiding, and clearly labels them in the dialog.
+- **1:1 DPI-Sharp Tray Icon & Health Badge**: Renders EdgeStudio's own tray icon at exact taskbar DPI pixel alignment (`16×16` at 100% DPI) with dynamic rebuild on DPI / Explorer restart, plus optional green/amber resident monitoring dots.
+- **Privacy Lock & One-Click Restore**: Protect hidden icons with a **Password / PIN** or **3×3 Gesture Pattern**. The right-click **Restore All** action cleanly restores all docked windows, taskbar icons, and hidden tray icons while keeping your saved rules intact.
 
-### 3. Compact Zero-Scroll Tray Control Center
-- A crisp `344px` zero-scroll flyout matching the main workspace design tokens: brand status header + theme shortcut, 4-tile quick action bar (Toggle Slide, Pause/Resume Engine, Restore All, Workspace), embedded 6-slot hidden tray micro-dock (privacy-masked when locked), 3 single-control settings rows, and bottom Hotkeys / Exit & Restore actions.
+### 3. WeChat / QQ Desktop Notification Hub
+- **Zero-Injection Background Watcher**: Native VTable `IUIAutomation` listener for WeChat 4.0 and QQNT with muted-group filtering, `@me` override, per-sender blacklist, and zero focus steal (`WS_EX_NOACTIVATE`).
+- **2× Supersampled Anti-Aliased Rendering**: Grayscale AA with exact `2×2` premultiplied BGRA box filtering keeps CJK/English text, timestamps, and unread badges razor-sharp with no halos or dark fringes.
+- **Customizable Size & Material**: Choose **Compact / Standard / Large** sizes, **Acrylic / Frosted / Solid** card styles, and `55%–100%` opacity with instant preview via **Send Test Notification**.
 
-### 4. Always-on-Top Click-Through Highlight, Watchdog & In-App Self-Update
-- **32-bit Premultiplied ARGB Pin Border**: Pin any window on top with a 100% click-through customizable highlight border (color, thickness, corner radius, opacity).
-- **4-Layer Crash-Proof Watchdog**: Atomic runtime snapshots (`RuntimeStateStore`), shared Win32/VTable restoration engine (`WindowRestoreHelper`), external kernel-wait watchdog (`EdgeStudio.exe`), and startup self-healing ensure all hidden windows and tray icons are restored in milliseconds even after a force-kill or crash.
-- **In-App Self-Updater**: Silent 24h GitHub Releases check, direct/mirror download switch, mandatory **SHA-256 verification**, atomic replacement, and automatic rollback on error.
-- **Fullscreen Passthrough Slot Hotkeys & Smart Multi-Pin Placement**: Dedicated dual-modifier `1~0` hotkeys pop a single target window over borderless fullscreen apps (tap-to-lock / hold-to-peek), while multi-pin comparison automatically arranges windows without overlap.
+### 4. Hover Media Mini-Player & Desktop Lyrics
+- **Universal SMTC Support**: Hovering docked music bookmarks reveals a glassmorphic mini-player (automatically suppressed against name bubbles and `HoverClassic` popups) with album-art ambient glow and per-app WASAPI wheel volume control.
+- **Click-Through Desktop Lyrics**: Optional floating lyrics strip that auto-hides in fullscreen and can be repositioned when unlocked.
 
-### 5. WeChat / QQ Desktop Notification Hub & Dynamic Island Media Widget
-- **WeChat / QQ Desktop Notification Hub**: Zero-injection native VTable `IUIAutomation` background watcher for WeChat 4.0 and QQNT, rendering crisp 32bpp glassmorphic toast cards at any screen corner (`WS_EX_NOACTIVATE` zero focus steal, custom margins to avoid desktop clocks, privacy mode, fullscreen DND, click-to-summon & right-click dismiss).
-- **Bookmark-Hover Media Mini-Player & Desktop Lyrics**: Hovering docked music bookmarks reveals a 32bpp mini-player with SMTC album-art ambient glow, per-app WASAPI wheel volume HUD, and click-through dual-source desktop lyrics.
+### 5. Unified Workspace & Clean Tray Control Center
+- **Consistent First-Level Switches**: Edge Bookmark (linked to global engine pause/resume), Desktop Double-Click, Pin Border Highlight, Notification Hub, Auto-Start, Tray Deep Hide, and Fullscreen Auto-Hide share a unified "click label for details + right toggle switch" layout with grouped cards and generous scrollbar clearance.
+- **Polished Typography & Dialogs**: Embedded **HarmonyOS Sans SC** across WinUI 3 and GDI+ surfaces, light/dark/system themes, unified `SecondarySoftButtonStyle` dialog actions, and zero focus-flicker primary buttons.
+- **Clearer App List Controls**: Grouped action icons (delete / pin / hide taskbar) sit inside bordered subtle containers with improved contrast for offline apps and beginner-friendly Chinese tooltips.
+
+### 6. Pin Borders, 4-Layer Watchdog & In-App Self-Update
+- **Click-Through Highlight Border**: Pin any window on top with customizable color, thickness, corner radius, and opacity.
+- **4-Layer Crash-Proof Watchdog**: Atomic snapshots (`RuntimeStateStore`), shared Win32/VTable restoration engine (`WindowRestoreHelper`), external kernel-wait watchdog (`EdgeStudio.exe`), and startup self-healing.
+- **In-App Updater**: GitHub Releases check with direct/mirror switch, mandatory **SHA-256 verification**, atomic replacement, and automatic rollback.
 
 ---
 
@@ -113,7 +118,7 @@ All hotkeys can be customized or cleared in **Hotkey Settings**:
 | **Pin / Unpin Window Always-on-Top** | `Ctrl + Alt + T` | Toggle always-on-top + highlight border for the hovered window |
 | **Toggle Tray Deep Hide** | `Ctrl + Alt + H` | Hide or restore all selected system tray icons |
 | **Show / Hide EdgeStudio Workspace** | `Ctrl + Alt + E` | Toggle main window visibility (syncs EdgeStudio's own tray icon) |
-| **Quick Slot Switch (1–0)** | `Alt + 1~0` *(optional)* | Tap to toggle top 10 docked apps; hold `220ms` to peek |
+| **Quick Slot Switch (1–0)** | `Alt + 1~0` *(optional)* | Tap to toggle top 10 docked apps; hold to peek |
 | **Toggle Secondary Tray Vault** | *Unbound* | Optional hotkey to summon the hidden tray vault anywhere |
 | **Pause / Resume Engine** | *Unbound* | Optional hotkey to pause or resume edge docking |
 
@@ -127,7 +132,7 @@ All hotkeys can be customized or cleared in **Hotkey Settings**:
 # 1. Local build to .\app and root watchdog EdgeStudio.exe
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
 
-# 2. Build zero-dependency portable release ZIP (.\release\EdgeStudio_v3.7.0_win-x64_portable.zip)
+# 2. Build zero-dependency portable release ZIP (.\release\EdgeStudio_v3.7.1_win-x64_portable.zip)
 powershell -ExecutionPolicy Bypass -File .\src\package.ps1
 
 # 3. Verify Single Source of Truth (SSOT) version & docs consistency

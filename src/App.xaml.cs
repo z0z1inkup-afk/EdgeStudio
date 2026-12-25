@@ -48,6 +48,7 @@ public partial class App : Application
     private bool _lyricConsumerStateInitialized;
     private bool _lastLyricMiniPlayerVisible;
     private bool _lastLyricDesktopLyricsEnabled;
+    private long _lastIdleTrimTick;
     public bool IsModalDialogOpen { get; set; }
 
     public AppConfig Config => _config;
@@ -427,6 +428,30 @@ public partial class App : Application
         _notificationOverlay?.ApplyTheme(settings);
         _controller.UpdateConfig(_config);
         UiStateChanged?.Invoke();
+    }
+
+    public void TrimIdleMemory()
+    {
+        if (IsExiting || IsModalDialogOpen)
+            return;
+
+        long now = Environment.TickCount64;
+        if (_lastIdleTrimTick != 0 && (now - _lastIdleTrimTick) < 20_000)
+            return;
+        _lastIdleTrimTick = now;
+
+        _ = Task.Run(() =>
+        {
+            if (IsExiting) return;
+            try
+            {
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode =
+                    System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
+                NativeMethods.SetProcessWorkingSetSize(NativeMethods.GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+            }
+            catch { }
+        });
     }
 
     public void SaveConfigInternal()

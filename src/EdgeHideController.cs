@@ -2067,7 +2067,7 @@ public sealed class EdgeHideController : IDisposable
         SyncStandaloneTaskbarIcons(now);
 
         bool didScanThisTick = false;
-        if (now - _lastScanTick >= 650 || _sessions.Count == 0)
+        if (now - _lastScanTick >= 1500 || _sessions.Count == 0)
         {
             ScanMatchingWindows();
             _lastScanTick = now;
@@ -3086,11 +3086,14 @@ public sealed class EdgeHideController : IDisposable
             }
         }
 
+        bool cursorRecentlyIdle = now - _lastCursorMovedTick >= 350;
         int nextInterval = (anyAnimating || hasBookmarkAnim)
             ? 14
             : ((hasPendingTrayFallback || _bookmarkManager.IsContextMenuOpen)
                 ? 24
-                : (_config.Bookmark.TriggerMode == BookmarkTriggerMode.EdgeBump ? edgeBumpInterval : (allIdle ? 160 : 32)));
+                : (_config.Bookmark.TriggerMode == BookmarkTriggerMode.EdgeBump
+                    ? edgeBumpInterval
+                    : (allIdle ? 220 : (cursorRecentlyIdle ? 120 : 32))));
         if (_pinnedWindows.Count > 0 && _config.PinBorder.Enabled && CheckPinnedWindowsMoved(now))
         {
             nextInterval = Math.Min(nextInterval, 24);

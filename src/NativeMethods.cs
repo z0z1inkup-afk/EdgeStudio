@@ -1506,4 +1506,10 @@ internal static class NativeMethods
 
         return new WindowResizabilityProbe(true, hasThickFrame, hasMaxBox, style, minW, minH, maxW, maxH, null, "thickframe-maxbox");
     }
+
+    [DllImport("kernel32.dll")]
+    public static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
 }

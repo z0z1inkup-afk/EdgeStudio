@@ -131,6 +131,7 @@ public sealed partial class MainWindow : Window
 
     private static readonly TimeSpan AutoRefreshInterval = TimeSpan.FromSeconds(2);
     private readonly DispatcherQueueTimer _autoRefreshTimer;
+    private readonly DispatcherQueueTimer _idleTrimTimer;
     private bool _isWorkspaceRefreshInFlight;
     private bool _pendingForceRefresh;
     private bool _pendingForceRefreshGlobals;
@@ -226,6 +227,11 @@ public sealed partial class MainWindow : Window
         _autoRefreshTimer.IsRepeating = true;
         _autoRefreshTimer.Tick += OnAutoRefreshTimerTick;
 
+        _idleTrimTimer = DispatcherQueue.CreateTimer();
+        _idleTrimTimer.Interval = TimeSpan.FromSeconds(4);
+        _idleTrimTimer.IsRepeating = false;
+        _idleTrimTimer.Tick += OnIdleTrimTimerTick;
+
         WorkspaceItemsControl.ItemsSource = _workspaceRows;
         OfflineRulesItemsControl.ItemsSource = _offlineRuleRows;
 
@@ -265,7 +271,6 @@ public sealed partial class MainWindow : Window
         _themeEpoch++;
         var p = overrideSettings ?? App.Current.Config.Personalization;
         ThemeManager.ApplyToWindow(this, _hwnd, _appWindow, p, customizeTitleBar: true);
-        SyncParticlePalette(_lastCandidates, p);
     }
 
     private void ApplyWindowTaskbarIcon()
@@ -499,8 +504,9 @@ public sealed partial class MainWindow : Window
     {
         _allowRealClose = true;
         _autoRefreshTimer.Stop();
-        ParticleBackground.SetAnimationsActive(false);
+        _idleTrimTimer.Stop();
         _autoRefreshTimer.Tick -= OnAutoRefreshTimerTick;
+        _idleTrimTimer.Tick -= OnIdleTrimTimerTick;
         _appWindow.Changed -= OnAppWindowChanged;
         VisibilityChanged -= OnWindowVisibilityChanged;
         App.Current.UiStateChanged -= OnAppStateChanged;
@@ -570,10 +576,10 @@ public sealed partial class MainWindow : Window
     private void UpdateAutoRefreshTimerState(bool triggerImmediateRefresh = false)
     {
         bool active = ShouldRunAutoRefresh;
-        ParticleBackground.SetAnimationsActive(active);
 
         if (active)
         {
+            _idleTrimTimer.Stop();
             if (!_autoRefreshTimer.IsRunning)
             {
                 _autoRefreshTimer.Start();
@@ -583,10 +589,27 @@ public sealed partial class MainWindow : Window
                 }
             }
         }
-        else if (_autoRefreshTimer.IsRunning)
+        else
         {
-            _autoRefreshTimer.Stop();
+            if (_autoRefreshTimer.IsRunning)
+            {
+                _autoRefreshTimer.Stop();
+            }
+            if (!_allowRealClose && !App.Current.IsExiting && !_appWindow.IsVisible)
+            {
+                _idleTrimTimer.Stop();
+                _idleTrimTimer.Start();
+            }
         }
+    }
+
+    private void OnIdleTrimTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        if (_allowRealClose || App.Current.IsExiting || _appWindow.IsVisible || App.Current.IsModalDialogOpen)
+            return;
+
+        _lastCandidates = null;
+        App.Current.TrimIdleMemory();
     }
 
     private void OnAutoRefreshTimerTick(DispatcherQueueTimer sender, object args)
@@ -671,24 +694,6 @@ public sealed partial class MainWindow : Window
             RefreshGlobalSwitches();
         }
         RefreshWorkspaceList(candidates, runningProcs);
-        SyncParticlePalette(candidates);
-    }
-
-    private void SyncParticlePalette(List<DesktopWindowCandidate>? candidates, PersonalizationSettings? overrideSettings = null)
-    {
-        var p = overrideSettings ?? App.Current.Config.Personalization;
-        bool isDark = ThemeManager.ResolveIsDark(p);
-        ParticleBackground.UpdatePalette(PoissonParticleCanvas.DefaultPaletteColors, isDark);
-    }
-
-    private void OnRootPointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        ParticleBackground.HandlePointerMoved(e.GetCurrentPoint(RootCanvasGrid).Position);
-    }
-
-    private void OnRootPointerExited(object sender, PointerRoutedEventArgs e)
-    {
-        ParticleBackground.HandlePointerExited();
     }
 
     private void OnWorkspaceRowLoaded(object sender, RoutedEventArgs e)

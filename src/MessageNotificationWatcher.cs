@@ -32,8 +32,9 @@ internal readonly record struct NotificationTargetWindow(
 internal sealed class MessageNotificationWatcher : IDisposable
 {
     private const int NormalPollIntervalMs = 1200;
-    private const int BackoffTier1Ms = 3000;
-    private const int BackoffTier2Ms = 5000;
+    private const int BackoffTier1Ms = 4000;
+    private const int BackoffTier2Ms = 12000;
+    private const long FallbackTargetScanCooldownMs = 8000;
     private const int MaxSessionScanCount = 8;
 
     private const int CoInitMultiThreaded = 0x0;
@@ -121,6 +122,8 @@ internal sealed class MessageNotificationWatcher : IDisposable
         public bool BaselineInitialized { get; set; }
         public bool WasForeground { get; set; }
         public long LastForegroundTick { get; set; }
+        public long LastFallbackScanTick { get; set; }
+        public NotificationTargetWindow? CachedFallbackTarget { get; set; }
         public int ConsecutiveFailureCount { get; set; }
         public int ResetVersionField;
         public object ThreadStartLock { get; } = new();
@@ -158,6 +161,8 @@ internal sealed class MessageNotificationWatcher : IDisposable
             BaselineInitialized = false;
             WasForeground = false;
             LastForegroundTick = 0;
+            LastFallbackScanTick = 0;
+            CachedFallbackTarget = null;
             ConsecutiveFailureCount = 0;
             BaselineSnapshots.Clear();
             LastNotifiedSnapshots.Clear();
@@ -403,7 +408,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
         IntPtr pTrueCond,
         NotificationHubSettings cfg)
     {
-        var target = ResolveSingleTarget(ctx.AppKey);
+        var target = ResolveSingleTarget(ctx);
         if (target == null)
         {
             if (ctx.CachedHwnd != IntPtr.Zero)
@@ -632,18 +637,41 @@ internal sealed class MessageNotificationWatcher : IDisposable
         return true;
     }
 
-    private NotificationTargetWindow? ResolveSingleTarget(string appKey)
+    private NotificationTargetWindow? ResolveSingleTarget(AppWatcherContext ctx)
     {
+        string appKey = ctx.AppKey;
         try
         {
             var managed = _getManagedTargets();
             foreach (var t in managed)
             {
                 if (t.AppKey == appKey && t.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(t.Hwnd))
+                {
+                    ctx.CachedFallbackTarget = t;
                     return t;
+                }
             }
         }
         catch { }
+
+        // 若上次缓存的目标窗口依然有效且属于原进程，直接复用，避免每 1.2s 全量 Process.GetProcesses()
+        var cached = ctx.CachedFallbackTarget;
+        if (cached != null && cached.Value.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(cached.Value.Hwnd))
+        {
+            NativeMethods.GetWindowThreadProcessId(cached.Value.Hwnd, out uint livePid);
+            if (livePid == cached.Value.Pid)
+            {
+                return cached;
+            }
+        }
+
+        // 未命中或目标已关闭时，限制回退全系统进程扫描频率（至少间隔 8s）
+        long now = Environment.TickCount64;
+        if (ctx.LastFallbackScanTick != 0 && (now - ctx.LastFallbackScanTick) < FallbackTargetScanCooldownMs)
+        {
+            return null;
+        }
+        ctx.LastFallbackScanTick = now;
 
         var pidMap = new Dictionary<uint, string>();
         try
@@ -721,6 +749,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
             return true;
         }, IntPtr.Zero);
 
+        ctx.CachedFallbackTarget = best;
         return best;
     }
 

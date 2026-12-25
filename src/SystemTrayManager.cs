@@ -132,6 +132,7 @@ public sealed class Win10TrayEnumerator : ITrayIconEnumerator
 
             var tbBuf = new byte[32];
             var tdBuf = new byte[TrayDataFullReadSize];
+            var strBuf = new byte[512];
 
             for (int i = 0; i < count; i++)
             {
@@ -187,7 +188,7 @@ public sealed class Win10TrayEnumerator : ITrayIconEnumerator
                 string tip = string.Empty;
                 if (iString > 65536)
                 {
-                    tip = ReadWideString(hProc, (IntPtr)iString);
+                    tip = ReadWideString(hProc, (IntPtr)iString, strBuf);
                 }
                 tip = tip.Replace('\r', ' ').Replace('\n', ' ').Trim();
                 if (tip.Length > 80) tip = tip[..80];
@@ -233,15 +234,16 @@ public sealed class Win10TrayEnumerator : ITrayIconEnumerator
         }
     }
 
-    private static string ReadWideString(IntPtr hProc, IntPtr address)
+    private static readonly int[] s_tipReadSizes = [512, 256, 128, 64];
+
+    private static string ReadWideString(IntPtr hProc, IntPtr address, byte[] buf)
     {
-        // 提示文本可能紧贴页尾，逐级缩小读取长度避免整体失败
-        foreach (int size in new[] { 512, 256, 128, 64 })
+        // 提示文本可能紧贴页尾，逐级缩小读取长度避免整体失败；复用单缓冲区减少堆分配
+        foreach (int size in s_tipReadSizes)
         {
-            var buf = new byte[size];
             if (Win32.ReadProcessMemory(hProc, address, buf, size, out _))
             {
-                string s = Encoding.Unicode.GetString(buf);
+                string s = Encoding.Unicode.GetString(buf, 0, size);
                 int nul = s.IndexOf('\0');
                 return nul >= 0 ? s[..nul] : s;
             }
@@ -474,7 +476,7 @@ public sealed class SystemTrayManager : IDisposable
         _getSettings = getSettings;
         _enumerator = s_enumerator;
         _pollTimer = dispatcherQueue.CreateTimer();
-        _pollTimer.Interval = TimeSpan.FromMilliseconds(2000);
+        _pollTimer.Interval = TimeSpan.FromMilliseconds(6000);
         _pollTimer.Tick += (_, _) => OnPoll();
         s_activeInstance = this;
     }

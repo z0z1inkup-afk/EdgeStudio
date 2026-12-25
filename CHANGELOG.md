@@ -4,6 +4,23 @@
 
 ---
 
+## [v3.7.1] - 2026-12-25
+
+### ⚡ 后台资源占用深度优化
+- **移除主界面背景彩色粒子动效**（`src/MainWindow.xaml`、`src/MainWindow.xaml.cs`）：删除 `ParticleBackground` 动效实例及根容器 `PointerMoved`/`PointerExited` 监听，省去最多 68 个常驻 Composition `Visual`/`ShapeVisual`/`ColorBrush`/动画对象及高频鼠标命中计算（保留 `PoissonParticleCanvas.cs` 供托盘隐私弹窗复用布局采样器）。
+- **削减后台轮询与全系统进程枚举**（`src/MessageNotificationWatcher.cs`、`src/EdgeHideController.cs`、`src/SystemTrayManager.cs`）：
+  - `MessageNotificationWatcher` 优先复用已缓存的有效目标窗口，未命中回退扫描增加 `8000ms` 冷却退避，避免双线程每 `1.2s` 全量调用 `Process.GetProcesses()` + `EnumWindows`；二级退避放宽至 `12000ms`；
+  - `EdgeHideController` 的 `ScanMatchingWindows` 周期从 `650ms` 放宽至 `1500ms`，`allIdle` 从 `160ms` 放宽至 `220ms`，非动画且鼠标静止 ≥350ms 时自动退避至 `120ms`（交互或事件触发立即恢复 `14–32ms`）；
+  - `SystemTrayManager` 巡检周期从 `2000ms` 放宽至 `6000ms`（约减少 67% 跨进程 `explorer.exe` 读取开销），`ReadWideString` 复用单一缓冲区减少堆分配。
+- **保守 GC 与隐藏态温和内存回收**（`src/EdgeStudio.csproj`、`src/NativeMethods.cs`、`src/App.xaml.cs`、`src/MainWindow.xaml.cs`）：启用保守 Workstation GC（`ServerGarbageCollection=false`、`RetainVMGarbageCollection=false`、`GarbageCollectionAdaptationMode=0`、`GarbageCollectionConserveMemory=5`）；主窗完全隐藏 4s 后清理可重建缓存并触发后台非阻塞优化 GC + 温和 `SetProcessWorkingSetSize` 修剪（20s 节流）。
+- **实测稳态对比（静默启动预热 20s 后，24 核环境）**：工作集内存由 `116.5 MB`（长期运行 `280.2 MB`）降至约 **`60.3 MB`**（刚修剪完 `39.0 MB`），私有内存降至 `175.7 MB`，实时后台 CPU 由 `0.41%` 降至 **`0.13%`**，句柄数由 `1841–1847` 降至 **`1259`**。
+
+### 📝 项目介绍与文档焕新
+- 重写新版中英文 [README.md](./README.md) 与 [README_EN.md](./README_EN.md)，采用面向用户的功能全景结构，同步补充桌面通知抗锯齿重绘/材质定制、托盘反闪烁保护、统一外置开关面板与轻量化低占用特性，移除过时表述并更新仓库结构说明。
+- 同步更新便携包内置说明文本（`src/package.ps1`），去除旧的「快捷键设置...」省略号并补齐最新功能指引。
+
+---
+
 ## [v3.7.0] - 2026-12-25
 
 ### ✨ UI/UX 全面升级与交互统一
