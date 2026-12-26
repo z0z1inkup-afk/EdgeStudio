@@ -185,6 +185,12 @@ public sealed class TrayDeepHideSettings
     public Dictionary<string, string> KnownExePaths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     [JsonIgnore]
+    public bool TrayListRedactedInExport { get; set; }
+
+    [JsonIgnore]
+    internal string? UnresolvedLegacyDpapiPayload { get; set; }
+
+    [JsonIgnore]
     public bool IsProtected =>
         ProtectMode != TrayProtectMode.None && !string.IsNullOrEmpty(Salt) && !string.IsNullOrEmpty(SecretHash);
 
@@ -194,6 +200,7 @@ public sealed class TrayDeepHideSettings
         Salt = "";
         SecretHash = "";
         EncryptedProcessPayload = "";
+        UnresolvedLegacyDpapiPayload = null;
     }
 
     public void SetSecret(string secret)
@@ -265,6 +272,8 @@ public sealed class TrayDeepHideSettings
 
 public sealed class TrayDeepHideSettingsJsonConverter : JsonConverter<TrayDeepHideSettings>
 {
+    private const string V2PayloadPrefix = "v2:";
+
     private sealed class ProtectedTrayPayload
     {
         public List<string> ProcessNames { get; set; } = [];
@@ -282,6 +291,80 @@ public sealed class TrayDeepHideSettingsJsonConverter : JsonConverter<TrayDeepHi
         public string EncryptedProcessPayload { get; set; } = "";
         public bool EnableResidentMonitor { get; set; }
         public Dictionary<string, string>? KnownExePaths { get; set; }
+        public bool TrayListRedacted { get; set; }
+    }
+
+    private static byte[] DerivePayloadKey(string saltBase64, string secretHash)
+    {
+        byte[] saltBytes;
+        try
+        {
+            saltBytes = Convert.FromBase64String(saltBase64);
+        }
+        catch
+        {
+            saltBytes = System.Text.Encoding.UTF8.GetBytes(saltBase64 ?? "");
+        }
+        byte[] material = System.Text.Encoding.UTF8.GetBytes($"EdgeStudio.TrayPayload.v2|{secretHash}");
+        return System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2(
+            material,
+            saltBytes,
+            20_000,
+            System.Security.Cryptography.HashAlgorithmName.SHA256,
+            32);
+    }
+
+    private static string EncryptPayloadV2(string plainJson, string saltBase64, string secretHash)
+    {
+        try
+        {
+            byte[] key = DerivePayloadKey(saltBase64, secretHash);
+            byte[] nonce = System.Security.Cryptography.RandomNumberGenerator.GetBytes(12);
+            byte[] plainBytes = System.Text.Encoding.UTF8.GetBytes(plainJson);
+            byte[] cipherBytes = new byte[plainBytes.Length];
+            byte[] tag = new byte[16];
+
+            using var aes = new System.Security.Cryptography.AesGcm(key, 16);
+            aes.Encrypt(nonce, plainBytes, cipherBytes, tag);
+
+            byte[] combined = new byte[12 + 16 + cipherBytes.Length];
+            Buffer.BlockCopy(nonce, 0, combined, 0, 12);
+            Buffer.BlockCopy(tag, 0, combined, 12, 16);
+            Buffer.BlockCopy(cipherBytes, 0, combined, 28, cipherBytes.Length);
+            return V2PayloadPrefix + Convert.ToBase64String(combined);
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static string? DecryptPayloadV2(string v2Payload, string saltBase64, string secretHash)
+    {
+        try
+        {
+            string b64 = v2Payload[V2PayloadPrefix.Length..].Trim();
+            byte[] combined = Convert.FromBase64String(b64);
+            if (combined.Length < 28)
+                return null;
+
+            byte[] key = DerivePayloadKey(saltBase64, secretHash);
+            byte[] nonce = new byte[12];
+            byte[] tag = new byte[16];
+            byte[] cipherBytes = new byte[combined.Length - 28];
+            Buffer.BlockCopy(combined, 0, nonce, 0, 12);
+            Buffer.BlockCopy(combined, 12, tag, 0, 16);
+            Buffer.BlockCopy(combined, 28, cipherBytes, 0, cipherBytes.Length);
+
+            byte[] plainBytes = new byte[cipherBytes.Length];
+            using var aes = new System.Security.Cryptography.AesGcm(key, 16);
+            aes.Decrypt(nonce, cipherBytes, tag, plainBytes);
+            return System.Text.Encoding.UTF8.GetString(plainBytes);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public override TrayDeepHideSettings Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
@@ -298,15 +381,21 @@ public sealed class TrayDeepHideSettingsJsonConverter : JsonConverter<TrayDeepHi
             SecretHash = dto.SecretHash ?? "",
             EncryptedProcessPayload = dto.EncryptedProcessPayload ?? "",
             EnableResidentMonitor = dto.EnableResidentMonitor,
+            TrayListRedactedInExport = dto.TrayListRedacted,
             ProcessNames = dto.ProcessNames ?? [],
             KnownExePaths = dto.KnownExePaths != null
                 ? new Dictionary<string, string>(dto.KnownExePaths, StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         };
 
-        if (!string.IsNullOrWhiteSpace(res.EncryptedProcessPayload))
+        // 安全锁校验：仅当 ProtectMode/Salt/SecretHash 完整有效时才允许解密名单，杜绝外部篡改 ProtectMode="None" 绕过密码窥探
+        if (res.IsProtected && !string.IsNullOrWhiteSpace(res.EncryptedProcessPayload))
         {
-            string? plainJson = NativeMethods.DpapiUnprotectString(res.EncryptedProcessPayload);
+            string trimmedCipher = res.EncryptedProcessPayload.Trim();
+            string? plainJson = trimmedCipher.StartsWith(V2PayloadPrefix, StringComparison.Ordinal)
+                ? DecryptPayloadV2(trimmedCipher, res.Salt, res.SecretHash)
+                : NativeMethods.DpapiUnprotectString(trimmedCipher);
+
             if (!string.IsNullOrWhiteSpace(plainJson))
             {
                 try
@@ -328,6 +417,15 @@ public sealed class TrayDeepHideSettingsJsonConverter : JsonConverter<TrayDeepHi
                 }
                 catch { }
             }
+            else if (!trimmedCipher.StartsWith(V2PayloadPrefix, StringComparison.Ordinal))
+            {
+                // 旧版主机级 DPAPI 密文在跨电脑首次加载无法解密时保留原密文，避免自动保存时拿空列表永久覆写销毁
+                res.UnresolvedLegacyDpapiPayload = trimmedCipher;
+            }
+        }
+        else if (!res.IsProtected && !string.IsNullOrWhiteSpace(res.EncryptedProcessPayload))
+        {
+            res.EncryptedProcessPayload = "";
         }
 
         res.Normalize();
@@ -343,27 +441,42 @@ public sealed class TrayDeepHideSettingsJsonConverter : JsonConverter<TrayDeepHi
             ProtectMode = value.ProtectMode,
             Salt = value.Salt,
             SecretHash = value.SecretHash,
-            EnableResidentMonitor = value.EnableResidentMonitor
+            EnableResidentMonitor = value.EnableResidentMonitor,
+            TrayListRedacted = value.TrayListRedactedInExport
         };
 
         if (value.IsProtected)
         {
-            string payloadJson = JsonSerializer.Serialize(new ProtectedTrayPayload
+            if (value.ProcessNames.Count == 0 &&
+                value.KnownExePaths.Count == 0 &&
+                !string.IsNullOrWhiteSpace(value.UnresolvedLegacyDpapiPayload))
             {
-                ProcessNames = value.ProcessNames,
-                KnownExePaths = value.KnownExePaths
-            });
-            string cipher = NativeMethods.DpapiProtectString(payloadJson);
-            if (!string.IsNullOrEmpty(cipher))
-            {
-                dto.EncryptedProcessPayload = cipher;
+                dto.EncryptedProcessPayload = value.UnresolvedLegacyDpapiPayload!;
                 dto.ProcessNames = [];
                 dto.KnownExePaths = new Dictionary<string, string>();
             }
             else
             {
-                dto.ProcessNames = value.ProcessNames;
-                dto.KnownExePaths = value.KnownExePaths;
+                string payloadJson = JsonSerializer.Serialize(new ProtectedTrayPayload
+                {
+                    ProcessNames = value.ProcessNames,
+                    KnownExePaths = value.KnownExePaths
+                });
+                string cipher = EncryptPayloadV2(payloadJson, value.Salt, value.SecretHash);
+                if (string.IsNullOrEmpty(cipher))
+                    cipher = NativeMethods.DpapiProtectString(payloadJson);
+
+                if (!string.IsNullOrEmpty(cipher))
+                {
+                    dto.EncryptedProcessPayload = cipher;
+                    dto.ProcessNames = [];
+                    dto.KnownExePaths = new Dictionary<string, string>();
+                }
+                else
+                {
+                    dto.ProcessNames = value.ProcessNames;
+                    dto.KnownExePaths = value.KnownExePaths;
+                }
             }
         }
         else
@@ -749,15 +862,59 @@ public sealed class BookmarkGlobalSettings
         var cleanOffsets = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         foreach (var kv in MiniDockEdgeOffsets)
         {
-            if (kv.Key is "Left" or "Right" or "Top" or "Bottom" && !double.IsNaN(kv.Value) && !double.IsInfinity(kv.Value))
+            string keyTrimmed = (kv.Key ?? "").Trim();
+            if (IsValidMiniDockOffsetKey(keyTrimmed) && !double.IsNaN(kv.Value) && !double.IsInfinity(kv.Value))
             {
-                cleanOffsets[kv.Key] = Math.Clamp(kv.Value, 0.0, 1.0);
+                cleanOffsets[keyTrimmed] = Math.Clamp(kv.Value, 0.0, 1.0);
             }
         }
         MiniDockEdgeOffsets = cleanOffsets;
 
         DefaultStyle ??= new BookmarkStyleSettings();
         DefaultStyle.Normalize();
+    }
+
+    private static bool IsValidMiniDockOffsetKey(string key)
+    {
+        if (key is "Left" or "Right" or "Top" or "Bottom")
+            return true;
+        int colon = key.LastIndexOf(':');
+        if (colon <= 0 || colon >= key.Length - 1)
+            return false;
+        string suffix = key[(colon + 1)..];
+        return suffix.Equals("Left", StringComparison.OrdinalIgnoreCase) ||
+               suffix.Equals("Right", StringComparison.OrdinalIgnoreCase) ||
+               suffix.Equals("Top", StringComparison.OrdinalIgnoreCase) ||
+               suffix.Equals("Bottom", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string BuildMonitorOffsetScopeKey(NativeMethods.RECT workArea) =>
+        $"M_{workArea.Left}_{workArea.Top}_{workArea.Width}_{workArea.Height}";
+
+    internal double? TryGetMiniDockOffset(NativeMethods.RECT workArea, DockEdge edge)
+    {
+        if (edge == DockEdge.None || MiniDockEdgeOffsets == null)
+            return null;
+        string edgeKey = edge.ToString();
+        string scopedKey = $"{BuildMonitorOffsetScopeKey(workArea)}:{edgeKey}";
+        if (MiniDockEdgeOffsets.TryGetValue(scopedKey, out double scopedVal))
+            return Math.Clamp(scopedVal, 0.0, 1.0);
+        if (MiniDockEdgeOffsets.TryGetValue(edgeKey, out double legacyVal))
+            return Math.Clamp(legacyVal, 0.0, 1.0);
+        return null;
+    }
+
+    internal void SetMiniDockOffset(NativeMethods.RECT workArea, DockEdge edge, double offsetPercent, bool isPrimaryMonitor = false)
+    {
+        if (edge == DockEdge.None)
+            return;
+        MiniDockEdgeOffsets ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        double clamped = Math.Clamp(offsetPercent, 0.0, 1.0);
+        string edgeKey = edge.ToString();
+        string scopedKey = $"{BuildMonitorOffsetScopeKey(workArea)}:{edgeKey}";
+        MiniDockEdgeOffsets[scopedKey] = clamped;
+        if (isPrimaryMonitor || !MiniDockEdgeOffsets.ContainsKey(edgeKey))
+            MiniDockEdgeOffsets[edgeKey] = clamped;
     }
 
     public BookmarkGlobalSettings Clone() => new()
@@ -1080,23 +1237,26 @@ public sealed class BindTargetRule
 
     public string DescribeFilter(int globalPeek, int globalGap = 0)
     {
+        _ = globalPeek;
+        _ = globalGap;
         var parts = new List<string>();
 
         if (LastEdge != DockEdge.None && AutoRedock)
         {
-            string edgeLabel = LastEdge switch
+            string edgeText = LastEdge switch
             {
-                DockEdge.Left => "左侧",
-                DockEdge.Right => "右侧",
-                DockEdge.Top => "顶部",
-                DockEdge.Bottom => "底部",
+                DockEdge.Left => LocalizationService.Tr("自动贴左侧", "Auto-dock Left"),
+                DockEdge.Right => LocalizationService.Tr("自动贴右侧", "Auto-dock Right"),
+                DockEdge.Top => LocalizationService.Tr("自动贴顶部", "Auto-dock Top"),
+                DockEdge.Bottom => LocalizationService.Tr("自动贴底部", "Auto-dock Bottom"),
                 _ => ""
             };
-            parts.Add($"自动贴{edgeLabel}");
+            if (edgeText.Length > 0)
+                parts.Add(edgeText);
         }
 
         if (HideFromTaskbar)
-            parts.Add("任务栏已隐");
+            parts.Add(LocalizationService.Tr("任务栏已隐", "Taskbar hidden"));
 
         if (RememberSize)
         {
@@ -1116,7 +1276,7 @@ public sealed class BindTargetRule
             if (dispW > 0 && dispH > 0)
             {
                 string sizeText = (EnableMultiFormMemory && FormProfiles != null && FormProfiles.Count > 1)
-                    ? $"{dispW}×{dispH} ({FormProfiles.Count}形态)"
+                    ? LocalizationService.Tr($"{dispW}×{dispH} ({FormProfiles.Count}形态)", $"{dispW}×{dispH} ({FormProfiles.Count} forms)")
                     : $"{dispW}×{dispH}";
                 parts.Add(sizeText);
             }
@@ -1178,6 +1338,8 @@ public sealed class NotificationHubSettings
     public bool EnableDiscord { get; set; } = false;
     public bool PrivacyMode { get; set; } = false;
     public bool PauseInFullscreen { get; set; } = true;
+    public bool SyncBookmarkUnreadBadge { get; set; } = true;
+    public bool ShowFullscreenSummaryOnExit { get; set; } = true;
     public bool AllowAtMentionInMutedGroup { get; set; } = true;
     public List<string> MutedSenders { get; set; } = [];
     public int DisplayDurationSeconds { get; set; } = 5;
@@ -1240,25 +1402,34 @@ public sealed class NotificationHubSettings
         return app.Length == 0 || sender.Length == 0 ? "" : $"{app}::{sender}";
     }
 
-    public static (string AppLabel, string SenderName) FormatMutedKeyForDisplay(string rawKey)
+    public static string GetAppDisplayName(string? appKey)
     {
-        if (string.IsNullOrWhiteSpace(rawKey))
-            return ("未知", "");
-        int idx = rawKey.IndexOf("::", StringComparison.Ordinal);
-        if (idx <= 0)
-            return ("会话", rawKey.Trim());
-        string app = rawKey[..idx].ToLowerInvariant() switch
+        string norm = (appKey ?? "").Trim().ToLowerInvariant();
+        return norm switch
         {
-            "wechat" => "微信",
+            "wechat" => LocalizationService.Tr("微信", "WeChat"),
             "qq" => "QQ",
-            "wecom" => "企业微信",
-            "dingtalk" => "钉钉",
-            "feishu" => "飞书",
+            "wecom" => LocalizationService.Tr("企业微信", "WeCom"),
+            "dingtalk" => LocalizationService.Tr("钉钉", "DingTalk"),
+            "feishu" => LocalizationService.Tr("飞书", "Feishu / Lark"),
             "tim" => "TIM",
             "telegram" => "Telegram",
             "discord" => "Discord",
-            var other => other
+            "summary" => LocalizationService.Tr("全屏消息汇总", "Fullscreen Summary"),
+            _ => string.IsNullOrWhiteSpace(appKey)
+                ? LocalizationService.Tr("消息通知", "Notification")
+                : appKey.Trim()
         };
+    }
+
+    public static (string AppLabel, string SenderName) FormatMutedKeyForDisplay(string rawKey)
+    {
+        if (string.IsNullOrWhiteSpace(rawKey))
+            return (LocalizationService.Tr("未知", "Unknown"), "");
+        int idx = rawKey.IndexOf("::", StringComparison.Ordinal);
+        if (idx <= 0)
+            return (LocalizationService.Tr("会话", "Chat"), rawKey.Trim());
+        string app = GetAppDisplayName(rawKey[..idx]);
         return (app, rawKey[(idx + 2)..]);
     }
 
@@ -1313,6 +1484,8 @@ public sealed class NotificationHubSettings
         EnableDiscord = EnableDiscord,
         PrivacyMode = PrivacyMode,
         PauseInFullscreen = PauseInFullscreen,
+        SyncBookmarkUnreadBadge = SyncBookmarkUnreadBadge,
+        ShowFullscreenSummaryOnExit = ShowFullscreenSummaryOnExit,
         AllowAtMentionInMutedGroup = AllowAtMentionInMutedGroup,
         MutedSenders = MutedSenders?.ToList() ?? [],
         DisplayDurationSeconds = DisplayDurationSeconds,
@@ -1333,6 +1506,16 @@ public sealed class WorkspacePreset
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public List<string> EnabledProcessNames { get; set; } = [];
+    public List<string> EnabledRuleIds { get; set; } = [];
+
+    // 跨模块全栈环境联动（可选随场景一键切换通知、隐私脱敏、桌面歌词、托盘隐藏与全屏免打扰）
+    public bool SyncEnvironment { get; set; } = false;
+    public bool EnvEnginePaused { get; set; } = false;
+    public bool EnvNotificationEnabled { get; set; } = false;
+    public bool EnvNotificationPrivacyMode { get; set; } = false;
+    public bool EnvDesktopLyricsEnabled { get; set; } = false;
+    public bool EnvTrayDeepHideEnabled { get; set; } = true;
+    public bool EnvBlockOnFullscreen { get; set; } = true;
 
     public void Normalize()
     {
@@ -1340,12 +1523,79 @@ public sealed class WorkspacePreset
             Id = Guid.NewGuid().ToString("N")[..8];
         Name = (Name ?? "").Trim();
         if (Name.Length == 0)
-            Name = "未命名场景";
+            Name = LocalizationService.Tr("未命名场景", "Unnamed Preset");
         EnabledProcessNames = (EnabledProcessNames ?? [])
             .Select(BindTargetRule.CleanProcessName)
             .Where(p => !string.IsNullOrWhiteSpace(p))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        EnabledRuleIds = (EnabledRuleIds ?? [])
+            .Select(id => (id ?? "").Trim())
+            .Where(id => id.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    public void CaptureFrom(AppConfig cfg, bool enginePaused, bool syncEnvironment)
+    {
+        EnabledRuleIds = cfg.Targets
+            .Where(r => r.Enabled && !string.IsNullOrWhiteSpace(r.Id))
+            .Select(r => r.Id)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        EnabledProcessNames = cfg.Targets
+            .Where(r => r.Enabled)
+            .Select(r => r.ProcessName)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        SyncEnvironment = syncEnvironment;
+        if (syncEnvironment)
+        {
+            EnvEnginePaused = enginePaused;
+            EnvNotificationEnabled = cfg.NotificationHub.Enabled;
+            EnvNotificationPrivacyMode = cfg.NotificationHub.PrivacyMode;
+            EnvDesktopLyricsEnabled = cfg.Bookmark.EnableDesktopLyrics;
+            EnvTrayDeepHideEnabled = cfg.TrayDeepHide.Enabled;
+            EnvBlockOnFullscreen = cfg.BlockOnFullscreen;
+        }
+        Normalize();
+    }
+
+    public bool IsRuleEnabledInPreset(BindTargetRule rule, HashSet<string> knownConfigRuleIds)
+    {
+        if (EnabledRuleIds is { Count: > 0 })
+        {
+            if (EnabledRuleIds.Contains(rule.Id, StringComparer.Ordinal))
+                return true;
+            // 若该预设已记录精确 RuleId（且至少命中当前库中 1 条规则），则严格按 RuleId 匹配，避免误伤同进程多窗口规则
+            if (EnabledRuleIds.Any(knownConfigRuleIds.Contains))
+                return false;
+        }
+        return EnabledProcessNames.Contains(rule.ProcessName, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public bool MatchesCurrentState(AppConfig cfg, bool enginePaused)
+    {
+        var knownIds = cfg.Targets.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var r in cfg.Targets)
+        {
+            if (r.Enabled != IsRuleEnabledInPreset(r, knownIds))
+                return false;
+        }
+        if (SyncEnvironment)
+        {
+            if (enginePaused != EnvEnginePaused ||
+                cfg.NotificationHub.Enabled != EnvNotificationEnabled ||
+                (EnvNotificationEnabled && cfg.NotificationHub.PrivacyMode != EnvNotificationPrivacyMode) ||
+                cfg.Bookmark.EnableDesktopLyrics != EnvDesktopLyricsEnabled ||
+                cfg.TrayDeepHide.Enabled != EnvTrayDeepHideEnabled ||
+                cfg.BlockOnFullscreen != EnvBlockOnFullscreen)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 }
 
@@ -1411,11 +1661,19 @@ public sealed class AppConfig
         {
             string exeDir = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
             string dirTrimmed = exeDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            // When running inside the 'app' deployment subfolder, keep launcher rooted at parent workspace dir
-            if (string.Equals(Path.GetFileName(dirTrimmed), "app", StringComparison.OrdinalIgnoreCase))
+            if (dirTrimmed.Length == 2 && dirTrimmed[1] == ':')
+            {
+                return dirTrimmed + Path.DirectorySeparatorChar;
+            }
+
+            // 仅当自身位于真实的 app 部署子目录且父目录存在外层启动器 EdgeStudio.exe 时才回退父目录，防止单层名为 app 的自定义文件夹越界污染父级
+            if (string.Equals(Path.GetFileName(dirTrimmed), "app", StringComparison.OrdinalIgnoreCase) &&
+                !Directory.Exists(Path.Combine(dirTrimmed, "app")))
             {
                 string? parent = Path.GetDirectoryName(dirTrimmed);
-                if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
+                if (!string.IsNullOrEmpty(parent) &&
+                    Directory.Exists(parent) &&
+                    File.Exists(Path.Combine(parent, "EdgeStudio.exe")))
                 {
                     return parent;
                 }
@@ -1634,8 +1892,10 @@ public sealed class AppConfig
             if (!File.Exists(LegacyConfigFilePath))
                 return;
 
-            // 若本机 %LocalAppData% 尚无配置，无损迁移便携目录中的规则（不再要求同 MachineId）
-            if (!File.Exists(ConfigFilePath))
+            // 若本机 %LocalAppData% 尚无配置，或根目录便携配置文件比本机旧残留文件更新（如用户手动删除 portable.flag 切回本机模式），无损迁移最新配置防回档
+            bool shouldMigrate = !File.Exists(ConfigFilePath) ||
+                                 File.GetLastWriteTimeUtc(LegacyConfigFilePath) > File.GetLastWriteTimeUtc(ConfigFilePath);
+            if (shouldMigrate)
             {
                 var legacy = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(LegacyConfigFilePath), JsonOptions);
                 if (legacy != null)
@@ -1759,6 +2019,12 @@ public sealed class AppConfig
             {
                 clone.TrayDeepHide.ProcessNames.Clear();
                 clone.TrayDeepHide.KnownExePaths.Clear();
+                clone.TrayDeepHide.Enabled = false;
+                clone.TrayDeepHide.TrayListRedactedInExport = true;
+            }
+            else
+            {
+                clone.TrayDeepHide.TrayListRedactedInExport = false;
             }
 
             if (!includeLocalPaths)
@@ -1817,6 +2083,7 @@ public sealed class AppConfig
             PinBorder = imported.PinBorder;
             Personalization = imported.Personalization;
             Bookmark = imported.Bookmark;
+            Ui = imported.Ui;
             Hotkeys = imported.Hotkeys;
             Update = imported.Update;
             NotificationHub = imported.NotificationHub;
@@ -1825,14 +2092,14 @@ public sealed class AppConfig
             ActivePresetId = imported.ActivePresetId;
             Targets = imported.Targets;
 
-            if (!TrayDeepHide.IsProtected)
+            if (!TrayDeepHide.IsProtected && !imported.TrayDeepHide.TrayListRedactedInExport)
             {
                 TrayDeepHide.Enabled = imported.TrayDeepHide.Enabled;
                 TrayDeepHide.EnableResidentMonitor = imported.TrayDeepHide.EnableResidentMonitor;
-                if (imported.TrayDeepHide.ProcessNames.Count > 0)
-                    TrayDeepHide.ProcessNames = imported.TrayDeepHide.ProcessNames;
-                foreach (var kv in imported.TrayDeepHide.KnownExePaths)
-                    TrayDeepHide.KnownExePaths[kv.Key] = kv.Value;
+                TrayDeepHide.ProcessNames = new List<string>(imported.TrayDeepHide.ProcessNames);
+                TrayDeepHide.KnownExePaths = new Dictionary<string, string>(
+                    imported.TrayDeepHide.KnownExePaths,
+                    StringComparer.OrdinalIgnoreCase);
             }
 
             MachineId = GetCurrentMachineId();

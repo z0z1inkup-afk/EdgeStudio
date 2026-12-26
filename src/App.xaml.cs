@@ -118,6 +118,7 @@ public partial class App : Application
 
         _controller = new EdgeHideController(_config, _dispatcher, SaveConfigInternal);
         _trayActionService = new TrayIconActionService(_dispatcher);
+        _trayActionService.ToggleEdgeDockRequested += item => _dispatcher.TryEnqueue(() => ToggleProcessEdgeDockFromTray(item));
         _controller.StateChanged += () =>
         {
             RefreshNotificationTargetsSnapshot();
@@ -130,6 +131,7 @@ public partial class App : Application
             if (_mainWindow != null)
                 _ = _mainWindow.OpenRuleEditDialogByRuleIdAsync(ruleId);
         });
+        _controller.OpenNotificationHistoryRequested += () => _dispatcher.TryEnqueue(OpenNotificationHistoryFromTray);
 
         _desktopDblClickWatcher = new DesktopDoubleClickWatcher(_dispatcher);
         _desktopDblClickWatcher.DesktopBlankDoubleClicked += () => _controller.HandleDesktopDoubleClick();
@@ -185,17 +187,18 @@ public partial class App : Application
         InitializeMediaServices();
         InitializeNotificationHubServices();
 
-        if (!_hotkeyManager.ApplyHotkeys(_config.Hotkeys, out var hkErrors) && hkErrors.Count > 0 && _trayIcon.IsVisible)
+        var startupHotkeyErrors = new List<string>();
+        if (!_hotkeyManager.ApplyHotkeys(_config.Hotkeys, out var hkErrors) && hkErrors.Count > 0)
+            startupHotkeyErrors.AddRange(hkErrors);
+        if (!_hotkeyManager.ApplySlotHotkeys(_config.Bookmark, _dispatcher, out var slotErrors) && slotErrors.Count > 0)
+            startupHotkeyErrors.AddRange(slotErrors);
+        if (startupHotkeyErrors.Count > 0 && _trayIcon.IsVisible)
         {
-            _trayIcon.ShowNotification("快捷键冲突提示", string.Join("；", hkErrors), warning: true);
+            _trayIcon.ShowNotification(
+                LocalizationService.Tr("快捷键冲突提示", "Hotkey Conflict"),
+                string.Join("；", startupHotkeyErrors),
+                warning: true);
         }
-        _hotkeyManager.ApplySlotHotkeys(
-            _config.Bookmark.EnableSlotHotkeys,
-            _config.Bookmark.SlotHotkeyModifiers,
-            _config.Bookmark.EnableFullscreenSlotHotkeys,
-            _config.Bookmark.FullscreenSlotHotkeyModifiers,
-            _dispatcher,
-            out _);
 
         _trayManager.Reconcile();
         SetupConfigWatcher();
@@ -231,7 +234,12 @@ public partial class App : Application
         string? lastErr = UpdateService.ConsumeLastUpdateError();
         if (!string.IsNullOrWhiteSpace(lastErr) && _trayIcon.IsVisible)
         {
-            _trayIcon.ShowNotification("EdgeStudio 更新已回滚", $"已自动恢复旧版本：{lastErr}", warning: true);
+            _trayIcon.ShowNotification(
+                LocalizationService.Tr("EdgeStudio 更新已回滚", "EdgeStudio Update Rolled Back"),
+                LocalizationService.IsEnglish
+                    ? $"Automatically restored previous version: {lastErr}"
+                    : $"已自动恢复旧版本：{lastErr}",
+                warning: true);
         }
 
         if (!_config.Update.AutoCheckOnStartup)
@@ -263,8 +271,10 @@ public partial class App : Application
                 if (_trayIcon.IsVisible)
                 {
                     _trayIcon.ShowNotification(
-                        $"发现新版本 {rel.TagName}",
-                        "打开 EdgeStudio 主界面点击顶部版本徽章即可一键在线更新。");
+                        LocalizationService.IsEnglish ? $"Update {rel.TagName} Available" : $"发现新版本 {rel.TagName}",
+                        LocalizationService.Tr(
+                            "打开 EdgeStudio 主界面点击顶部版本徽章即可一键在线更新。",
+                            "Open EdgeStudio and click the top version badge to install the update."));
                 }
             }
         }
@@ -289,13 +299,37 @@ public partial class App : Application
     {
         try
         {
-            if (IsElevatedTaskAutoStartActive(forceRefresh: true))
+            QueryElevatedTaskState(out bool taskExists, out bool pathMatchesCurrentExe);
+            if (taskExists)
             {
-                // 若任务计划程序高权限自启已激活，移除注册表重复项防止开机双启动
-                using var cleanKey = Registry.CurrentUser.OpenSubKey(AutoStartRegPath, writable: true);
-                cleanKey?.DeleteValue(AutoStartValueName, throwOnMissingValue: false);
-                cleanKey?.DeleteValue(LegacyAutoStartValueName, throwOnMissingValue: false);
-                return;
+                if (!pathMatchesCurrentExe)
+                {
+                    if (IsRunningAsAdministrator)
+                    {
+                        if (CreateOrUpdateElevatedScheduledTask(out _))
+                        {
+                            _cachedTaskAutoStart = true;
+                            _lastTaskAutoStartCheckTick = Environment.TickCount64;
+                            pathMatchesCurrentExe = true;
+                        }
+                    }
+                    else
+                    {
+                        // 软件目录已被移动且当前非管理员，不静默弹 UAC；回退写入最新路径到当前用户注册表自启防开机失联
+                        using var fallbackKey = Registry.CurrentUser.OpenSubKey(AutoStartRegPath, writable: true);
+                        fallbackKey?.SetValue(AutoStartValueName, $"\"{AppConfig.AutoStartExecutablePath}\" --silent");
+                        return;
+                    }
+                }
+
+                if (pathMatchesCurrentExe)
+                {
+                    // 若任务计划程序高权限自启已激活且路径匹配当前软件，移除注册表重复项防止开机双启动
+                    using var cleanKey = Registry.CurrentUser.OpenSubKey(AutoStartRegPath, writable: true);
+                    cleanKey?.DeleteValue(AutoStartValueName, throwOnMissingValue: false);
+                    cleanKey?.DeleteValue(LegacyAutoStartValueName, throwOnMissingValue: false);
+                    return;
+                }
             }
 
             using var key = Registry.CurrentUser.OpenSubKey(AutoStartRegPath, writable: true);
@@ -431,21 +465,35 @@ public partial class App : Application
             // Continue to Load()
         }
 
+        bool wasTrayProtected = _config.TrayDeepHide.IsProtected;
         _config = AppConfig.Load();
         _config.HideTrayIcon = false;
+
+        if (wasTrayProtected && !_config.TrayDeepHide.IsProtected)
+        {
+            // 防外部篡改：若旧状态受隐私密码锁保护而外部重载配置丢失了有效加密锁，强制先还原所有隐藏图标并关闭深隐
+            _config.TrayDeepHide.Enabled = false;
+            _secondaryTrayUnlockedUntilTick = 0;
+            _trayManager.RestoreAll();
+        }
+
+        LocalizationService.SetLanguage(_config.Personalization.Language);
         ThemeManager.ApplyApplicationTheme(_config.Personalization);
         _mainWindow?.ApplyCurrentTheme();
         _trayFlyout?.ApplyCurrentTheme();
         _secondaryTrayFlyout?.ApplyCurrentTheme();
         _mediaMiniPlayerOverlay?.ApplyTheme(_config.Personalization);
+        _lyricProviderService?.ApplyBookmarkSettings(_config.Bookmark);
         _desktopLyricOverlay?.ApplySettings(_config.Bookmark, _config.Personalization);
         _notificationOverlay?.ApplyTheme(_config.Personalization);
         _notificationOverlay?.UpdateSettings(_config.NotificationHub);
         _notificationWatcher?.UpdateSettings(_config.NotificationHub);
         _controller.SyncWeChatOffscreenHideMode();
         _controller.UpdateConfig(_config);
+        SyncMediaAndLyricsState();
         _desktopDblClickWatcher.SetEnabled(_config.DesktopDoubleClick.Enabled);
         _hotkeyManager.ApplyHotkeys(_config.Hotkeys, out _);
+        _hotkeyManager.ApplySlotHotkeys(_config.Bookmark, _dispatcher, out _);
         _trayManager.Reconcile();
         _trayIcon.SetVisible(true);
         RefreshTrayStatusAndBadge();
@@ -510,13 +558,15 @@ public partial class App : Application
         }
         SyncMediaAndLyricsState();
         _desktopDblClickWatcher.SetEnabled(_config.DesktopDoubleClick.Enabled);
-        _hotkeyManager.ApplySlotHotkeys(
-            _config.Bookmark.EnableSlotHotkeys,
-            _config.Bookmark.SlotHotkeyModifiers,
-            _config.Bookmark.EnableFullscreenSlotHotkeys,
-            _config.Bookmark.FullscreenSlotHotkeyModifiers,
-            _dispatcher,
-            out _);
+        if (!_hotkeyManager.ApplySlotHotkeys(_config.Bookmark, _dispatcher, out var slotErrs) &&
+            slotErrs.Count > 0 &&
+            _trayIcon.IsVisible)
+        {
+            _trayIcon.ShowNotification(
+                LocalizationService.Tr("槽位快捷键冲突", "Slot Hotkey Conflict"),
+                string.Join("；", slotErrs),
+                warning: true);
+        }
         RefreshTrayStatusAndBadge();
         UiStateChanged?.Invoke();
     }
@@ -577,41 +627,73 @@ public partial class App : Application
     private bool _cachedTaskAutoStart;
     private long _lastTaskAutoStartCheckTick;
 
-    public bool IsElevatedTaskAutoStartActive(bool forceRefresh = false)
+    private static void QueryElevatedTaskState(out bool taskExists, out bool pathMatchesCurrentExe)
     {
-        long now = Environment.TickCount64;
-        if (!forceRefresh && _lastTaskAutoStartCheckTick != 0 && now - _lastTaskAutoStartCheckTick < 4000)
-            return _cachedTaskAutoStart;
-
-        bool exists = false;
+        taskExists = false;
+        pathMatchesCurrentExe = false;
         try
         {
             var psi = new ProcessStartInfo
             {
                 FileName = "schtasks.exe",
-                Arguments = $"/Query /TN \"{AutoStartTaskName}\"",
+                Arguments = $"/Query /TN \"{AutoStartTaskName}\" /XML",
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
             using var p = Process.Start(psi);
-            if (p != null)
+            if (p == null)
+                return;
+
+            string xmlOutput = p.StandardOutput.ReadToEnd();
+            if (!p.WaitForExit(2500))
             {
-                if (p.WaitForExit(2500))
-                    exists = p.ExitCode == 0;
-                else
-                    try { p.Kill(); } catch { }
+                try { p.Kill(); } catch { }
+                return;
+            }
+
+            if (p.ExitCode != 0)
+                return;
+
+            taskExists = true;
+            int cmdOpen = xmlOutput.IndexOf("<Command>", StringComparison.OrdinalIgnoreCase);
+            int cmdClose = cmdOpen >= 0
+                ? xmlOutput.IndexOf("</Command>", cmdOpen + 9, StringComparison.OrdinalIgnoreCase)
+                : -1;
+            if (cmdOpen >= 0 && cmdClose > cmdOpen + 9)
+            {
+                string rawCmd = System.Net.WebUtility.HtmlDecode(xmlOutput[(cmdOpen + 9)..cmdClose]).Trim().Trim('"');
+                try
+                {
+                    string normTaskPath = Path.GetFullPath(rawCmd);
+                    string normCurPath = Path.GetFullPath(AppConfig.AutoStartExecutablePath);
+                    pathMatchesCurrentExe = string.Equals(normTaskPath, normCurPath, StringComparison.OrdinalIgnoreCase);
+                }
+                catch
+                {
+                    pathMatchesCurrentExe = string.Equals(rawCmd, AppConfig.AutoStartExecutablePath, StringComparison.OrdinalIgnoreCase);
+                }
             }
         }
         catch
         {
-            exists = false;
+            taskExists = false;
+            pathMatchesCurrentExe = false;
         }
+    }
 
-        _cachedTaskAutoStart = exists;
+    public bool IsElevatedTaskAutoStartActive(bool forceRefresh = false)
+    {
+        long now = Environment.TickCount64;
+        if (!forceRefresh && _lastTaskAutoStartCheckTick != 0 && now - _lastTaskAutoStartCheckTick < 4000)
+            return _cachedTaskAutoStart;
+
+        QueryElevatedTaskState(out bool exists, out bool matchesPath);
+        bool active = exists && matchesPath;
+        _cachedTaskAutoStart = active;
         _lastTaskAutoStartCheckTick = now;
-        return exists;
+        return active;
     }
 
     public bool IsRegistryAutoStartActive()
@@ -650,8 +732,13 @@ public partial class App : Application
         {
             if (!enable)
             {
+                QueryElevatedTaskState(out bool taskExists, out _);
+                if (taskExists &&
+                    !RemoveScheduledTaskAutoStart(allowUacPrompt: !IsRunningAsAdministrator, out errorMessage))
+                {
+                    return false;
+                }
                 RemoveRegistryAutoStart();
-                RemoveScheduledTaskAutoStart(allowUacPrompt: !IsRunningAsAdministrator && IsElevatedTaskAutoStartActive(forceRefresh: true));
                 _cachedTaskAutoStart = false;
                 _lastTaskAutoStartCheckTick = Environment.TickCount64;
                 UiStateChanged?.Invoke();
@@ -673,7 +760,12 @@ public partial class App : Application
             }
             else
             {
-                RemoveScheduledTaskAutoStart(allowUacPrompt: !IsRunningAsAdministrator && IsElevatedTaskAutoStartActive(forceRefresh: true));
+                QueryElevatedTaskState(out bool taskExists, out _);
+                if (taskExists &&
+                    !RemoveScheduledTaskAutoStart(allowUacPrompt: !IsRunningAsAdministrator, out errorMessage))
+                {
+                    return false;
+                }
                 using var key = Registry.CurrentUser.OpenSubKey(AutoStartRegPath, writable: true);
                 if (key != null)
                 {
@@ -706,8 +798,9 @@ public partial class App : Application
         catch { }
     }
 
-    private static void RemoveScheduledTaskAutoStart(bool allowUacPrompt)
+    private static bool RemoveScheduledTaskAutoStart(bool allowUacPrompt, out string? errorMessage)
     {
+        errorMessage = null;
         try
         {
             var psi = new ProcessStartInfo
@@ -722,9 +815,43 @@ public partial class App : Application
                 psi.Verb = "runas";
 
             using var p = Process.Start(psi);
-            p?.WaitForExit(3500);
+            if (p == null)
+            {
+                errorMessage = LocalizationService.Tr("无法启动 schtasks.exe。", "Failed to start schtasks.exe.");
+                return false;
+            }
+
+            if (!p.WaitForExit(allowUacPrompt ? 15000 : 4000))
+            {
+                errorMessage = LocalizationService.Tr("移除高权限计划任务超时。", "Timed out waiting for schtasks.exe.");
+                return false;
+            }
+
+            if (p.ExitCode != 0)
+            {
+                // 若任务刚好已被移除则视为成功
+                QueryElevatedTaskState(out bool stillExists, out _);
+                if (!stillExists)
+                    return true;
+                errorMessage = LocalizationService.IsEnglish
+                    ? $"Failed to remove elevated scheduled task (ExitCode {p.ExitCode})."
+                    : $"移除高权限自启计划任务失败（退出码 {p.ExitCode}）。";
+                return false;
+            }
+            return true;
         }
-        catch { }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            errorMessage = LocalizationService.Tr(
+                "已取消管理员授权，未能移除原高权限计划任务自启。",
+                "Administrator authorization was canceled; existing elevated scheduled task was kept.");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            return false;
+        }
     }
 
     private static bool CreateOrUpdateElevatedScheduledTask(out string? errorMessage)
@@ -734,7 +861,11 @@ public partial class App : Application
         try
         {
             string userId = WindowsIdentity.GetCurrent().Name;
-            string exePath = SecurityElement.Escape(AppConfig.AutoStartExecutablePath);
+            string rawExe = AppConfig.AutoStartExecutablePath;
+            string commandForTask = rawExe.Contains(' ') && !rawExe.StartsWith('"')
+                ? $"\"{rawExe}\""
+                : rawExe;
+            string exePath = SecurityElement.Escape(commandForTask);
             string workDir = SecurityElement.Escape(AppConfig.BaseDir);
             string escapedUser = SecurityElement.Escape(userId);
 
@@ -798,20 +929,28 @@ public partial class App : Application
             using var proc = Process.Start(psi);
             if (proc == null)
             {
-                errorMessage = "无法启动 schtasks.exe。";
+                errorMessage = LocalizationService.Tr("无法启动 schtasks.exe。", "Failed to start schtasks.exe.");
                 return false;
             }
-            proc.WaitForExit(8000);
+            if (!proc.WaitForExit(needRunAs ? 15000 : 8000))
+            {
+                errorMessage = LocalizationService.Tr("创建高权限自启计划任务超时。", "Timed out waiting for schtasks.exe.");
+                return false;
+            }
             if (proc.ExitCode != 0)
             {
-                errorMessage = $"创建高权限自启计划任务失败（退出码 {proc.ExitCode}）。";
+                errorMessage = LocalizationService.IsEnglish
+                    ? $"Failed to create elevated scheduled task (ExitCode {proc.ExitCode})."
+                    : $"创建高权限自启计划任务失败（退出码 {proc.ExitCode}）。";
                 return false;
             }
             return true;
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
-            errorMessage = "已取消管理员授权，未启用高权限计划任务自启。";
+            errorMessage = LocalizationService.Tr(
+                "已取消管理员授权，未启用高权限计划任务自启。",
+                "Administrator elevation was canceled; elevated Task Scheduler auto-start was not enabled.");
             return false;
         }
         catch (Exception ex)
@@ -873,13 +1012,19 @@ public partial class App : Application
 
     private void ApplyLanguageToOpenWindows()
     {
+        UiStateChanged?.Invoke();
+        RefreshTrayStatusAndBadge();
+        _controller?.InvalidateBookmarkRenderCaches();
+        _notificationOverlay?.InvalidateAllSurfaces();
+        _mediaMiniPlayerOverlay?.InvalidateRenderCache();
+        _desktopLyricOverlay?.InvalidateRenderCache();
+
         if (_mainWindow?.Content is DependencyObject mainRoot)
             LocalizationService.ApplyToVisualTree(mainRoot);
         if (_trayFlyout?.Content is DependencyObject trayRoot)
             LocalizationService.ApplyToVisualTree(trayRoot);
         if (_secondaryTrayFlyout?.Content is DependencyObject secRoot)
             LocalizationService.ApplyToVisualTree(secRoot);
-        UiStateChanged?.Invoke();
     }
 
     public void RefreshConfigWatcherPath()
@@ -907,7 +1052,12 @@ public partial class App : Application
             case HotkeyAction.ToggleBindWindow:
                 var (changed, msg) = _controller.ToggleBindWindowUnderCursor();
                 UiStateChanged?.Invoke();
-                _trayIcon.ShowNotification(changed ? "贴边绑定已更新" : "贴边绑定提示", msg, warning: !changed);
+                _trayIcon.ShowNotification(
+                    changed
+                        ? LocalizationService.Tr("贴边绑定已更新", "Edge Binding Updated")
+                        : LocalizationService.Tr("贴边绑定提示", "Edge Binding"),
+                    msg,
+                    warning: !changed);
                 break;
             case HotkeyAction.ToggleDeepHideTray:
                 _ = ToggleTrayDeepHideAsync();
@@ -915,7 +1065,12 @@ public partial class App : Application
             case HotkeyAction.TogglePinWindow:
                 var (pinChanged, _, pinMsg) = _controller.TogglePinWindowUnderCursor();
                 UiStateChanged?.Invoke();
-                _trayIcon.ShowNotification(pinChanged ? "窗口置顶已更新" : "窗口置顶提示", pinMsg, warning: !pinChanged);
+                _trayIcon.ShowNotification(
+                    pinChanged
+                        ? LocalizationService.Tr("窗口置顶已更新", "Always-on-Top Updated")
+                        : LocalizationService.Tr("窗口置顶提示", "Always-on-Top"),
+                    pinMsg,
+                    warning: !pinChanged);
                 break;
             case HotkeyAction.ToggleMainWindow:
                 ToggleMainWindowVisibility();
@@ -944,6 +1099,91 @@ public partial class App : Application
         UiStateChanged?.Invoke();
     }
 
+    private void ToggleProcessEdgeDockFromTray(SecondaryTrayItem item)
+    {
+        string procName = BindTargetRule.CleanProcessName(item.ProcessName);
+        if (string.IsNullOrWhiteSpace(procName) ||
+            string.Equals(procName, "EdgeStudio", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(procName, "SteamEdgeHide", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        string appLabel = string.IsNullOrWhiteSpace(item.DisplayName) ? procName : item.DisplayName;
+        var matchingRules = _config.Targets
+            .Where(r => string.Equals(r.ProcessName, procName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (matchingRules.Any(r => r.Enabled))
+        {
+            foreach (var r in matchingRules)
+                r.Enabled = false;
+            NotifyRulesMutated();
+            ShowTrayToast(
+                LocalizationService.Tr("已移出边缘贴边", "Removed from Edge Auto-Hide"),
+                LocalizationService.IsEnglish
+                    ? $"Disabled edge auto-hide for \"{appLabel}\"."
+                    : $"已关闭「{appLabel}」的边缘自动贴边收纳。");
+            return;
+        }
+
+        var liveWin = NativeMethods.EnumDesktopApplicationWindows(includeMinimized: true)
+            .Where(w => string.Equals(w.ProcessName, procName, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(w => (long)w.Width * w.Height)
+            .FirstOrDefault();
+
+        if (liveWin != null && NativeMethods.IsTargetWindowElevatedBlocked(liveWin.Hwnd))
+        {
+            ShowTrayToast(
+                LocalizationService.Tr("需要管理员权限", "Administrator Required"),
+                LocalizationService.IsEnglish
+                    ? $"\"{appLabel}\" runs as Administrator. Please restart EdgeStudio as Administrator to dock it."
+                    : $"「{appLabel}」以管理员权限运行，请先以管理员身份重启 EdgeStudio 后再贴边。",
+                warning: true);
+            return;
+        }
+
+        if (matchingRules.Count > 0)
+        {
+            var primaryRule = matchingRules[0];
+            primaryRule.Enabled = true;
+            if (primaryRule.LastEdge == DockEdge.None)
+                primaryRule.LastEdge = DockEdge.Right;
+            if (string.IsNullOrWhiteSpace(primaryRule.ExePath) && !string.IsNullOrWhiteSpace(item.ExePath))
+                primaryRule.ExePath = item.ExePath;
+
+            if (liveWin != null)
+                _controller.BindAndHideWindowImmediately(liveWin);
+            else
+                NotifyRulesMutated();
+        }
+        else if (liveWin != null)
+        {
+            _controller.BindAndHideWindowImmediately(liveWin);
+        }
+        else
+        {
+            _config.Targets.Add(new BindTargetRule
+            {
+                DisplayName = appLabel,
+                ProcessName = procName,
+                ExePath = item.ExePath ?? "",
+                RememberSize = true,
+                EnableMultiFormMemory = true,
+                AutoRedock = true,
+                LastEdge = DockEdge.Right,
+                Enabled = true
+            });
+            NotifyRulesMutated();
+        }
+
+        ShowTrayToast(
+            LocalizationService.Tr("已加入边缘贴边", "Added to Edge Auto-Hide"),
+            LocalizationService.IsEnglish
+                ? $"\"{appLabel}\" is now linked with Edge Auto-Hide."
+                : $"「{appLabel}」已联动加入边缘贴边隐藏。");
+    }
+
     public void RefreshTrayStatusAndBadge()
     {
         if (_trayIcon == null) return;
@@ -958,12 +1198,18 @@ public partial class App : Application
         if (resident.MissingDisplayNames.Count == 0)
         {
             _trayIcon.SetBadgeState(TrayBadgeState.AllReadyGreen);
-            _trayIcon.UpdateTooltip($"全部 {resident.TotalExpected} 个常驻软件运行正常并已收纳");
+            _trayIcon.UpdateTooltip(
+                LocalizationService.IsEnglish
+                    ? $"All {resident.TotalExpected} resident app(s) running & tucked in tray"
+                    : $"全部 {resident.TotalExpected} 个常驻软件运行正常并已收纳");
         }
         else
         {
             _trayIcon.SetBadgeState(TrayBadgeState.MissingAmber);
-            _trayIcon.UpdateTooltip($"未运行：{string.Join("、", resident.MissingDisplayNames)}");
+            _trayIcon.UpdateTooltip(
+                LocalizationService.IsEnglish
+                    ? $"Offline: {string.Join(", ", resident.MissingDisplayNames)}"
+                    : $"未运行：{string.Join("、", resident.MissingDisplayNames)}");
         }
     }
 
@@ -1187,8 +1433,10 @@ public partial class App : Application
         if (_trayIcon.IsVisible)
         {
             _trayIcon.ShowNotification(
-                "一键还原完成",
-                "已还原全部贴边窗口、任务栏图标与深度隐藏的系统托盘图标（规则配置已保留）。");
+                LocalizationService.Tr("一键还原完成", "All Items Restored"),
+                LocalizationService.Tr(
+                    "已还原全部贴边窗口、任务栏图标与深度隐藏的系统托盘图标（规则配置已保留）。",
+                    "Restored all docked windows, taskbar tabs, and hidden system tray icons (rules preserved)."));
         }
     }
 
@@ -1466,6 +1714,10 @@ public partial class App : Application
                 UpdateMediaViewsWithCurrentLyric();
                 UiStateChanged?.Invoke();
             };
+            _mediaMiniPlayerOverlay.OpenDesktopLyricMenuRequested += (sx, sy) =>
+            {
+                _desktopLyricOverlay?.ShowQuickContextMenuAt(sx, sy);
+            };
             _mediaMiniPlayerOverlay.VolumeWheelScrolled += delta =>
             {
                 if (!string.IsNullOrWhiteSpace(_activeMediaProcessName) &&
@@ -1511,6 +1763,8 @@ public partial class App : Application
     {
         if (IsExiting || _mediaControlService == null || _lyricProviderService == null)
             return;
+
+        _controller?.UpdateActiveMediaPlayingProcesses(_mediaControlService.GetCurrentlyPlayingProcessHints());
 
         MediaTrackSnapshot? flyoutSnap = null;
         if (_mediaMiniPlayerOverlay is { IsVisible: true } && !string.IsNullOrWhiteSpace(_activeMediaProcessName))
@@ -1574,6 +1828,9 @@ public partial class App : Application
             case DesktopLyricMenuAction.LockLyrics:
                 _config.Bookmark.DesktopLyricsLocked = true;
                 break;
+            case DesktopLyricMenuAction.ToggleLockLyrics:
+                _config.Bookmark.DesktopLyricsLocked = !_config.Bookmark.DesktopLyricsLocked;
+                break;
             case DesktopLyricMenuAction.ToggleTranslation:
                 _config.Bookmark.LyricShowTranslation = !_config.Bookmark.LyricShowTranslation;
                 break;
@@ -1636,6 +1893,7 @@ public partial class App : Application
             if (IsExiting) return;
             MuteNotificationSender(msg.AppKey, msg.SenderName);
         });
+        _notificationOverlay.SummaryCardActivated += () => _dispatcher.TryEnqueue(OpenNotificationHistoryFromTray);
 
         RefreshNotificationTargetsSnapshot();
 
@@ -1644,6 +1902,14 @@ public partial class App : Application
         {
             if (IsExiting) return;
             RecordRecentNotification(msg);
+            _controller?.NotifyIncomingMessage(
+                msg.ProcessName,
+                msg.SourceHwnd,
+                msg.AppKey,
+                msg.SenderName,
+                msg.MessagePreview,
+                msg.UnreadCount,
+                _config.NotificationHub.PrivacyMode);
             _notificationOverlay?.PushNotification(msg);
         });
         _notificationWatcher.Start(_config.NotificationHub);

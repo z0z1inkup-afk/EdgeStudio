@@ -75,7 +75,9 @@ public sealed partial class HotkeyDialog : ContentDialog
         string val = _values.GetValueOrDefault(box, "");
         if (string.IsNullOrEmpty(val))
         {
-            box.Text = focused ? "请按下组合键..." : "未设置 (点击录入)";
+            box.Text = focused
+                ? LocalizationService.Tr("请按下组合键...", "Press shortcut keys...")
+                : LocalizationService.Tr("未设置 (点击录入)", "Not set (click to record)");
             box.Opacity = focused ? 0.9 : 0.55;
         }
         else
@@ -157,7 +159,9 @@ public sealed partial class HotkeyDialog : ContentDialog
         }
         else
         {
-            BoxSlotModifiers.Text = focused ? "请按修饰键 (如 Ctrl+Alt)..." : "未启用 (点击按修饰键录入)";
+            BoxSlotModifiers.Text = focused
+                ? LocalizationService.Tr("请按修饰键 (如 Ctrl+Alt)...", "Hold modifier keys (e.g. Ctrl+Alt)...")
+                : LocalizationService.Tr("未启用 (点击按修饰键录入)", "Disabled (click & press modifiers)");
             BoxSlotModifiers.Opacity = focused ? 0.9 : 0.55;
         }
         BtnClearSlotModifiers.IsEnabled = _slotEnabled;
@@ -273,7 +277,7 @@ public sealed partial class HotkeyDialog : ContentDialog
         int cnt = HotkeyManager.CountModifiers(_fsSlotModBits);
         if (cnt == 0)
         {
-            TxtFullscreenSlotPreview.Text = "未选择修饰键";
+            TxtFullscreenSlotPreview.Text = LocalizationService.Tr("未选择修饰键", "No modifiers selected");
         }
         else
         {
@@ -286,12 +290,12 @@ public sealed partial class HotkeyDialog : ContentDialog
         {
             if (cnt != 2)
             {
-                hint = "必须选择 2 个不同的修饰键";
+                hint = LocalizationService.Tr("必须选择 2 个不同的修饰键", "Select exactly 2 modifier keys");
             }
             else if (_slotEnabled &&
                      HotkeyManager.ParseModifiersExact(_slotModifiers) == _fsSlotModBits)
             {
-                hint = "不能与常规槽位热键使用相同的修饰键组合";
+                hint = LocalizationService.Tr("不能与常规槽位热键使用相同的修饰键组合", "Cannot use the same modifiers as Quick Slot Switch");
             }
         }
 
@@ -414,7 +418,7 @@ public sealed partial class HotkeyDialog : ContentDialog
 
         if (allErrors.Count > 0)
         {
-            TxtConflictError.Text = "快捷键冲突：\n• " + string.Join("\n• ", allErrors);
+            TxtConflictError.Text = LocalizationService.Tr("快捷键冲突：\n• ", "Shortcut conflict:\n• ") + string.Join("\n• ", allErrors);
             TxtConflictError.Visibility = Visibility.Visible;
             args.Cancel = true;
             return;

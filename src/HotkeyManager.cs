@@ -32,6 +32,7 @@ public sealed class HotkeyManager : IDisposable
     private readonly NativeMethods.WndProcDelegate _wndProcDelegate;
     private IntPtr _hwnd;
     private readonly HashSet<int> _registeredIds = [];
+    private readonly Dictionary<HotkeySpec, string> _registeredGlobalSpecs = [];
     private readonly HashSet<int> _registeredSlotIds = [];
     private readonly HashSet<int> _registeredFullscreenSlotIds = [];
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _slotHoldTimer;
@@ -154,10 +155,13 @@ public sealed class HotkeyManager : IDisposable
             if (NativeMethods.RegisterHotKey(_hwnd, id, flags, spec.VirtualKey))
             {
                 _registeredIds.Add(id);
+                _registeredGlobalSpecs[spec] = label;
             }
             else
             {
-                errors.Add($"「{label}」({spec}) 注册失败，可能已被其他软件占用");
+                errors.Add(LocalizationService.Tr(
+                    $"「{label}」({spec}) 注册失败，可能已被其他软件占用",
+                    $"'{label}' ({spec}) could not be registered (already in use by another app)"));
             }
         }
 
@@ -174,6 +178,7 @@ public sealed class HotkeyManager : IDisposable
             }
         }
         _registeredIds.Clear();
+        _registeredGlobalSpecs.Clear();
     }
 
     public static string NormalizeString(string? text)
@@ -496,6 +501,18 @@ public sealed class HotkeyManager : IDisposable
         FormatModifiers(ParseModifiers(raw));
 
     public bool ApplySlotHotkeys(
+        BookmarkGlobalSettings bookmark,
+        Microsoft.UI.Dispatching.DispatcherQueue dispatcher,
+        out List<string> errors) =>
+        ApplySlotHotkeys(
+            bookmark.EnableSlotHotkeys,
+            bookmark.SlotHotkeyModifiers,
+            bookmark.EnableFullscreenSlotHotkeys,
+            bookmark.FullscreenSlotHotkeyModifiers,
+            dispatcher,
+            out errors);
+
+    public bool ApplySlotHotkeys(
         bool enabled,
         string? modifiersRaw,
         bool fullscreenEnabled,
@@ -526,13 +543,22 @@ public sealed class HotkeyManager : IDisposable
                 int id = 101 + i;
                 uint vk = i == 9 ? (uint)'0' : (uint)('1' + i);
                 string keyName = i == 9 ? "0" : (i + 1).ToString();
-                if (NativeMethods.RegisterHotKey(_hwnd, id, mods | NativeMethods.MOD_NOREPEAT, vk))
+                var slotSpec = new HotkeySpec(mods, vk);
+                if (_registeredGlobalSpecs.TryGetValue(slotSpec, out string? conflictGlobal))
+                {
+                    errors.Add(LocalizationService.Tr(
+                        $"槽位热键「{modLabel}+{keyName}」与本软件全局热键「{conflictGlobal}」冲突",
+                        $"Slot hotkey '{modLabel}+{keyName}' conflicts with '{conflictGlobal}'"));
+                }
+                else if (NativeMethods.RegisterHotKey(_hwnd, id, mods | NativeMethods.MOD_NOREPEAT, vk))
                 {
                     _registeredSlotIds.Add(id);
                 }
                 else
                 {
-                    string msg = $"「{modLabel}+{keyName}」槽位热键注册失败，可能已被其他软件占用";
+                    string msg = LocalizationService.Tr(
+                        $"「{modLabel}+{keyName}」槽位热键注册失败，可能已被其他软件占用",
+                        $"Slot hotkey '{modLabel}+{keyName}' failed to register (in use by another app)");
                     errors.Add(msg);
                     Program.AppendDiagLog($"SlotHotkey register failed: {modLabel}+{keyName}");
                 }
@@ -579,9 +605,21 @@ public sealed class HotkeyManager : IDisposable
     public void UnregisterSlotHotkeys()
     {
         _slotHoldTimer?.Stop();
-        _activeSlotIndex = -1;
-        _activeSlotHoldFired = false;
-        _activeSlotAllowInFullscreen = false;
+        if (_activeSlotIndex >= 0 && _activeSlotHoldFired)
+        {
+            int prevIdx = _activeSlotIndex;
+            bool prevAllowFs = _activeSlotAllowInFullscreen;
+            _activeSlotIndex = -1;
+            _activeSlotHoldFired = false;
+            _activeSlotAllowInFullscreen = false;
+            SlotHotkeyReleased?.Invoke(prevIdx, true, prevAllowFs);
+        }
+        else
+        {
+            _activeSlotIndex = -1;
+            _activeSlotHoldFired = false;
+            _activeSlotAllowInFullscreen = false;
+        }
         if (_hwnd != IntPtr.Zero)
         {
             foreach (int id in _registeredSlotIds)
@@ -599,6 +637,17 @@ public sealed class HotkeyManager : IDisposable
 
     private void OnSlotHotkeyDown(int slotIndex, bool allowInFullscreen)
     {
+        if (_activeSlotIndex >= 0 && (_activeSlotIndex != slotIndex || _activeSlotAllowInFullscreen != allowInFullscreen))
+        {
+            int prevIdx = _activeSlotIndex;
+            bool prevWasHold = _activeSlotHoldFired;
+            bool prevAllowFs = _activeSlotAllowInFullscreen;
+            _activeSlotIndex = -1;
+            _activeSlotHoldFired = false;
+            _activeSlotAllowInFullscreen = false;
+            SlotHotkeyReleased?.Invoke(prevIdx, prevWasHold, prevAllowFs);
+        }
+
         _activeSlotIndex = slotIndex;
         _activeSlotVk = slotIndex == 9 ? (uint)'0' : (uint)('1' + slotIndex);
         _activeSlotAllowInFullscreen = allowInFullscreen;

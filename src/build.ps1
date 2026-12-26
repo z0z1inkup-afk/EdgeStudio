@@ -21,8 +21,8 @@ try {
             if (Get-Process -Name $procName -ErrorAction SilentlyContinue) {
                 foreach ($exeName in @("EdgeStudio.exe", "SteamEdgeHide.exe")) {
                     $launcherPath = Join-Path $rootDir $exeName
-                    if (Test-Path $launcherPath) {
-                        Start-Process $launcherPath -ArgumentList "--quit" -Wait -ErrorAction SilentlyContinue
+                    if (Test-Path -LiteralPath $launcherPath) {
+                        Start-Process -FilePath $launcherPath -ArgumentList "--quit" -Wait -ErrorAction SilentlyContinue
                         Start-Sleep -Milliseconds 350
                     }
                 }
@@ -44,11 +44,11 @@ try {
     }
     else {
         $legacyRootExe = Join-Path $rootDir "SteamEdgeHide.exe"
-        if (Test-Path $legacyRootExe) {
-            Remove-Item $legacyRootExe -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $legacyRootExe) {
+            Remove-Item -LiteralPath $legacyRootExe -Force -ErrorAction SilentlyContinue
         }
-        if (Test-Path $appDir) {
-            Get-ChildItem $appDir -Filter "SteamEdgeHide.*" -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $appDir) {
+            Get-ChildItem -LiteralPath $appDir -Filter "SteamEdgeHide.*" -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
         }
     }
 
@@ -59,21 +59,21 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
     $priSrc = Join-Path $appDir "EdgeStudio.pri"
-    if (Test-Path $priSrc) {
-        Copy-Item $priSrc (Join-Path $appDir "resources.pri") -Force
+    if (Test-Path -LiteralPath $priSrc) {
+        Copy-Item -LiteralPath $priSrc -Destination (Join-Path $appDir "resources.pri") -Force
     }
-    Copy-Item (Join-Path $srcDir "app.ico") (Join-Path $appDir "app.ico") -Force
+    Copy-Item -LiteralPath (Join-Path $srcDir "app.ico") -Destination (Join-Path $appDir "app.ico") -Force
 
     # Prune unused locale satellite folders and unused Windows AI / NPU native binaries (~40 MB savings)
     $keepLocales = @("zh-CN", "zh-Hans", "en-US")
-    Get-ChildItem $appDir -Directory -ErrorAction SilentlyContinue | Where-Object {
+    Get-ChildItem -LiteralPath $appDir -Directory -ErrorAction SilentlyContinue | Where-Object {
         ($_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){1,2}$' -and $keepLocales -notcontains $_.Name) -or ($_.Name -eq "NpuDetect")
     } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     foreach ($unusedBin in @("onnxruntime.dll", "DirectML.dll")) {
         $binPath = Join-Path $appDir $unusedBin
-        if (Test-Path $binPath) { Remove-Item $binPath -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $binPath) { Remove-Item -LiteralPath $binPath -Force -ErrorAction SilentlyContinue }
     }
-    Get-ChildItem $appDir -Recurse -Include *.pdb,*.xml -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $appDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.pdb', '.xml' } | Remove-Item -Force -ErrorAction SilentlyContinue
 
     $outLauncher = Join-Path $targetRoot "EdgeStudio.exe"
     Write-Host "[3/4] Compiling root launcher $outLauncher..."
@@ -87,7 +87,7 @@ try {
     Write-Host "Build complete: $outLauncher"
 }
 finally {
-    if (Test-Path $tmpAsmInfo) {
-        Remove-Item $tmpAsmInfo -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $tmpAsmInfo) {
+        Remove-Item -LiteralPath $tmpAsmInfo -Force -ErrorAction SilentlyContinue
     }
 }

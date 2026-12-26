@@ -39,15 +39,17 @@ public sealed partial class RuleEditDialog : ContentDialog
             ThemeManager.ApplyToDialog(this, App.Current.Config.Personalization);
 
         string displayTitle = string.IsNullOrWhiteSpace(rule.DisplayName) ? rule.ProcessName : rule.DisplayName;
-        TxtTitle.Text = $"软件配置 — {displayTitle}";
-        TxtSubtitle.Text = $"{rule.ProcessName}.exe · 独立贴边规则与书签外观";
+        TxtTitle.Text = LocalizationService.Tr($"软件配置 — {displayTitle}", $"App Rule — {displayTitle}");
+        TxtSubtitle.Text = LocalizationService.Tr(
+            $"{rule.ProcessName}.exe · 独立贴边规则与书签外观",
+            $"{rule.ProcessName}.exe · Dock edge, window filters & bookmark style");
         BtnDeleteRule.Visibility = isExistingRule ? Visibility.Visible : Visibility.Collapsed;
         InteractionMotionHelper.AttachTactilePressFeedback(BtnDeleteRule, hoverScale: 1.0f, pressScale: 0.96f);
 
         _tabBar = new SegmentedControlHost(
             [
-                new SegmentedOption("常规与贴边"),
-                new SegmentedOption("书签外观")
+                new SegmentedOption(LocalizationService.Tr("常规与贴边", "General & Edge")),
+                new SegmentedOption(LocalizationService.Tr("书签外观", "Bookmark Style"))
             ],
             initialIndex: 0,
             compact: true,
@@ -82,8 +84,21 @@ public sealed partial class RuleEditDialog : ContentDialog
         TglAutoRedock.IsOn = rule.AutoRedock;
         TglHideTaskbar.IsOn = rule.HideFromTaskbar;
         TglHideTrayIcon.IsOn = isTrayIconHidden;
-        _initialSavedWidth = Math.Clamp(rule.SavedWidth, 0, 3840);
-        _initialSavedHeight = Math.Clamp(rule.SavedHeight, 0, 2160);
+
+        int effW = rule.SavedWidth;
+        int effH = rule.SavedHeight;
+        if ((effW <= 0 || effH <= 0) && rule.EnableMultiFormMemory && rule.FormProfiles != null)
+        {
+            var profile = rule.GetPrimaryResizableProfile() ??
+                          rule.FormProfiles.FirstOrDefault(p => p != null && p.HasValidSize());
+            if (profile != null)
+            {
+                effW = profile.Width;
+                effH = profile.Height;
+            }
+        }
+        _initialSavedWidth = Math.Clamp(effW, 0, 3840);
+        _initialSavedHeight = Math.Clamp(effH, 0, 2160);
         TglRememberSize.IsOn = rule.RememberSize;
         TglMultiFormMemory.IsOn = rule.EnableMultiFormMemory;
         TglKeepAliveHide.IsOn = rule.KeepAliveHideForHotkeys;
@@ -149,7 +164,9 @@ public sealed partial class RuleEditDialog : ContentDialog
         if (TxtSavedSizeSub == null || NumSavedW == null || NumSavedH == null) return;
         int w = double.IsNaN(NumSavedW.Value) ? 0 : Math.Max(0, (int)Math.Round(NumSavedW.Value));
         int h = double.IsNaN(NumSavedH.Value) ? 0 : Math.Max(0, (int)Math.Round(NumSavedH.Value));
-        TxtSavedSizeSub.Text = (w > 0 && h > 0) ? $"已记忆 {w}×{h}px" : "自动记录贴边尺寸";
+        TxtSavedSizeSub.Text = (w > 0 && h > 0)
+            ? LocalizationService.Tr($"已记忆 {w}×{h}px", $"Saved {w}×{h}px")
+            : LocalizationService.Tr("自动记录贴边尺寸", "Auto-record docked size");
     }
 
     private void OnRememberSizeToggled(object sender, RoutedEventArgs e)
@@ -169,34 +186,36 @@ public sealed partial class RuleEditDialog : ContentDialog
 
         if (!TglRememberSize.IsOn)
         {
-            TxtMultiFormSub.Text = "需先开启「记忆贴边窗口大小」";
+            TxtMultiFormSub.Text = LocalizationService.Tr("需先开启「记忆贴边窗口大小」", "Enable 'Remember Docked Size' first");
             return;
         }
 
         if (!TglMultiFormMemory.IsOn)
         {
-            TxtMultiFormSub.Text = "已关闭，所有窗口形态共用单一尺寸";
+            TxtMultiFormSub.Text = LocalizationService.Tr("已关闭，所有窗口形态共用单一尺寸", "Off · Single shared size for all windows");
             return;
         }
 
         if (_clearFormProfilesRequested)
         {
-            TxtMultiFormSub.Text = "已清零，将在下次贴边时自动识别不同窗口形态";
+            TxtMultiFormSub.Text = LocalizationService.Tr("已清零，将在下次贴边时自动识别不同窗口形态", "Cleared · Will re-learn window forms on next dock");
             return;
         }
 
         var profiles = _target.FormProfiles?.Where(p => p != null && p.HasValidSize()).ToList() ?? [];
         if (profiles.Count == 0)
         {
-            TxtMultiFormSub.Text = "将在下次贴边时自动区分固定登录框与可拉伸主窗口";
+            TxtMultiFormSub.Text = LocalizationService.Tr("将在下次贴边时自动区分固定登录框与可拉伸主窗口", "Automatically separates fixed login dialogs from resizable main windows");
             return;
         }
 
         var summaryParts = profiles
             .Take(3)
-            .Select(p => $"{(p.IsResizable ? "可拉伸" : "固定")} {p.Width}×{p.Height}");
-        string extra = profiles.Count > 3 ? $" 等 {profiles.Count} 项" : "";
-        TxtMultiFormSub.Text = $"已记忆 {profiles.Count} 种形态：{string.Join(" / ", summaryParts)}{extra}";
+            .Select(p => $"{(p.IsResizable ? LocalizationService.Tr("可拉伸", "Resizable") : LocalizationService.Tr("固定", "Fixed"))} {p.Width}×{p.Height}");
+        string extra = profiles.Count > 3 ? LocalizationService.Tr($" 等 {profiles.Count} 项", $" +{profiles.Count - 3}") : "";
+        TxtMultiFormSub.Text = LocalizationService.Tr(
+            $"已记忆 {profiles.Count} 种形态：{string.Join(" / ", summaryParts)}{extra}",
+            $"Saved {profiles.Count} form(s): {string.Join(" / ", summaryParts)}{extra}");
     }
 
     private void OnClearSizeClick(object sender, RoutedEventArgs e)
@@ -244,7 +263,7 @@ public sealed partial class RuleEditDialog : ContentDialog
             _tabBar.SetSelectedIndex(0, silent: true);
             TabGeneral.Visibility = Visibility.Visible;
             TabBookmarkScroll.Visibility = Visibility.Collapsed;
-            TxtError.Text = "进程名不能为空。";
+            TxtError.Text = LocalizationService.Tr("进程名不能为空。", "Process name cannot be empty.");
             TxtError.Visibility = Visibility.Visible;
             args.Cancel = true;
             return;
@@ -276,6 +295,13 @@ public sealed partial class RuleEditDialog : ContentDialog
 
         int newSavedW = double.IsNaN(NumSavedW.Value) ? 0 : Math.Max(0, (int)Math.Round(NumSavedW.Value));
         int newSavedH = double.IsNaN(NumSavedH.Value) ? 0 : Math.Max(0, (int)Math.Round(NumSavedH.Value));
+        bool manuallyClearedToZero = (newSavedW <= 0 || newSavedH <= 0) && (_initialSavedWidth > 0 || _initialSavedHeight > 0);
+        if (_clearFormProfilesRequested || manuallyClearedToZero)
+        {
+            _target.FormProfiles.Clear();
+            newSavedW = 0;
+            newSavedH = 0;
+        }
         _target.SavedWidth = newSavedW;
         _target.SavedHeight = newSavedH;
 

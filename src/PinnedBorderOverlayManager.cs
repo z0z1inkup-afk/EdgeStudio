@@ -40,6 +40,14 @@ public sealed class PinnedBorderOverlayManager : IDisposable
     [DllImport("gdi32.dll")]
     private static extern bool DeleteObject(IntPtr ho);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetTopWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    private const uint GW_HWNDNEXT = 2;
+
     private sealed class OverlayEntry
     {
         public IntPtr OverlayHwnd;
@@ -118,6 +126,7 @@ public sealed class PinnedBorderOverlayManager : IDisposable
 
         string styleKey = $"{settings.ColorHex}|{settings.Thickness}|{settings.CornerRadius}|{settings.OpacityPercent}";
         int outerPad = Math.Max(1, settings.Thickness / 2 + 1);
+        var visibleTargets = new List<IntPtr>(pinnedTargets.Count);
 
         foreach (IntPtr target in pinnedTargets)
         {
@@ -215,6 +224,44 @@ public sealed class PinnedBorderOverlayManager : IDisposable
             {
                 _fadeTimer.Start();
             }
+
+            visibleTargets.Add(target);
+        }
+
+        if (visibleTargets.Count >= 2)
+        {
+            AlignOverlaysWithTargetZOrder(visibleTargets);
+        }
+    }
+
+    private void AlignOverlaysWithTargetZOrder(List<IntPtr> visibleTargets)
+    {
+        var remaining = new HashSet<IntPtr>(visibleTargets);
+        var zOrderedTargets = new List<IntPtr>(visibleTargets.Count);
+
+        IntPtr cur = GetTopWindow(IntPtr.Zero);
+        int guard = 0;
+        while (cur != IntPtr.Zero && remaining.Count > 0 && guard++ < 1024)
+        {
+            if (remaining.Remove(cur))
+            {
+                zOrderedTargets.Add(cur);
+            }
+            cur = GetWindow(cur, GW_HWNDNEXT);
+        }
+
+        if (zOrderedTargets.Count < 2)
+            return;
+
+        uint zFlags = NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING;
+        for (int i = 0; i < zOrderedTargets.Count; i++)
+        {
+            IntPtr target = zOrderedTargets[i];
+            if (!_overlays.TryGetValue(target, out var entry) || !entry.IsShown || entry.OverlayHwnd == IntPtr.Zero)
+                continue;
+
+            IntPtr insertAfter = i == 0 ? NativeMethods.HWND_TOPMOST : zOrderedTargets[i - 1];
+            NativeMethods.SetWindowPos(entry.OverlayHwnd, insertAfter, 0, 0, 0, 0, zFlags);
         }
     }
 

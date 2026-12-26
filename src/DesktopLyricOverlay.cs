@@ -7,6 +7,7 @@ namespace SteamEdgeHide;
 public enum DesktopLyricMenuAction
 {
     LockLyrics,
+    ToggleLockLyrics,
     OffsetEarlierHalfSec,
     OffsetLaterHalfSec,
     OffsetReset,
@@ -255,6 +256,7 @@ public sealed class DesktopLyricOverlay : IDisposable
                     ReleaseCapture();
                     _savedX = _currentX;
                     _savedY = _currentY;
+                    SyncVisibilityAndRender();
                     PositionCommitted?.Invoke(_currentX, _currentY);
                     return IntPtr.Zero;
                 }
@@ -263,7 +265,8 @@ public sealed class DesktopLyricOverlay : IDisposable
             case NativeMethods.WM_RBUTTONUP:
                 if (!_locked)
                 {
-                    ShowNativeContextMenu(hWnd);
+                    NativeMethods.GetCursorPos(out var pt);
+                    ShowNativeContextMenuAt(hWnd, pt.X, pt.Y);
                     return IntPtr.Zero;
                 }
                 break;
@@ -279,31 +282,41 @@ public sealed class DesktopLyricOverlay : IDisposable
         return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
-    private void ShowNativeContextMenu(IntPtr hWnd)
+    public void ShowQuickContextMenuAt(int screenX, int screenY)
+    {
+        if (_disposed) return;
+        EnsureWindowCreated();
+        if (_hwnd == IntPtr.Zero) return;
+        ShowNativeContextMenuAt(_hwnd, screenX, screenY);
+    }
+
+    private void ShowNativeContextMenuAt(IntPtr hWnd, int screenX, int screenY)
     {
         IntPtr hMenu = CreatePopupMenu();
         if (hMenu == IntPtr.Zero) return;
         try
         {
             string offsetTag = _offsetSeconds >= 0 ? $"+{_offsetSeconds:0.0}s" : $"{_offsetSeconds:0.0}s";
-            AppendMenuW(hMenu, MF_STRING, (UIntPtr)1, LocalizationService.Tr("锁定桌面歌词（恢复鼠标穿透）", "Lock Lyrics (Click-Through)"));
+            string lockText = _locked
+                ? LocalizationService.Tr("解锁桌面歌词（允许鼠标拖拽微调）", "Unlock Desktop Lyrics (Allow Drag)")
+                : LocalizationService.Tr("锁定桌面歌词（恢复鼠标穿透）", "Lock Lyrics (Click-Through)");
+            AppendMenuW(hMenu, MF_STRING, (UIntPtr)1, lockText);
             AppendMenuW(hMenu, MF_SEPARATOR, UIntPtr.Zero, null);
             AppendMenuW(hMenu, MF_STRING | (_showTranslation ? MF_CHECKED : 0), (UIntPtr)2, LocalizationService.Tr("显示双语翻译歌词", "Show Bilingual Translation"));
             AppendMenuW(hMenu, MF_STRING, (UIntPtr)3, LocalizationService.Tr("切换下一候选匹配歌词", "Switch Next Matched Lyric Source"));
             AppendMenuW(hMenu, MF_STRING, (UIntPtr)4, LocalizationService.Tr("加载本地 .lrc 歌词文件...", "Bind Local .lrc File..."));
             AppendMenuW(hMenu, MF_SEPARATOR, UIntPtr.Zero, null);
-            AppendMenuW(hMenu, MF_STRING, (UIntPtr)5, LocalizationService.Tr("歌词提前 0.5 秒", "Lyric Offset -0.5s (Earlier)"));
-            AppendMenuW(hMenu, MF_STRING, (UIntPtr)6, LocalizationService.Tr("歌词延后 0.5 秒", "Lyric Offset +0.5s (Later)"));
+            AppendMenuW(hMenu, MF_STRING, (UIntPtr)5, LocalizationService.Tr("歌词提前 0.5 秒 (+0.5s)", "Lyric Offset +0.5s (Earlier)"));
+            AppendMenuW(hMenu, MF_STRING, (UIntPtr)6, LocalizationService.Tr("歌词延后 0.5 秒 (-0.5s)", "Lyric Offset -0.5s (Later)"));
             AppendMenuW(hMenu, MF_STRING, (UIntPtr)7, LocalizationService.Tr($"重置时间轴偏移 (当前 {offsetTag})", $"Reset Offset (Current {offsetTag})"));
             AppendMenuW(hMenu, MF_SEPARATOR, UIntPtr.Zero, null);
             AppendMenuW(hMenu, MF_STRING, (UIntPtr)8, LocalizationService.Tr("关闭桌面歌词", "Hide Desktop Lyrics"));
 
-            NativeMethods.GetCursorPos(out var pt);
             NativeMethods.SetForegroundWindow(hWnd);
-            int cmd = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.X, pt.Y, hWnd, IntPtr.Zero);
+            int cmd = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenX, screenY, hWnd, IntPtr.Zero);
             DesktopLyricMenuAction? act = cmd switch
             {
-                1 => DesktopLyricMenuAction.LockLyrics,
+                1 => DesktopLyricMenuAction.ToggleLockLyrics,
                 2 => DesktopLyricMenuAction.ToggleTranslation,
                 3 => DesktopLyricMenuAction.CycleNextCandidate,
                 4 => DesktopLyricMenuAction.BindLocalLrcFile,
@@ -396,8 +409,9 @@ public sealed class DesktopLyricOverlay : IDisposable
             ? (_fontSizeDip * 2.38 + 20)
             : (_fontSizeDip * 1.65 + 18);
 
-        int targetW = Math.Clamp((int)Math.Round(Math.Min(_maxWidthDip * scale, workArea.Width - 28 * scale)), 260, 1800);
-        int targetH = Math.Clamp((int)Math.Round(baseHeightDip * scale), 42, 220);
+        int targetW = Math.Clamp((int)Math.Round(Math.Min(_maxWidthDip * scale, workArea.Width - 28 * scale)), 260, 2400);
+        int maxH = Math.Max(220, (int)Math.Round(260 * scale));
+        int targetH = Math.Clamp((int)Math.Round(baseHeightDip * scale), 42, maxH);
 
         if (!_isDragging)
         {
@@ -840,7 +854,8 @@ public sealed class DesktopLyricOverlay : IDisposable
                 double scrollT = Math.Clamp((lineProgress - 0.14) / 0.72, 0.0, 1.0);
                 float scrollOffset = (float)(overflow * scrollT);
                 drawRect = new BookmarkGdiPlus.RectF { X = padX - scrollOffset, Y = rowY, Width = measuredW + 40f * scale, Height = rowH };
-                GdipSetClipRect(g, padX, rowY, availW, rowH, 0);
+                float clipPad = MathF.Ceiling(3.5f * scale * _strokeScale);
+                GdipSetClipRect(g, Math.Max(0f, padX - clipPad), rowY - clipPad, availW + clipPad * 2f, rowH + clipPad * 2f, 0);
             }
 
             var shadowRect = drawRect with { Y = drawRect.Y + 1.6f * scale };

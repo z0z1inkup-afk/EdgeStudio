@@ -58,6 +58,9 @@ public static class PerAppVolumeService
     private delegate int GetSessionDelegate(IntPtr pThis, int index, out IntPtr ppSession);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetStateDelegate(IntPtr pThis, out int state);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int GetProcessIdDelegate(IntPtr pThis, out uint pid);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -134,7 +137,7 @@ public static class PerAppVolumeService
         IntPtr device = IntPtr.Zero;
         IntPtr sessionMgr2 = IntPtr.Zero;
         IntPtr sessionEnum = IntPtr.Zero;
-        var matchedVolumes = new List<IntPtr>();
+        var matchedVolumes = new List<(IntPtr Ptr, bool IsActive)>();
 
         try
         {
@@ -169,6 +172,10 @@ public static class PerAppVolumeService
                     if (getSession(sessionEnum, i, out ctrl) != 0 || ctrl == IntPtr.Zero)
                         continue;
 
+                    int sessionState = 0;
+                    var getState = GetVTableDelegate<GetStateDelegate>(ctrl, 3);
+                    _ = getState(ctrl, out sessionState);
+
                     var qi = GetVTableDelegate<QueryInterfaceDelegate>(ctrl, 0);
                     if (qi(ctrl, ref IidIAudioSessionControl2, out ctrl2) != 0 || ctrl2 == IntPtr.Zero)
                         continue;
@@ -179,7 +186,8 @@ public static class PerAppVolumeService
 
                     if (qi(ctrl, ref IidISimpleAudioVolume, out simpleVol) == 0 && simpleVol != IntPtr.Zero)
                     {
-                        matchedVolumes.Add(simpleVol);
+                        // AudioSessionStateActive == 1：优先以正在发声的活跃会话作为滚轮增减基准
+                        matchedVolumes.Add((simpleVol, sessionState == 1));
                         simpleVol = IntPtr.Zero;
                     }
                 }
@@ -194,7 +202,9 @@ public static class PerAppVolumeService
             if (matchedVolumes.Count == 0)
                 return false;
 
-            IntPtr primaryVol = matchedVolumes[0];
+            IntPtr primaryVol = matchedVolumes.FirstOrDefault(v => v.IsActive).Ptr;
+            if (primaryVol == IntPtr.Zero)
+                primaryVol = matchedVolumes[0].Ptr;
             var getMaster = GetVTableDelegate<GetMasterVolumeDelegate>(primaryVol, 4);
             if (getMaster(primaryVol, out float currentLevel) != 0)
                 return false;
@@ -211,7 +221,7 @@ public static class PerAppVolumeService
             }
 
             Guid emptyCtx = Guid.Empty;
-            foreach (IntPtr volPtr in matchedVolumes)
+            foreach (var (volPtr, _) in matchedVolumes)
             {
                 try
                 {
@@ -238,7 +248,7 @@ public static class PerAppVolumeService
         {
             for (int i = 0; i < matchedVolumes.Count; i++)
             {
-                IntPtr p = matchedVolumes[i];
+                IntPtr p = matchedVolumes[i].Ptr;
                 SafeRelease(ref p);
             }
             matchedVolumes.Clear();

@@ -186,6 +186,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
     public event Action<string>? NextClicked;
     public event Action? ToggleDesktopLyricsClicked;
     public event Action? ToggleDesktopLyricsLockClicked;
+    public event Action<int, int>? OpenDesktopLyricMenuRequested;
     public event Action<float>? VolumeWheelScrolled;
 
     public MediaMiniPlayerOverlay(DispatcherQueue dispatcher)
@@ -296,12 +297,21 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
             }
 
             case NativeMethods.WM_RBUTTONUP:
+            case NativeMethods.WM_MBUTTONUP:
             {
                 int lx = (short)(lParam.ToInt64() & 0xFFFF);
                 int ly = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
                 if (HitTestButton(lx, ly) == BtnLyric)
                 {
-                    ToggleDesktopLyricsLockClicked?.Invoke();
+                    if (OpenDesktopLyricMenuRequested != null)
+                    {
+                        NativeMethods.GetCursorPos(out var pt);
+                        OpenDesktopLyricMenuRequested.Invoke(pt.X, pt.Y);
+                    }
+                    else
+                    {
+                        ToggleDesktopLyricsLockClicked?.Invoke();
+                    }
                 }
                 return IntPtr.Zero;
             }
@@ -1144,7 +1154,9 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
 
     private void DrawTrackInfo(IntPtr g, float x, float cy, float w, float ch, byte accentR, byte accentG, byte accentB, float s)
     {
-        string title = _snapshot != null && !string.IsNullOrWhiteSpace(_snapshot.Title) ? _snapshot.Title : "暂无活跃媒体";
+        string title = _snapshot != null && !string.IsNullOrWhiteSpace(_snapshot.Title)
+            ? _snapshot.Title
+            : LocalizationService.Tr("暂无活跃媒体", "No Active Media");
         string artist = _snapshot?.Artist ?? "";
 
         uint primaryText = _isDarkTheme ? BookmarkGdiPlus.ToArgb(255, 244, 246, 248) : BookmarkGdiPlus.ToArgb(255, 24, 28, 34);
@@ -1207,7 +1219,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
             BookmarkGdiPlus.GdipDeletePath(spPath);
         }
 
-        string pctText = _volumeHudMuted ? "静音" : $"{_volumeHudPercent}%";
+        string pctText = _volumeHudMuted ? LocalizationService.Tr("静音", "Mute") : $"{_volumeHudPercent}%";
         float pctW = 34f * s;
         float barX = x + 12f * s;
         float barW = Math.Max(20f, w - 12f * s - pctW - 4f * s);
@@ -1312,7 +1324,9 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
         DrawSmallCircleBtnBg(g, nextX, nextY, smallSize, BtnNext, hoverCircle, pressCircle);
         DrawNextGlyph(g, nextX + smallSize * 0.5f, nextY + smallSize * 0.5f, s, iconNorm);
 
-        // 「词」微徽章
+        // 「词 / LRC」微徽章（左键开关桌面歌词，右键/中键直呼双语/偏移/锁定菜单）
+        string lyricBadgeLabel = LocalizationService.Tr("词", "LRC");
+        float lyricBadgeFont = LocalizationService.IsEnglish ? 8.8f * s : 11f * s;
         float lyricHoverP = _btnHoverProgress[BtnLyric];
         IntPtr lyrPath = CreateRoundedRectPath(lyricX, lyricY, lyricW, lyricH, 6f * s);
         if (lyrPath != IntPtr.Zero)
@@ -1327,7 +1341,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
                     BookmarkGdiPlus.GdipDeleteBrush(lBrush);
                 }
                 var (tr, tg, tb) = AppIconColorExtractor.ResolveReadableTextColor(accentR, accentG, accentB);
-                DrawCrispSingleLineText(g, "词", lyricX, lyricY, lyricW, lyricH, 11f * s, BookmarkGdiPlus.ToArgb(255, tr, tg, tb), centerAlign: true, bold: true);
+                DrawCrispSingleLineText(g, lyricBadgeLabel, lyricX, lyricY, lyricW, lyricH, lyricBadgeFont, BookmarkGdiPlus.ToArgb(255, tr, tg, tb), centerAlign: true, bold: true);
             }
             else
             {
@@ -1348,7 +1362,7 @@ internal sealed class MediaMiniPlayerOverlay : IDisposable
                     BookmarkGdiPlus.GdipDrawPath(g, lPen, lyrPath);
                     BookmarkGdiPlus.GdipDeletePen(lPen);
                 }
-                DrawCrispSingleLineText(g, "词", lyricX, lyricY, lyricW, lyricH, 11f * s, iconNorm, centerAlign: true, bold: true);
+                DrawCrispSingleLineText(g, lyricBadgeLabel, lyricX, lyricY, lyricW, lyricH, lyricBadgeFont, iconNorm, centerAlign: true, bold: true);
             }
             BookmarkGdiPlus.GdipDeletePath(lyrPath);
         }

@@ -223,6 +223,30 @@ public static class ThemeManager
         ApplyTo((k, c) => SetThemeDictionaryBrushColor(res, "Light", k, c));
     }
 
+    private static void SyncTextControlThemeBrushes(ResourceDictionary res, bool dark, Color accent)
+    {
+        var borderCol = dark ? Color.FromArgb(255, 52, 60, 55) : Color.FromArgb(255, 208, 216, 226);
+        var hoverBorderCol = dark ? Color.FromArgb(255, 72, 83, 76) : Color.FromArgb(255, 184, 198, 214);
+        var bgCol = dark ? Color.FromArgb(255, 23, 28, 25) : Color.FromArgb(255, 255, 255, 255);
+        var bgHoverCol = dark ? Color.FromArgb(255, 27, 32, 29) : Color.FromArgb(255, 249, 250, 252);
+
+        void ApplyTo(Action<string, Color> setter)
+        {
+            setter("TextControlBorderBrush", borderCol);
+            setter("TextControlBorderBrushPointerOver", hoverBorderCol);
+            setter("TextControlBorderBrushFocused", accent);
+            setter("TextControlElevationBorderBrush", borderCol);
+            setter("TextControlElevationBorderFocusedBrush", accent);
+            setter("TextControlBackground", bgCol);
+            setter("TextControlBackgroundPointerOver", bgHoverCol);
+            setter("TextControlBackgroundFocused", bgHoverCol);
+        }
+
+        ApplyTo((k, c) => SetResourceBrushColor(res, k, c));
+        ApplyTo((k, c) => SetThemeDictionaryBrushColor(res, "Default", k, c));
+        ApplyTo((k, c) => SetThemeDictionaryBrushColor(res, "Light", k, c));
+    }
+
     public static void ApplyApplicationTheme(PersonalizationSettings p)
     {
         var res = Application.Current?.Resources;
@@ -446,8 +470,9 @@ public static class ThemeManager
         SetResourceBrushColor(res, "ToggleSwitchStrokeOnPointerOver", hoverAccent);
         SetResourceBrushColor(res, "ToggleSwitchStrokeOnPressed", pressAccent);
 
-        // 同步 WinUI 3 内置 AccentButton* 主题键（根字典 + Default/Light ThemeDictionaries），彻底根治弹窗主按钮浅蓝直角回退
+        // 同步 WinUI 3 内置 AccentButton* 与 TextControl* 主题键（根字典 + Default/Light ThemeDictionaries）
         SyncAccentButtonThemeBrushes(res, accent, hoverAccent, pressAccent, onAccent);
+        SyncTextControlThemeBrushes(res, dark, accent);
     }
 
     public static void ApplyToWindow(
@@ -567,6 +592,21 @@ public static class ThemeManager
         r["AccentButtonBorderBrushPointerOver"] = hoverBg;
         r["AccentButtonBorderBrushPressed"] = pressBg;
         r["AccentButtonBorderBrushDisabled"] = borderDisabled;
+
+        var hairline = GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
+        var hoverBorder = GetBrush("SubtleHoverBorderBrush", Color.FromArgb(255, 184, 198, 214));
+        var inputBg = GetBrush("HeroCanvasBgBrush", Color.FromArgb(255, 232, 237, 243));
+        var inputHoverBg = GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
+        r["TextControlBorderBrush"] = hairline;
+        r["TextControlBorderBrushPointerOver"] = hoverBorder;
+        r["TextControlBorderBrushFocused"] = accent;
+        r["TextControlElevationBorderBrush"] = hairline;
+        r["TextControlElevationBorderFocusedBrush"] = accent;
+        r["TextControlBackground"] = inputBg;
+        r["TextControlBackgroundPointerOver"] = inputHoverBg;
+        r["TextControlBackgroundFocused"] = inputHoverBg;
+        r["TextControlBorderThemeThickness"] = new Thickness(1);
+        r["TextControlBorderThemeThicknessFocused"] = new Thickness(1);
     }
 
     private static void OnContentDialogLoaded(object sender, RoutedEventArgs e)
@@ -718,7 +758,8 @@ public static class ThemeManager
     }
 
     /// <summary>
-    /// 按可见按钮数量动态分配 CommandSpace 列宽比例，使「保存并应用」保持主视觉宽度，「重置默认」与「取消」匀称协调。
+    /// 按可见按钮数量动态分配 CommandSpace 列宽比例，显式控制真实间隔列并关闭 ColumnSpacing，
+    /// 彻底解决单按钮弹窗因隐藏列间距导致的视觉右偏问题。
     /// </summary>
     private static void ApplyDialogCommandSpaceProportions(
         ContentDialog dlg,
@@ -733,15 +774,32 @@ public static class ThemeManager
         if (colCount <= 0)
             return;
 
-        commandSpace.ColumnSpacing = 10;
+        // 禁用 Grid 全局 ColumnSpacing，防止已清零宽度的隐藏列仍占据 10px 间距把单按钮推偏
+        commandSpace.ColumnSpacing = 0;
 
         bool hasPrimary = primaryBtn != null && !string.IsNullOrEmpty(dlg.PrimaryButtonText) && primaryBtn.Visibility == Visibility.Visible;
         bool hasSecondary = secondaryBtn != null && !string.IsNullOrEmpty(dlg.SecondaryButtonText) && secondaryBtn.Visibility == Visibility.Visible;
         bool hasClose = closeBtn != null && !string.IsNullOrEmpty(dlg.CloseButtonText) && closeBtn.Visibility == Visibility.Visible;
 
-        // 先把无用列清零，再按实际 Grid.GetColumn 写入比例
         for (int i = 0; i < colCount; i++)
             commandSpace.ColumnDefinitions[i].Width = new GridLength(0);
+
+        void ResetButtonLayout(Button? btn, bool centeredSingle = false)
+        {
+            if (btn == null) return;
+            if (centeredSingle)
+            {
+                btn.HorizontalAlignment = HorizontalAlignment.Center;
+                btn.MinWidth = 180;
+                btn.Width = 220;
+            }
+            else
+            {
+                btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                btn.MinWidth = 0;
+                btn.Width = double.NaN;
+            }
+        }
 
         void SetColWidth(Button? btn, GridLength width)
         {
@@ -751,26 +809,52 @@ public static class ThemeManager
                 commandSpace.ColumnDefinitions[col].Width = width;
         }
 
+        void SetSpacerBetween(Button? leftBtn, Button? rightBtn, double px = 10.0)
+        {
+            if (leftBtn == null || rightBtn == null) return;
+            int leftCol = Grid.GetColumn(leftBtn);
+            int rightCol = Grid.GetColumn(rightBtn);
+            if (rightCol > leftCol + 1)
+            {
+                int spacerCol = leftCol + 1;
+                if (spacerCol >= 0 && spacerCol < colCount)
+                    commandSpace.ColumnDefinitions[spacerCol].Width = new GridLength(px);
+            }
+            else
+            {
+                commandSpace.ColumnSpacing = px;
+            }
+        }
+
+        int visibleCount = (hasPrimary ? 1 : 0) + (hasSecondary ? 1 : 0) + (hasClose ? 1 : 0);
+        ResetButtonLayout(primaryBtn, centeredSingle: visibleCount == 1 && hasPrimary);
+        ResetButtonLayout(secondaryBtn, centeredSingle: visibleCount == 1 && hasSecondary);
+        ResetButtonLayout(closeBtn, centeredSingle: visibleCount == 1 && hasClose);
+
         if (hasPrimary && hasSecondary && hasClose)
         {
-            // 三按钮：主按钮突出，重置默认与取消匀称协调
             SetColWidth(primaryBtn, new GridLength(1.65, GridUnitType.Star));
+            SetSpacerBetween(primaryBtn, secondaryBtn);
             SetColWidth(secondaryBtn, new GridLength(1.05, GridUnitType.Star));
+            SetSpacerBetween(secondaryBtn, closeBtn);
             SetColWidth(closeBtn, new GridLength(0.95, GridUnitType.Star));
         }
         else if (hasPrimary && hasClose)
         {
             SetColWidth(primaryBtn, new GridLength(1.5, GridUnitType.Star));
+            SetSpacerBetween(primaryBtn, closeBtn);
             SetColWidth(closeBtn, new GridLength(1.0, GridUnitType.Star));
         }
         else if (hasPrimary && hasSecondary)
         {
             SetColWidth(primaryBtn, new GridLength(1.5, GridUnitType.Star));
+            SetSpacerBetween(primaryBtn, secondaryBtn);
             SetColWidth(secondaryBtn, new GridLength(1.0, GridUnitType.Star));
         }
         else if (hasSecondary && hasClose)
         {
             SetColWidth(secondaryBtn, new GridLength(1.0, GridUnitType.Star));
+            SetSpacerBetween(secondaryBtn, closeBtn);
             SetColWidth(closeBtn, new GridLength(1.0, GridUnitType.Star));
         }
         else if (hasPrimary)

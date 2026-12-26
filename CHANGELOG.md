@@ -4,6 +4,50 @@
 
 ---
 
+## [v3.9.0] - 2026-12-27
+
+### 🔗 五大跨模块功能深度联动（Cross-Feature Synergies）
+- **联动一：消息灵动岛 ↔ 边缘书签未读数字角标 & 速回暂驻**（`src/EdgeHideController.cs`、`src/EdgeBookmarkManager.cs`、`src/BookmarkRenderers.cs`、`src/App.xaml.cs`）：全 8 类 IM 新消息实时在对应贴边软件的 MiniDock 槽位 / 极简光丝书签上点亮珊瑚红未读数字角标（`1`..`99+`），悬停气泡即时预览最新消息摘要（隐私脱敏模式下自动脱敏）；点击通知卡片唤出窗口后进入 `ActiveLocked` 快速回复暂驻态并自动清零角标，切回原工作窗口即自动滑回边缘；书签右键菜单新增「清除未读提醒角标」与「打开最近通知记录...」。
+- **联动二：全屏免打扰 ↔ 退场智能汇总灵动岛**（`src/NotificationToastOverlay.cs`、`src/PreferenceDialogs.cs`、`src/App.xaml.cs`）：全屏游戏/观影抑制弹窗期间静默统计错过的消息总数与发送方摘要，退出全屏瞬间自动推送一张聚合汇总卡片，点击即可一键打开「最近消息通知记录」抽屉回看并直达会话。
+- **联动三：媒体播放 & 双语桌面歌词 ↔ 边缘书签律动 & 迷你播放器快捷控词**（`src/MediaControlService.cs`、`src/MediaMiniPlayerOverlay.cs`、`src/DesktopLyricOverlay.cs`、`src/BookmarkRenderers.cs`）：正在播放音频的贴边软件书签自动渲染翡翠绿三柱迷你均衡器指示标；即使桌面歌词处于锁定鼠标穿透态，在悬停迷你播放器的「词 / LRC」徽章上点击右键或中键即可直接呼出完整桌面歌词快捷菜单（双语开关、`±0.5s` 轴偏移、切词源、绑定本地 `.lrc`、一键解锁/锁定）。
+- **联动四：二级托盘收纳仓 ↔ 边缘自动贴边一键互转**（`src/TrayIconActionService.cs`、`src/App.xaml.cs`）：在二级托盘面板或右键微舱的任意应用图标上中键 / `Shift+右键`，可直接一键将其「加入边缘贴边隐藏」或「移出边缘贴边隐藏」，打通托盘深度收纳与边缘抽屉。
+- **联动五：全栈场景预设 2.0（规则级精度 + 全局环境同步 + 一键模板）**（`src/AppConfig.cs`、`src/MainWindow.xaml.cs`）：预设升级为 `EnabledRuleIds` 规则级快照（彻底解决同进程多窗口规则互相覆盖），支持可选联动「消息灵动岛开关、投屏隐私脱敏、桌面歌词、托盘深度隐藏、全屏免打扰」，内置「高效办公」「投屏演示 (隐私脱敏)」「沉浸游戏」三大一键模板，并支持状态变更脏标记 `*`、行内覆盖更新与重命名。
+
+### 🐛 全方位深度自查 Bug 修复与架构加固
+- **贴边引擎、书签与置顶体验修复**（`src/EdgeHideController.cs`、`src/EdgeBookmarkManager.cs`、`src/HotkeyManager.cs`、`src/PinnedBorderOverlayManager.cs`、`src/WindowPickerOverlay.cs`）：
+  - 修复异构多屏 DPI 下屏外保活隐藏固定推向 `vRight + 400` 触发跨屏 `WM_DPICHANGED` 导致窗口尺寸跳变的问题，改为优先投放到当前显示器非相邻外边界并支持四向新屏接入自愈；
+  - 修复双屏独立拖动 MiniDock 底座互相覆盖偏移百分比的问题（升级为按显示器工作区作用域独立记忆）；
+  - 修复 `IsBookmarkWindow` 误将 `_contextMenuHwnd == IntPtr.Zero` 识别为书签窗、点击外部窗口不自动收起自定义 GDI+ 书签右键菜单、鼠标侧键（XButton）移出书签后松开导致窗口卡在 `Peeking` 态的问题；
+  - 修复按住槽位修饰键连续切换数字键时上一槽位未释放、槽位热键与全局热键跨组冲突漏检的问题；
+  - 修复十字准星取窗器快速连点泄漏覆盖窗、顶部提示横幅遮挡屏幕上方目标窗口、选中瞬间鼠标释放穿透点击主界面以及管理员窗口缺少提权高亮预警的问题；
+  - 修复多置顶窗口重叠时高亮描边覆盖层 Z-Order 穿透上层窗口，以及句柄快速复用时的 PID 归属校验问题。
+- **Win11 托盘深度隐藏与跨设备便携隐私安全加固**（`src/Win11TrayEnumerator.cs`、`src/SystemTrayManager.cs`、`src/AppConfig.cs`、`src/TrayPrivacyDialogs.cs`）：
+  - 修复 Win11 `NIF_GUID` 托盘图标因优先绑定主界面句柄导致用户关闭主窗退入后台后图标脱管、无法还原的顽疾；
+  - 将 `SystemTrayManager.Reconcile()` 与托盘枚举彻底卸载出 WinUI 3 STA UI 线程，消除切换规则时的跨进程 `IUIAutomation` 卡顿；修复 `explorer.exe` 重启后临时放出标记残留导致不再自动重隐的问题；
+  - 托盘隐私保护升级为 `v2:` 密码派生 `PBKDF2-SHA256 + AES-GCM` 认证加密（支持 U 盘真便携跨电脑漫游解锁，封堵手动篡改 `config.json` `"ProtectMode": "None"` 绕过密码锁的漏洞，且跨机无法解密旧版 DPAPI 时保留原始密文防覆写丢失）；
+  - 修复忘记密码重置后仍继续弹出空二级托盘、取消托盘管理弹窗时气泡点选与「全部还原」修改提前落盘的问题。
+- **消息灵动岛、双语歌词与音频控制修复**（`src/NotificationToastOverlay.cs`、`src/MessageNotificationWatcher.cs`、`src/LyricProviderService.cs`、`src/DesktopLyricOverlay.cs`、`src/MediaControlService.cs`、`src/PerAppVolumeService.cs`）：
+  - 修复悬停消息卡片时点击或点 `×` 关闭卡片后动画计时器停摆、导致剩余通知卡片永久冻死在屏幕上的严重 Bug；补齐全 8 类 IM 品牌渐变图标色与显示器分辨率/DPI 热切换重排；
+  - 收紧窗口标题角标正则（首尾锚定 1~3 位数字，防止飞书/Discord 文档标题中的 `(2026)` 年份误触发 2026 条未读通知），消除纯数字聊天消息（如 `"1"` / `"666"`）误报未读，优化多会话未读累加与点击通知定位左侧会话列表的精准度；
+  - 修复本地双语 `.lrc` 因非稳定排序导致原文与译文上下颠倒、UTF-16 BOM 歌词乱码、切词源并发竞态清空 `_inFlightQueryKey`、4K 高分屏大字号双语歌词高度裁切及长句滚动左侧描边被削平的问题；
+  - 修复同浏览器多标签页 SMTC 会话互相覆盖，以及多音频流进程滚轮调音优先选取活跃发声流（`AudioSessionStateActive`）作为基准。
+- **自启动、在线更新、多实例隔离与全界面实时双语完善**（`src/App.xaml.cs`、`src/MainWindow.xaml.cs`、`src/RuleEditDialog.xaml.cs`、`src/LocalizationService.cs`、`src/UpdateService.cs`、`src/UpdateDialog.cs`、`src/RuntimeStateStore.cs`）：
+  - 加固任务计划高权限自启动（带空格路径引号包裹、移动软件目录后自动校验 `<Command>` 路径、切换回注册表自启若取消 UAC 则中止防双自启）；
+  - 修复盘符根目录（如 `E:\`）在线更新脚本参数引号转义错位及非管理员借 UAC 更新后提权残留问题；修复更新弹窗「跳过此版本」按钮宽度为 `0px` 的主题刷新时序问题；
+  - 修复 `--config` 多实例共用同一 `runtime_state.json` 互相误删崩溃快照、关闭离线规则开关后条目直接从列表消失、浏览添加 `.exe` 缺少完整路径导致无法清理失效规则、三处规则编辑入口权限与密码锁校验不一致，以及切换英文界面时动态状态文本与打开窗口残留中文的问题。
+
+### 🎨 界面视觉对齐、交互统一与全幅对称 HSV 取色器重设计
+- **托盘右键 4 格快捷操作卡片等宽对齐**（`src/TrayFlyoutWindow.xaml`）：统一四枚快捷操作按钮的水平拉伸与列宽分配，消除视觉偏窄不齐。
+- **主工作台对称双栏与输入框去白线**（`src/MainWindow.xaml`、`src/App.xaml`、`src/ThemeManager.cs`）：左右双栏采用外悬式滚动条对齐边距，筛选栏高度统一，顶部副标题精简为「打开右侧开关自动贴边」，并全局消除 WinUI 3 `TextBox` 亮白底部边框线。
+- **单按钮弹窗真正水平居中**（`src/ThemeManager.cs`）：修复 `ApplyDialogCommandSpaceProportions` 仅按真实占位列计算并清空 `ColumnSpacing`，使单按钮（如「知道了」）居中呈现。
+- **边缘书签设置对齐与通俗命名**（`src/PersonalizationDialogs.cs`）：优化右侧滚动条留白、统一形态卡片外沿对齐，并将书签形态名称简化为「**多窗底座** / **彩色细条**」。
+- **桌面双击说明区视觉对齐与通俗重写**（`src/PreferenceDialogs.cs`）：对齐说明卡片边距与文字排版，使用更易理解的日常中文描述。
+- **桌面消息通知区控件统一与阅读呼吸感**（`src/PreferenceDialogs.cs`、`src/UIEffects/SettingsUiKit.cs`）：右侧控件统一为 `268px × 34px` 等宽等高，拉宽卡片项间距与行高，并增强 `SegmentedControlHost` 分段开关选中态对比度。
+- **置顶窗口高亮描边全幅对称 HSV 取色器**（`src/PreferenceDialogs.cs`）：移除原生正方形 `ColorPicker` 及悬浮颜色名提示字，重设计为全幅 2D 饱和度/明度色谱面板 + 全幅 7 段彩虹色相条 + RGB/HEX 底栏，右侧模拟预览下方居中排布 3×2 快捷预设色板，100% DPI 零滚动条呈现。
+- **全新实机截图仓库主页**（`README.md`、`README_EN.md`、`docs/images/`）：全面重构中英文 GitHub 仓库主页，替换并扩展为 `v3.9.0` 隔离演示环境采集的真实高清软件内截图。
+
+---
+
 ## [v3.8.0] - 2026-12-26
 
 ### ✨ 全方位用户体验与核心能力升级（10 项深度反馈落地）

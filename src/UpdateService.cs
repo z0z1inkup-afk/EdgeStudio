@@ -775,15 +775,19 @@ public sealed class UpdateService
         int currentPid = Environment.ProcessId;
         var args = new StringBuilder();
         args.Append("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden ");
-        args.Append($"-File \"{scriptPath}\" ");
+        args.Append($"-File {QuotePowerShellArg(scriptPath)} ");
         args.Append($"-AppPid {currentPid} ");
-        args.Append($"-InstallDir \"{installDir}\" ");
-        args.Append($"-SourceDir \"{staged.SourceRootDir}\" ");
-        args.Append($"-ZipPath \"{staged.ZipPath}\" ");
-        args.Append($"-StageRoot \"{staged.StageRootDir}\" ");
-        args.Append($"-ErrorLogPath \"{LastUpdateErrorLogPath}\"");
+        args.Append($"-InstallDir {QuotePowerShellArg(installDir)} ");
+        args.Append($"-SourceDir {QuotePowerShellArg(staged.SourceRootDir)} ");
+        args.Append($"-ZipPath {QuotePowerShellArg(staged.ZipPath)} ");
+        args.Append($"-StageRoot {QuotePowerShellArg(staged.StageRootDir)} ");
+        args.Append($"-ErrorLogPath {QuotePowerShellArg(LastUpdateErrorLogPath)}");
         if (relaunchSilent)
             args.Append(" -Silent");
+        if (App.IsRunningAsAdministrator)
+            args.Append(" -WasAdmin");
+        if (requiresElevation && !App.IsRunningAsAdministrator)
+            args.Append(" -DeElevateRelaunch");
 
         try
         {
@@ -815,6 +819,46 @@ public sealed class UpdateService
         }
     }
 
+    /// <summary>
+    /// Windows CRT / PowerShell 命令行参数安全双引号转义：防止磁盘根目录（如 E:\）尾随反斜杠将闭合双引号转义吞并。
+    /// </summary>
+    private static string QuotePowerShellArg(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return "\"\"";
+        var sb = new StringBuilder(value.Length + 4);
+        sb.Append('"');
+        int backslashes = 0;
+        foreach (char ch in value)
+        {
+            if (ch == '\\')
+            {
+                backslashes++;
+            }
+            else if (ch == '"')
+            {
+                sb.Append('\\', backslashes * 2 + 1);
+                sb.Append('"');
+                backslashes = 0;
+            }
+            else
+            {
+                if (backslashes > 0)
+                {
+                    sb.Append('\\', backslashes);
+                    backslashes = 0;
+                }
+                sb.Append(ch);
+            }
+        }
+        if (backslashes > 0)
+        {
+            sb.Append('\\', backslashes * 2);
+        }
+        sb.Append('"');
+        return sb.ToString();
+    }
+
     public static void WriteUpdaterPowerShellScript(string scriptPath)
     {
         // Strictly PowerShell 5.1 compatible (no '&&'), saved as UTF-8 with BOM
@@ -826,10 +870,39 @@ param(
     [string]$ZipPath = "",
     [string]$StageRoot = "",
     [string]$ErrorLogPath = "",
-    [switch]$Silent
+    [switch]$Silent,
+    [switch]$WasAdmin,
+    [switch]$DeElevateRelaunch
 )
 
 $ErrorActionPreference = "Stop"
+
+function Invoke-RelaunchEdgeStudio([string]$ExePath, [string]$WorkDir, [bool]$RunSilent, [bool]$PreferDesktopUser) {
+    if (-not (Test-Path -LiteralPath $ExePath)) { return }
+    if ($PreferDesktopUser) {
+        try {
+            $shellApp = New-Object -ComObject Shell.Application
+            $argStr = if ($RunSilent) { "--silent" } else { "" }
+            $shellApp.ShellExecute($ExePath, $argStr, $WorkDir, "open", 1)
+            return
+        }
+        catch {
+            if (-not $RunSilent) {
+                try {
+                    Start-Process -FilePath "explorer.exe" -ArgumentList ('"' + $ExePath + '"')
+                    return
+                }
+                catch {}
+            }
+        }
+    }
+    if ($RunSilent) {
+        Start-Process -FilePath $ExePath -ArgumentList "--silent" -WorkingDirectory $WorkDir
+    }
+    else {
+        Start-Process -FilePath $ExePath -WorkingDirectory $WorkDir
+    }
+}
 
 # 立刻切换工作目录离开安装目录，避免脚本进程自身占用 $InstallDir\app 句柄导致 Move-Item 失败
 try { Set-Location -LiteralPath $env:TEMP } catch {}
@@ -929,12 +1002,7 @@ try {
     if ($ZipPath -and (Test-Path -LiteralPath $ZipPath)) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue }
     if ($ErrorLogPath -and (Test-Path -LiteralPath $ErrorLogPath)) { Remove-Item -LiteralPath $ErrorLogPath -Force -ErrorAction SilentlyContinue }
 
-    if ($Silent) {
-        Start-Process -FilePath $launcher -ArgumentList "--silent" -WorkingDirectory $InstallDir
-    }
-    else {
-        Start-Process -FilePath $launcher -WorkingDirectory $InstallDir
-    }
+    Invoke-RelaunchEdgeStudio -ExePath $launcher -WorkDir $InstallDir -RunSilent ([bool]$Silent) -PreferDesktopUser ([bool]$DeElevateRelaunch -and -not [bool]$WasAdmin)
 }
 catch {
     $errMsg = $_.Exception.Message
@@ -964,7 +1032,7 @@ catch {
     if ($ZipPath -and (Test-Path -LiteralPath $ZipPath)) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue }
 
     if (Test-Path -LiteralPath $launcher) {
-        Start-Process -FilePath $launcher -WorkingDirectory $InstallDir
+        Invoke-RelaunchEdgeStudio -ExePath $launcher -WorkDir $InstallDir -RunSilent ([bool]$Silent) -PreferDesktopUser ([bool]$DeElevateRelaunch -and -not [bool]$WasAdmin)
     }
     exit 1
 }

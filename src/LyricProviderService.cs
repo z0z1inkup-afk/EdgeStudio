@@ -21,6 +21,7 @@ public sealed class LyricProviderService : IDisposable
     private readonly DispatcherQueue _dispatcher;
     private readonly DispatcherQueueTimer _tickTimer;
     private readonly object _cacheGate = new();
+    private static readonly object s_diskCacheGate = new();
     private readonly Dictionary<string, List<LyricLine>> _lruCache = new(StringComparer.Ordinal);
     private readonly LinkedList<string> _lruOrder = new();
     private readonly Dictionary<string, long> _transientFailureCooldownUntil = new(StringComparer.Ordinal);
@@ -32,6 +33,7 @@ public sealed class LyricProviderService : IDisposable
     private List<LyricLine> _currentLines = [];
     private string _activeQueryKey = "";
     private string _inFlightQueryKey = "";
+    private int _fetchGeneration;
     private bool _miniPlayerVisible;
     private bool _desktopLyricsEnabled;
     private double _offsetSeconds;
@@ -235,7 +237,7 @@ public sealed class LyricProviderService : IDisposable
             return;
         }
 
-        if (string.Equals(_inFlightQueryKey, queryKey, StringComparison.Ordinal))
+        if (!bypassCooldown && candidateOffset < 0 && string.Equals(_inFlightQueryKey, queryKey, StringComparison.Ordinal))
             return;
 
         int effectiveCandidateOffset = candidateOffset;
@@ -257,7 +259,8 @@ public sealed class LyricProviderService : IDisposable
         var cts = new CancellationTokenSource();
         _fetchCts = cts;
         _inFlightQueryKey = queryKey;
-        _ = FetchAndApplyAsync(queryKey, snapshot.Title, snapshot.Artist, snapshot.Duration, Math.Max(0, effectiveCandidateOffset), cts.Token);
+        int generation = Interlocked.Increment(ref _fetchGeneration);
+        _ = FetchAndApplyAsync(queryKey, snapshot.Title, snapshot.Artist, snapshot.Duration, Math.Max(0, effectiveCandidateOffset), generation, cts.Token);
     }
 
     private async Task FetchAndApplyAsync(
@@ -266,6 +269,7 @@ public sealed class LyricProviderService : IDisposable
         string artist,
         TimeSpan duration,
         int candidateIndex,
+        int generation,
         CancellationToken ct)
     {
         try
@@ -311,7 +315,8 @@ public sealed class LyricProviderService : IDisposable
         }
         finally
         {
-            if (string.Equals(_inFlightQueryKey, queryKey, StringComparison.Ordinal))
+            if (Volatile.Read(ref _fetchGeneration) == generation &&
+                string.Equals(_inFlightQueryKey, queryKey, StringComparison.Ordinal))
             {
                 _inFlightQueryKey = "";
             }
@@ -550,6 +555,13 @@ public sealed class LyricProviderService : IDisposable
     private static string DecodeSmartText(byte[] bytes)
     {
         if (bytes.Length == 0) return string.Empty;
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+            return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+            return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+
         try
         {
             var utf8Strict = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -574,22 +586,24 @@ public sealed class LyricProviderService : IDisposable
         if (rawPrimary.Count == 0) return [];
 
         var transList = !string.IsNullOrWhiteSpace(transLrc) ? ParseRawTimestampLines(transLrc!) : [];
+        var usedTransIndices = transList.Count > 0 ? new HashSet<int>() : null;
 
-        // 若没有独立 transLrc，自动识别同一本地 .lrc 中相同时间戳紧邻的第二行作为双语翻译
+        // 若没有独立 transLrc，自动识别同一本地 .lrc 中相同或微偏移（<=90ms）时间戳紧邻的第二行作为双语翻译
         var merged = new List<LyricLine>(rawPrimary.Count);
         for (int i = 0; i < rawPrimary.Count; i++)
         {
             var cur = rawPrimary[i];
             string trans = "";
             if (transList.Count == 0 && i + 1 < rawPrimary.Count &&
-                Math.Abs((rawPrimary[i + 1].Timestamp - cur.Timestamp).TotalMilliseconds) <= 40)
+                Math.Abs((rawPrimary[i + 1].Timestamp - cur.Timestamp).TotalMilliseconds) <= 90 &&
+                !string.Equals(rawPrimary[i + 1].Text, cur.Text, StringComparison.OrdinalIgnoreCase))
             {
                 trans = rawPrimary[i + 1].Text;
                 i++; // 合并紧邻同轴译文行
             }
             else if (transList.Count > 0)
             {
-                trans = FindClosestTranslation(transList, cur.Timestamp);
+                trans = FindClosestTranslation(transList, cur.Timestamp, usedTransIndices!);
             }
 
             if (string.Equals(trans, cur.Text, StringComparison.OrdinalIgnoreCase) || trans == "//")
@@ -601,12 +615,17 @@ public sealed class LyricProviderService : IDisposable
         return merged;
     }
 
-    private static string FindClosestTranslation(List<(TimeSpan Timestamp, string Text)> transList, TimeSpan ts)
+    private static string FindClosestTranslation(
+        List<(TimeSpan Timestamp, string Text)> transList,
+        TimeSpan ts,
+        HashSet<int> usedIndices)
     {
         int bestIdx = -1;
         double bestDiffMs = 240.0;
         for (int i = 0; i < transList.Count; i++)
         {
+            if (usedIndices.Contains(i))
+                continue;
             double diff = Math.Abs((transList[i].Timestamp - ts).TotalMilliseconds);
             if (diff <= bestDiffMs)
             {
@@ -614,13 +633,19 @@ public sealed class LyricProviderService : IDisposable
                 bestIdx = i;
             }
         }
-        return bestIdx >= 0 ? transList[bestIdx].Text : "";
+        if (bestIdx >= 0)
+        {
+            usedIndices.Add(bestIdx);
+            return transList[bestIdx].Text;
+        }
+        return "";
     }
 
     private static List<(TimeSpan Timestamp, string Text)> ParseRawTimestampLines(string rawLrc)
     {
-        var result = new List<(TimeSpan Timestamp, string Text)>();
+        var rawItems = new List<(TimeSpan Timestamp, int Order, string Text)>();
         string[] rawLines = rawLrc.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        int orderSeq = 0;
 
         foreach (string raw in rawLines)
         {
@@ -652,11 +677,20 @@ public sealed class LyricProviderService : IDisposable
                 }
 
                 var ts = TimeSpan.FromMinutes(min) + TimeSpan.FromSeconds(sec) + TimeSpan.FromMilliseconds(ms);
-                result.Add((ts, lyricText));
+                rawItems.Add((ts, orderSeq++, lyricText));
             }
         }
 
-        result.Sort((a, b) => a.Timestamp.CompareTo(b.Timestamp));
+        // 严格保持相同时间戳下的原始行先后顺序（原文在前、译文在后），防止非稳定排序打乱双语行
+        rawItems.Sort((a, b) =>
+        {
+            int cmp = a.Timestamp.CompareTo(b.Timestamp);
+            return cmp != 0 ? cmp : a.Order.CompareTo(b.Order);
+        });
+
+        var result = new List<(TimeSpan Timestamp, string Text)>(rawItems.Count);
+        for (int i = 0; i < rawItems.Count; i++)
+            result.Add((rawItems[i].Timestamp, rawItems[i].Text));
         return result;
     }
 
@@ -824,8 +858,13 @@ public sealed class LyricProviderService : IDisposable
         try
         {
             string path = GetDiskCacheFilePath(queryKey);
-            if (!File.Exists(path)) return false;
-            var dtos = JsonSerializer.Deserialize<List<DiskLyricItemDto>>(File.ReadAllText(path));
+            string json;
+            lock (s_diskCacheGate)
+            {
+                if (!File.Exists(path)) return false;
+                json = File.ReadAllText(path);
+            }
+            var dtos = JsonSerializer.Deserialize<List<DiskLyricItemDto>>(json);
             if (dtos == null || dtos.Count == 0) return false;
             lines = dtos.Select(d => new LyricLine(TimeSpan.FromMilliseconds(d.Ms), d.T ?? "", d.Tr ?? "")).ToList();
             return lines.Count > 0;
@@ -843,23 +882,30 @@ public sealed class LyricProviderService : IDisposable
         {
             try
             {
-                Directory.CreateDirectory(DiskCacheDir);
-                string path = GetDiskCacheFilePath(queryKey);
                 var dtos = lines.Select(l => new DiskLyricItemDto
                 {
                     Ms = (long)Math.Round(l.Timestamp.TotalMilliseconds),
                     T = l.Text,
                     Tr = l.Translation
                 }).ToList();
-                File.WriteAllText(path, JsonSerializer.Serialize(dtos));
+                string payload = JsonSerializer.Serialize(dtos);
 
-                // LRU 控制磁盘歌词缓存不超过 200 首
-                var files = new DirectoryInfo(DiskCacheDir).GetFiles("*.json");
-                if (files.Length > 210)
+                lock (s_diskCacheGate)
                 {
-                    foreach (var old in files.OrderBy(f => f.LastWriteTimeUtc).Take(files.Length - 200))
+                    Directory.CreateDirectory(DiskCacheDir);
+                    string path = GetDiskCacheFilePath(queryKey);
+                    string tmpPath = path + ".tmp";
+                    File.WriteAllText(tmpPath, payload);
+                    File.Move(tmpPath, path, overwrite: true);
+
+                    // LRU 控制磁盘歌词缓存不超过 200 首
+                    var files = new DirectoryInfo(DiskCacheDir).GetFiles("*.json");
+                    if (files.Length > 210)
                     {
-                        try { old.Delete(); } catch { }
+                        foreach (var old in files.OrderBy(f => f.LastWriteTimeUtc).Take(files.Length - 200))
+                        {
+                            try { old.Delete(); } catch { }
+                        }
                     }
                 }
             }
@@ -871,8 +917,11 @@ public sealed class LyricProviderService : IDisposable
     {
         try
         {
-            string path = GetDiskCacheFilePath(queryKey);
-            if (File.Exists(path)) File.Delete(path);
+            lock (s_diskCacheGate)
+            {
+                string path = GetDiskCacheFilePath(queryKey);
+                if (File.Exists(path)) File.Delete(path);
+            }
         }
         catch { }
     }

@@ -16,7 +16,7 @@ public static class NotificationHistoryDialog
     {
         var dlg = PreferenceDialogs.CreateStyledDialog(xamlRoot, primaryText: string.Empty);
         dlg.PrimaryButtonText = string.Empty;
-        dlg.CloseButtonText = "关闭";
+        dlg.CloseButtonText = LocalizationService.Tr("关闭", "Close");
         dlg.DefaultButton = ContentDialogButton.Close;
         SettingsUiKit.ConfigureDialog(dlg, targetWidth: 620, minWidth: 520, maxWidth: 680, maxHeight: 640, xamlRoot: xamlRoot);
 
@@ -25,20 +25,22 @@ public static class NotificationHistoryDialog
 
         var btnClearAll = new Button
         {
-            Content = "清空记录",
+            Content = LocalizationService.Tr("清空记录", "Clear All"),
             Height = 30,
             Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
             FontSize = 12,
-            Language = "zh-CN"
+            Language = LocalizationService.IsEnglish ? "en-US" : "zh-CN"
         };
         SettingsUiKit.ApplyButtonStyle(btnClearAll, "DangerGhostButtonStyle");
         InteractionMotionHelper.AttachTactilePressFeedback(btnClearAll, hoverScale: 1.0f, pressScale: 0.96f);
 
         var root = new StackPanel { Width = contentW, Spacing = 12 };
         root.Children.Add(SettingsUiKit.CreateDialogHeader(
-            "最近消息通知记录",
-            "仅保存在本次运行内存中（不落盘留痕），点击条目即可唤出窗口并尝试直达会话",
+            LocalizationService.Tr("最近消息通知记录", "Recent Notification History"),
+            LocalizationService.Tr(
+                "仅保存在本次运行内存中（不落盘留痕），点击条目即可唤出窗口并尝试直达会话",
+                "Stored in memory only for this session (never written to disk). Click Open Chat to jump directly to the conversation."),
             rightControl: btnClearAll));
 
         var listStack = new StackPanel { Spacing = 8, Padding = new Thickness(0, 0, 4, 4) };

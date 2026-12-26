@@ -72,6 +72,7 @@ public sealed class WorkspaceAppRowViewModel : INotifyPropertyChanged
     internal WorkspaceRunState LastRunState { get; set; } = WorkspaceRunState.Offline;
     internal bool LastCanPin { get; set; }
     internal int LastThemeEpoch { get; set; } = -1;
+    internal AppLanguage LastLanguage { get; set; } = (AppLanguage)(-1);
     internal bool IsInitialized { get; set; }
 
     public string DisplayName { get => _displayName; set => SetField(ref _displayName, value); }
@@ -485,8 +486,14 @@ public sealed partial class MainWindow : Window
             BtnCheckUpdate.Padding = new Thickness(10, 0, 10, 0);
             BtnCheckUpdate.CornerRadius = new CornerRadius(8);
             UpdateBadgeDot.Visibility = Visibility.Visible;
-            TxtUpdateBtnLabel.Text = $"发现 {res.LatestRelease.TagName}";
-            ToolTipService.SetToolTip(BtnCheckUpdate, $"发现新版本 {res.LatestRelease.TagName}，点击查看更新日志并一键在线更新");
+            TxtUpdateBtnLabel.Text = LocalizationService.IsEnglish
+                ? $"New {res.LatestRelease.TagName}"
+                : $"发现 {res.LatestRelease.TagName}";
+            ToolTipService.SetToolTip(
+                BtnCheckUpdate,
+                LocalizationService.IsEnglish
+                    ? $"New version {res.LatestRelease.TagName} available. Click to view release notes and update."
+                    : $"发现新版本 {res.LatestRelease.TagName}，点击查看更新日志并一键在线更新");
         }
         else
         {
@@ -496,7 +503,11 @@ public sealed partial class MainWindow : Window
             BtnCheckUpdate.CornerRadius = new CornerRadius(8);
             UpdateBadgeDot.Visibility = Visibility.Collapsed;
             TxtUpdateBtnLabel.Text = UpdateService.CurrentVersionDisplay;
-            ToolTipService.SetToolTip(BtnCheckUpdate, $"当前版本 {UpdateService.CurrentVersionDisplay} · 点击检查更新");
+            ToolTipService.SetToolTip(
+                BtnCheckUpdate,
+                LocalizationService.IsEnglish
+                    ? $"Current version {UpdateService.CurrentVersionDisplay} · Click to check for updates"
+                    : $"当前版本 {UpdateService.CurrentVersionDisplay} · 点击检查更新");
         }
     }
 
@@ -750,28 +761,44 @@ public sealed partial class MainWindow : Window
         {
             var app = App.Current;
             var cfg = app.Config;
+            bool en = LocalizationService.IsEnglish;
+
+            _appWindow.Title = LocalizationService.Tr("EdgeStudio · 边缘贴边工作台", "EdgeStudio · Edge Dock Workspace");
 
             bool autoStart = app.IsAutoStartEnabled();
             if (TglAutoStart.IsOn != autoStart) TglAutoStart.IsOn = autoStart;
             if (TxtAutoStartHint != null)
             {
                 TxtAutoStartHint.Text = !autoStart
-                    ? "登录系统后静默接管窗口"
+                    ? LocalizationService.Tr("登录系统后静默接管窗口", "Silently manage windows after sign-in")
                     : (app.IsElevatedTaskAutoStartActive()
-                        ? "最高权限计划任务自启（免 UAC 接管提权软件）"
-                        : "标准注册表静默自启");
+                        ? LocalizationService.Tr("最高权限计划任务自启（免 UAC 接管提权软件）", "Elevated Task Scheduler auto-start (UAC-free)")
+                        : LocalizationService.Tr("标准注册表静默自启", "Standard Registry silent auto-start"));
             }
             if (TxtPresetsBtnLabel != null)
             {
                 var activePreset = cfg.Presets.FirstOrDefault(p => string.Equals(p.Id, cfg.ActivePresetId, StringComparison.Ordinal));
-                TxtPresetsBtnLabel.Text = activePreset != null ? $"预设: {activePreset.Name}" : "场景预设";
+                if (activePreset != null)
+                {
+                    bool isDirty = !activePreset.MatchesCurrentState(cfg, app.Controller.IsPaused);
+                    string dirtySuffix = isDirty ? " *" : "";
+                    TxtPresetsBtnLabel.Text = en
+                        ? $"Preset: {activePreset.Name}{dirtySuffix}"
+                        : $"预设: {activePreset.Name}{dirtySuffix}";
+                }
+                else
+                {
+                    TxtPresetsBtnLabel.Text = LocalizationService.Tr("场景预设", "Presets");
+                }
             }
             _workspaceFilterSeg?.RefreshTheme();
             if (TglFullscreen.IsOn != cfg.BlockOnFullscreen) TglFullscreen.IsOn = cfg.BlockOnFullscreen;
 
             string shapeLabel = cfg.Bookmark.DefaultStyle.ShapeStyle == BookmarkShapeStyle.LuminousThread
-                ? (cfg.Bookmark.LuminousDisplayMode == LuminousDisplayMode.ExpandedList ? "常驻罗列" : "极简光丝")
-                : "紧凑底座";
+                ? (cfg.Bookmark.LuminousDisplayMode == LuminousDisplayMode.ExpandedList
+                    ? LocalizationService.Tr("常驻罗列", "Expanded List")
+                    : LocalizationService.Tr("彩色细条", "Color Strip"))
+                : LocalizationService.Tr("多窗底座", "Multi-App Dock");
 
             bool engineRunning = !app.Controller.IsPaused;
             if (TglEdgeBookmark.IsOn != engineRunning)
@@ -782,78 +809,104 @@ public sealed partial class MainWindow : Window
 
             if (TglTrayDeepHide.IsOn != cfg.TrayDeepHide.Enabled)
                 TglTrayDeepHide.IsOn = cfg.TrayDeepHide.Enabled;
+            if (TxtTrayDeepHideHint != null)
+                TxtTrayDeepHideHint.Text = TrayPrivacyDialogs.DescribeHint(cfg);
 
             string bmModeHint = cfg.Bookmark.TriggerMode switch
             {
-                BookmarkTriggerMode.EdgeBump => "极速甩边 · 高速撞击中段唤出",
-                BookmarkTriggerMode.HoverClassic => $"传统悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出",
-                _ => "点击直出 · 失焦自动藏回"
+                BookmarkTriggerMode.EdgeBump => LocalizationService.Tr("极速甩边 · 高速撞击中段唤出", "Edge Bump · Fast flick to edge"),
+                BookmarkTriggerMode.HoverClassic => en
+                    ? $"Classic Hover ({cfg.Bookmark.HoverDelayMs}ms)"
+                    : $"传统悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出",
+                _ => LocalizationService.Tr("点击直出 · 失焦自动藏回", "Click to Open · Auto-hide on blur")
             };
             string baseBookmarkHint = $"{shapeLabel} · {bmModeHint}";
-            TxtEdgeBookmarkHint.Text = cfg.Bookmark.IsBookmarkTopmost ? baseBookmarkHint : $"{baseBookmarkHint} · 允许遮挡";
+            TxtEdgeBookmarkHint.Text = cfg.Bookmark.IsBookmarkTopmost
+                ? baseBookmarkHint
+                : $"{baseBookmarkHint} · {LocalizationService.Tr("允许遮挡", "Non-topmost")}";
 
             var (accR, accG, accB) = ThemeManager.ResolveAccentRgb(cfg.Personalization);
             PersonalizationAccentDot.Background = new SolidColorBrush(Color.FromArgb(255, accR, accG, accB));
             string modeLabel = cfg.Personalization.ThemeMode switch
             {
-                AppThemeMode.Dark => "深色模式",
-                AppThemeMode.Light => "浅色模式",
-                _ => ThemeManager.IsSystemDarkMode() ? "跟随系统(深色)" : "跟随系统(浅色)"
+                AppThemeMode.Dark => LocalizationService.Tr("深色模式", "Dark"),
+                AppThemeMode.Light => LocalizationService.Tr("浅色模式", "Light"),
+                _ => ThemeManager.IsSystemDarkMode()
+                    ? LocalizationService.Tr("跟随系统(深色)", "System (Dark)")
+                    : LocalizationService.Tr("跟随系统(浅色)", "System (Light)")
             };
             string matLabel = cfg.Personalization.BackdropMode switch
             {
-                AppBackdropMode.Mica => ThemeManager.IsMicaSupported ? "云母材质" : "亚克力材质",
-                AppBackdropMode.Solid => "极简纯色",
-                _ => $"亚克力 {cfg.Personalization.PanelOpacityPercent}%"
+                AppBackdropMode.Mica => ThemeManager.IsMicaSupported
+                    ? LocalizationService.Tr("云母材质", "Mica")
+                    : LocalizationService.Tr("亚克力材质", "Acrylic"),
+                AppBackdropMode.Solid => LocalizationService.Tr("极简纯色", "Solid"),
+                _ => en ? $"Acrylic {cfg.Personalization.PanelOpacityPercent}%" : $"亚克力 {cfg.Personalization.PanelOpacityPercent}%"
             };
-            ToolTipService.SetToolTip(BtnOpenPersonalization, $"个性化与主题 · {modeLabel} · {matLabel}");
+            ToolTipService.SetToolTip(
+                BtnOpenPersonalization,
+                $"{LocalizationService.Tr("个性化与主题", "Personalization & Theme")} · {modeLabel} · {matLabel}");
 
             TxtDesktopDblHint.Text = cfg.DesktopDoubleClick.Mode switch
             {
                 DesktopDoubleClickMode.ToggleSelectedRules => cfg.DesktopDoubleClick.SelectedRuleIds.Count > 0
-                    ? $"指定 {cfg.DesktopDoubleClick.SelectedRuleIds.Count} 项软件贴边/唤出"
-                    : "切换全部绑定软件贴边/唤出",
-                DesktopDoubleClickMode.DockLastActiveWindow => "将刚选中的活动窗口贴边隐藏",
-                _ => "双击空白处唤出/收起全部"
+                    ? (en ? $"Toggle {cfg.DesktopDoubleClick.SelectedRuleIds.Count} selected app(s)" : $"指定 {cfg.DesktopDoubleClick.SelectedRuleIds.Count} 项软件贴边/唤出")
+                    : LocalizationService.Tr("切换全部绑定软件贴边/唤出", "Toggle all bound apps"),
+                DesktopDoubleClickMode.DockLastActiveWindow => LocalizationService.Tr("将刚选中的活动窗口贴边隐藏", "Dock last active window"),
+                _ => LocalizationService.Tr("双击空白处唤出/收起全部", "Double-click empty desktop to toggle all")
             };
 
             if (TglPinBorder.IsOn != cfg.PinBorder.Enabled)
                 TglPinBorder.IsOn = cfg.PinBorder.Enabled;
-            TxtPinBorderHint.Text = $"粗细 {cfg.PinBorder.Thickness}px · 圆角 {cfg.PinBorder.CornerRadius}px · {cfg.PinBorder.OpacityPercent}%";
+            TxtPinBorderHint.Text = en
+                ? $"Width {cfg.PinBorder.Thickness}px · Radius {cfg.PinBorder.CornerRadius}px · {cfg.PinBorder.OpacityPercent}%"
+                : $"粗细 {cfg.PinBorder.Thickness}px · 圆角 {cfg.PinBorder.CornerRadius}px · {cfg.PinBorder.OpacityPercent}%";
 
             bool nhOn = cfg.NotificationHub.Enabled;
             if (TglNotificationHub.IsOn != nhOn)
                 TglNotificationHub.IsOn = nhOn;
             if (nhOn)
             {
-                string srcLabel = (cfg.NotificationHub.EnableWeChat, cfg.NotificationHub.EnableQQ) switch
+                var nh = cfg.NotificationHub;
+                var enabledSources = new List<string>(8);
+                if (nh.EnableWeChat) enabledSources.Add(NotificationHubSettings.GetAppDisplayName("wechat"));
+                if (nh.EnableQQ) enabledSources.Add(NotificationHubSettings.GetAppDisplayName("qq"));
+                if (nh.EnableWeCom) enabledSources.Add(NotificationHubSettings.GetAppDisplayName("wecom"));
+                if (nh.EnableDingTalk) enabledSources.Add(NotificationHubSettings.GetAppDisplayName("dingtalk"));
+                if (nh.EnableFeishu) enabledSources.Add(NotificationHubSettings.GetAppDisplayName("feishu"));
+                if (nh.EnableTIM) enabledSources.Add(NotificationHubSettings.GetAppDisplayName("tim"));
+                if (nh.EnableTelegram) enabledSources.Add(NotificationHubSettings.GetAppDisplayName("telegram"));
+                if (nh.EnableDiscord) enabledSources.Add(NotificationHubSettings.GetAppDisplayName("discord"));
+
+                string srcLabel = enabledSources.Count switch
                 {
-                    (true, true) => "微信 · QQ",
-                    (true, false) => "仅微信",
-                    (false, true) => "仅 QQ",
-                    _ => "未选来源"
+                    0 => LocalizationService.Tr("未选来源", "No sources selected"),
+                    8 => LocalizationService.Tr("全部 8 项通讯源", "All 8 IM sources"),
+                    <= 3 => string.Join(" · ", enabledSources),
+                    _ => $"{string.Join(" · ", enabledSources.Take(2))} +{enabledSources.Count - 2}"
                 };
-                string cornerLabel = cfg.NotificationHub.AnchorCorner switch
+                string cornerLabel = nh.AnchorCorner switch
                 {
-                    NotificationAnchorCorner.TopLeft => "左上",
-                    NotificationAnchorCorner.BottomRight => "右下",
-                    NotificationAnchorCorner.BottomLeft => "左下",
-                    _ => "右上"
+                    NotificationAnchorCorner.TopLeft => LocalizationService.Tr("左上", "Top-Left"),
+                    NotificationAnchorCorner.BottomRight => LocalizationService.Tr("右下", "Bottom-Right"),
+                    NotificationAnchorCorner.BottomLeft => LocalizationService.Tr("左下", "Bottom-Left"),
+                    _ => LocalizationService.Tr("右上", "Top-Right")
                 };
-                TxtNotificationHubHint.Text = $"{srcLabel} · {cornerLabel} ({cfg.NotificationHub.MarginRight}, {cfg.NotificationHub.MarginTop})";
+                string privacyTag = nh.PrivacyMode ? $" · {LocalizationService.Tr("隐私脱敏", "Privacy")}" : "";
+                TxtNotificationHubHint.Text = $"{srcLabel} · {cornerLabel} ({nh.MarginRight}, {nh.MarginTop}){privacyTag}";
             }
             else
             {
-                TxtNotificationHubHint.Text = "在桌面角落推送微信/QQ新消息";
+                TxtNotificationHubHint.Text = LocalizationService.Tr(
+                    "在桌面角落推送微信/QQ/飞书/TG 等新消息并同步书签角标",
+                    "Push IM notifications to screen corner & sync bookmark badges");
             }
 
             TxtToggleSlideBtn.Text = string.IsNullOrWhiteSpace(cfg.Hotkeys.ToggleSlide)
-                ? "立即呼出 / 收起贴边窗口"
-                : $"立即呼出 / 收起 ({cfg.Hotkeys.ToggleSlide})";
+                ? LocalizationService.Tr("立即呼出 / 收起贴边窗口", "Slide In / Out Docked Windows")
+                : (en ? $"Slide In / Out ({cfg.Hotkeys.ToggleSlide})" : $"立即呼出 / 收起 ({cfg.Hotkeys.ToggleSlide})");
 
-            TxtWorkspaceSubtitle.Text = string.IsNullOrWhiteSpace(cfg.Hotkeys.TogglePinWindow)
-                ? "打开右侧开关即可自动贴边收纳，点「配置」可微调边缘与尺寸"
-                : $"打开右侧开关即可自动贴边 · 按 {cfg.Hotkeys.TogglePinWindow} 可快速置顶窗口";
+            TxtWorkspaceSubtitle.Text = LocalizationService.Tr("打开右侧开关自动贴边", "Toggle switch to auto-dock");
         }
         finally
         {
@@ -988,6 +1041,7 @@ public sealed partial class MainWindow : Window
                 string title;
                 if (existingRowMap.TryGetValue(rowKey, out var cachedRow) &&
                     cachedRow.IsInitialized &&
+                    cachedRow.LastLanguage == LocalizationService.CurrentLanguage &&
                     ReferenceEquals(cachedRow.Rule, r) &&
                     cachedRow.LastWindowHwnd == (matchedWin?.Hwnd ?? IntPtr.Zero) &&
                     !string.IsNullOrEmpty(cachedRow.DisplayName))
@@ -1005,10 +1059,10 @@ public sealed partial class MainWindow : Window
                     activeEntries.Add(new WorkspaceEntrySpec(
                         rowKey, r.ProcessName, r, matchedWin, runState, isPinned, priority, title));
                 }
-                else if (r.Enabled)
+                else
                 {
                     offlineEntries.Add(new WorkspaceEntrySpec(
-                        rowKey, r.ProcessName, r, null, WorkspaceRunState.Offline, false, 2, title));
+                        rowKey, r.ProcessName, r, null, WorkspaceRunState.Offline, false, r.Enabled ? 2 : 3, title));
                 }
             }
 
@@ -1187,7 +1241,9 @@ public sealed partial class MainWindow : Window
     {
         int count = _offlineRuleRows.Count;
         OfflineRulesSection.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TxtOfflineSectionHeader.Text = $"未运行的已配置软件 ({count})";
+        TxtOfflineSectionHeader.Text = LocalizationService.IsEnglish
+            ? $"Offline Configured Apps ({count})"
+            : $"未运行的已配置软件 ({count})";
         bool showList = _offlineExpanded && count > 0;
         OfflineRulesItemsControl.Visibility = showList ? Visibility.Visible : Visibility.Collapsed;
         InteractionMotionHelper.AnimateChevronRotation(IconOfflineChevron, showList, immediate: !animate);
@@ -1251,9 +1307,13 @@ public sealed partial class MainWindow : Window
             ? rule.DescribeFilter(cfg.PeekPixels, cfg.GlobalEdgeGap)
             : string.Empty;
 
-        // 全状态指纹短路：已存在行且所有状态、窗口句柄、标题、尺寸与主题均未变化时直接复用，零重算、零 UI 通知
+        AppLanguage curLang = LocalizationService.CurrentLanguage;
+        bool en = curLang == AppLanguage.EnUs;
+
+        // 全状态指纹短路：已存在行且所有状态、窗口句柄、标题、尺寸、语言与主题均未变化时直接复用，零重算、零 UI 通知
         if (vm.IsInitialized &&
             vm.LastThemeEpoch == themeEpoch &&
+            vm.LastLanguage == curLang &&
             vm.LastWindowHwnd == winHwnd &&
             string.Equals(vm.ProcessName, processName, StringComparison.OrdinalIgnoreCase) &&
             ReferenceEquals(vm.Rule, rule) &&
@@ -1288,10 +1348,10 @@ public sealed partial class MainWindow : Window
             string suffix = string.IsNullOrWhiteSpace(filterSummary) ? $"{processName}.exe" : filterSummary;
             summary = runState switch
             {
-                WorkspaceRunState.DockedHidden => $"贴边隐藏中  ·  {suffix}",
-                WorkspaceRunState.Minimized => $"已最小化  ·  {suffix}",
-                WorkspaceRunState.TrayBackground => $"后台运行中  ·  {suffix}",
-                WorkspaceRunState.Offline => $"未运行  ·  {suffix}",
+                WorkspaceRunState.DockedHidden => $"{LocalizationService.Tr("贴边隐藏中", "Docked & Hidden")}  ·  {suffix}",
+                WorkspaceRunState.Minimized => $"{LocalizationService.Tr("已最小化", "Minimized")}  ·  {suffix}",
+                WorkspaceRunState.TrayBackground => $"{LocalizationService.Tr("后台运行中", "In Background")}  ·  {suffix}",
+                WorkspaceRunState.Offline => $"{LocalizationService.Tr("未运行", "Not Running")}  ·  {suffix}",
                 _ => (win != null && !IsWindowTitleRedundantWithAppTitle(win.Title, primaryTitle, processName))
                     ? $"{win.Title}  ·  {suffix}"
                     : $"{processName}.exe  ·  {suffix}"
@@ -1300,7 +1360,7 @@ public sealed partial class MainWindow : Window
         else if (win != null)
         {
             summary = runState == WorkspaceRunState.Minimized
-                ? $"已最小化  ·  {processName}.exe · {win.Width}×{win.Height}"
+                ? $"{LocalizationService.Tr("已最小化", "Minimized")}  ·  {processName}.exe · {win.Width}×{win.Height}"
                 : (IsWindowTitleRedundantWithAppTitle(win.Title, primaryTitle, processName)
                     ? $"{processName}.exe  ·  {win.Width}×{win.Height}"
                     : $"{win.Title}  ·  {processName}.exe · {win.Width}×{win.Height}");
@@ -1312,23 +1372,27 @@ public sealed partial class MainWindow : Window
 
         if (elevatedBlocked)
         {
-            summary = $"管理员权限窗口（需以管理员运行 EdgeStudio 控制） · {summary}";
+            summary = en
+                ? $"Admin Window (Run EdgeStudio as Admin to control) · {summary}"
+                : $"管理员权限窗口（需以管理员运行 EdgeStudio 控制） · {summary}";
         }
 
         bool isActive = (isEdgeEnabled && isRunning) || isPinned;
         string dotTip = elevatedBlocked
-            ? "目标软件以管理员权限运行（UIPI 隔离），请以管理员身份启动 EdgeStudio 后再贴边或隐藏"
+            ? LocalizationService.Tr(
+                "目标软件以管理员权限运行（UIPI 隔离），请以管理员身份启动 EdgeStudio 后再贴边或隐藏",
+                "Target app runs as Administrator (UIPI isolated). Restart EdgeStudio as Administrator to dock or hide it.")
             : (runState, isEdgeEnabled, isPinned) switch
             {
-                (WorkspaceRunState.Offline, true, _) => "未运行 · 已启用贴边规则，启动后自动接管",
-                (WorkspaceRunState.Offline, false, _) => "未运行 · 规则开关已关闭",
-                (_, true, true) => "运行中 · 已启用贴边隐藏且钉在最前端",
-                (WorkspaceRunState.DockedHidden, true, false) => "运行中 · 当前正贴边隐藏在屏幕边缘",
-                (WorkspaceRunState.Minimized, true, false) => "运行中 · 窗口已最小化并保持书签常驻",
-                (WorkspaceRunState.TrayBackground, true, false) => "运行中 · 当前在后台或系统托盘运行",
-                (_, true, false) => "运行中 · 已启用贴边隐藏",
-                (_, false, true) => "运行中 · 已钉在最前端",
-                _ => "运行中 · 未启用贴边或置顶"
+                (WorkspaceRunState.Offline, true, _) => LocalizationService.Tr("未运行 · 已启用贴边规则，启动后自动接管", "Not running · Auto-dock enabled when launched"),
+                (WorkspaceRunState.Offline, false, _) => LocalizationService.Tr("未运行 · 规则开关已关闭", "Not running · Rule disabled"),
+                (_, true, true) => LocalizationService.Tr("运行中 · 已启用贴边隐藏且钉在最前端", "Running · Auto-dock enabled & pinned on top"),
+                (WorkspaceRunState.DockedHidden, true, false) => LocalizationService.Tr("运行中 · 当前正贴边隐藏在屏幕边缘", "Running · Currently docked & hidden at screen edge"),
+                (WorkspaceRunState.Minimized, true, false) => LocalizationService.Tr("运行中 · 窗口已最小化并保持书签常驻", "Running · Minimized with bookmark kept active"),
+                (WorkspaceRunState.TrayBackground, true, false) => LocalizationService.Tr("运行中 · 当前在后台或系统托盘运行", "Running · Active in background or system tray"),
+                (_, true, false) => LocalizationService.Tr("运行中 · 已启用贴边隐藏", "Running · Auto-dock enabled"),
+                (_, false, true) => LocalizationService.Tr("运行中 · 已钉在最前端", "Running · Pinned on top"),
+                _ => LocalizationService.Tr("运行中 · 未启用贴边或置顶", "Running · Not docked or pinned")
             };
 
         vm.ProcessName = processName;
@@ -1345,8 +1409,8 @@ public sealed partial class MainWindow : Window
             ? ThemeManager.GetBrush("DangerTextBrush", Color.FromArgb(255, 220, 38, 38))
             : ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122));
         vm.DeleteTooltip = rule != null
-            ? "移除此软件的贴边规则（不会关闭软件，窗口自动还原）"
-            : "此软件还没开启贴边规则，打开右侧开关或点「配置」即可添加";
+            ? LocalizationService.Tr("移除此软件的贴边规则（不会关闭软件，窗口自动还原）", "Remove dock rule for this app (app stays open and restores cleanly)")
+            : LocalizationService.Tr("此软件还没开启贴边规则，打开右侧开关或点「配置」即可添加", "No dock rule yet. Toggle the switch or click Configure to add one.");
         vm.IsEdgeEnabled = isEdgeEnabled;
         vm.StatusDotBrush = isActive ? s_dotActiveBrush : s_dotInactiveBrush;
         vm.StatusDotTooltip = dotTip;
@@ -1359,10 +1423,12 @@ public sealed partial class MainWindow : Window
             : (canPinWindow ? s_textInkBrush : ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122)));
         vm.PinBtnBorder = new SolidColorBrush(Colors.Transparent);
         vm.PinTooltip = !isRunning
-            ? "软件还没启动，打开窗口后才能置顶"
+            ? LocalizationService.Tr("软件还没启动，打开窗口后才能置顶", "App is not running. Launch its window first to pin.")
             : (!canPinWindow
-                ? "软件在后台运行，先打开主窗口再置顶"
-                : (isPinned ? "已置顶在最前面，点击取消" : "点击让此窗口保持在最前面"));
+                ? LocalizationService.Tr("软件在后台运行，先打开主窗口再置顶", "App is running in background. Open its main window first to pin.")
+                : (isPinned
+                    ? LocalizationService.Tr("已置顶在最前面，点击取消", "Pinned on top. Click to unpin.")
+                    : LocalizationService.Tr("点击让此窗口保持在最前面", "Click to keep this window always on top")));
 
         vm.HideIconBtnBackground = new SolidColorBrush(Colors.Transparent);
         vm.HideIconBtnForeground = anyIconHidden ? accentBrush : s_textInkBrush;
@@ -1371,10 +1437,10 @@ public sealed partial class MainWindow : Window
         vm.EyeClosedVisibility = anyIconHidden ? Visibility.Visible : Visibility.Collapsed;
         vm.HideIconTooltip = (taskHidden, trayHidden) switch
         {
-            (true, true) => "已隐藏任务栏和托盘图标，点击立即恢复显示",
-            (true, false) => "已隐藏任务栏图标，点击切换隐身/恢复",
-            (false, true) => "已隐藏托盘图标，点击切换隐身/恢复",
-            _ => "点击一键隐藏该软件的任务栏与托盘图标"
+            (true, true) => LocalizationService.Tr("已隐藏任务栏和托盘图标，点击立即恢复显示", "Taskbar & tray icons hidden. Click to restore."),
+            (true, false) => LocalizationService.Tr("已隐藏任务栏图标，点击切换隐身/恢复", "Taskbar icon hidden. Click to toggle."),
+            (false, true) => LocalizationService.Tr("已隐藏托盘图标，点击切换隐身/恢复", "Tray icon hidden. Click to toggle."),
+            _ => LocalizationService.Tr("点击一键隐藏该软件的任务栏与托盘图标", "Click to hide taskbar & system tray icons for this app")
         };
 
         vm.DeleteGhostOpacity = rule != null ? 0.95 : 0.58;
@@ -1392,6 +1458,7 @@ public sealed partial class MainWindow : Window
         vm.LastRunState = runState;
         vm.LastCanPin = canPinWindow;
         vm.LastThemeEpoch = themeEpoch;
+        vm.LastLanguage = curLang;
         vm.IsInitialized = true;
     }
 
@@ -1531,77 +1598,114 @@ public sealed partial class MainWindow : Window
         await OpenPickedRuleDialogWithRepickSupportAsync(draft, isExisting: false);
     }
 
-    private async Task OpenPickedRuleDialogWithRepickSupportAsync(BindTargetRule rule, bool isExisting)
+    private Task OpenPickedRuleDialogWithRepickSupportAsync(BindTargetRule rule, bool isExisting) =>
+        RunUnifiedRuleEditWorkflowAsync(rule, isExisting);
+
+    private async Task RunUnifiedRuleEditWorkflowAsync(BindTargetRule targetRule, bool isExistingRule)
     {
+        var cfg = App.Current.Config;
+        string originalProc = targetRule.ProcessName;
+        bool wasTrayHidden = cfg.TrayDeepHide.ProcessNames.Contains(originalProc, StringComparer.OrdinalIgnoreCase);
+        bool saved = false;
+        bool deleteRequested = false;
+        bool newHideTray = cfg.TrayDeepHide.Enabled && wasTrayHidden;
+
         while (true)
         {
             var root = await EnsureXamlRootReadyAsync();
             if (root == null) return;
 
-            bool repickRequested = false;
-            bool trayHidden = App.Current.Config.TrayDeepHide.ProcessNames.Any(p =>
-                string.Equals(p, rule.ProcessName, StringComparison.OrdinalIgnoreCase));
-
+            bool repick = false;
             App.Current.IsModalDialogOpen = true;
-            ContentDialogResult res;
-            RuleEditDialog dlg;
             try
             {
-                dlg = new RuleEditDialog(rule, trayHidden, isExistingRule: isExisting)
+                var dlg = new RuleEditDialog(
+                    targetRule,
+                    isTrayIconHidden: newHideTray,
+                    isExistingRule: isExistingRule)
                 {
                     XamlRoot = root,
-                    RequestPickTargetWindow = () => repickRequested = true
+                    RequestPickTargetWindow = () => repick = true
                 };
-                res = await dlg.ShowAsync();
+                var res = await dlg.ShowAsync();
+                deleteRequested = dlg.DeleteRequested;
+                if (res == ContentDialogResult.Primary)
+                {
+                    saved = true;
+                    newHideTray = dlg.HideTrayIconSelected;
+                }
             }
             finally
             {
                 App.Current.IsModalDialogOpen = false;
             }
 
-            if (repickRequested)
+            if (repick)
             {
-                var repicked = await WindowPickerOverlay.PickWindowAsync(_hwnd);
-                if (repicked != null)
+                var picked = await WindowPickerOverlay.PickWindowAsync(_hwnd);
+                if (picked != null)
                 {
-                    rule.ProcessName = repicked.ProcessName;
-                    rule.ExePath = repicked.ExePath;
-                    rule.DisplayName = repicked.FriendlyName;
-                    rule.ClassName = repicked.ClassName;
-                    rule.TitleFilter = repicked.Title;
+                    if (picked.IsElevatedBlocked || NativeMethods.IsTargetWindowElevatedBlocked(picked.Hwnd))
+                    {
+                        await ShowElevatedWarningDialogAsync(picked.FriendlyName);
+                        continue;
+                    }
+                    targetRule.ProcessName = picked.ProcessName;
+                    targetRule.ExePath = picked.ExePath;
+                    targetRule.DisplayName = picked.FriendlyName;
+                    targetRule.ClassName = picked.ClassName;
+                    targetRule.TitleFilter = picked.Title;
+                    if (picked.Width > 0 && picked.Height > 0)
+                        targetRule.SeedInitialWindowForm(picked.Hwnd, picked.Width, picked.Height);
+                    newHideTray = cfg.TrayDeepHide.Enabled &&
+                                  cfg.TrayDeepHide.ProcessNames.Contains(targetRule.ProcessName, StringComparer.OrdinalIgnoreCase);
                 }
                 continue;
             }
+            break;
+        }
 
-            if (dlg.DeleteRequested && isExisting)
-            {
-                App.Current.Config.Targets.Remove(rule);
-                App.Current.NotifyRulesMutated();
-                RefreshAllViews();
+        bool curProcInTrayList = cfg.TrayDeepHide.ProcessNames.Contains(targetRule.ProcessName, StringComparer.OrdinalIgnoreCase);
+        if (deleteRequested && isExistingRule)
+        {
+            if ((wasTrayHidden || curProcInTrayList) && cfg.TrayDeepHide.IsProtected && !await VerifyTrayProtectionAsync())
                 return;
-            }
 
-            if (res == ContentDialogResult.Primary)
-            {
-                if (!isExisting)
-                    App.Current.Config.Targets.Add(rule);
-
-                var trayList = App.Current.Config.TrayDeepHide.ProcessNames;
-                if (dlg.HideTrayIconSelected)
-                {
-                    if (!trayList.Any(p => string.Equals(p, rule.ProcessName, StringComparison.OrdinalIgnoreCase)))
-                        trayList.Add(rule.ProcessName);
-                }
-                else
-                {
-                    trayList.RemoveAll(p => string.Equals(p, rule.ProcessName, StringComparison.OrdinalIgnoreCase));
-                }
-
-                App.Current.NotifyRulesMutated();
-                RefreshAllViews();
-            }
+            cfg.Targets.Remove(targetRule);
+            cfg.TrayDeepHide.ProcessNames.RemoveAll(n =>
+                string.Equals(n, originalProc, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(n, targetRule.ProcessName, StringComparison.OrdinalIgnoreCase));
+            App.Current.NotifyRulesMutated();
+            RefreshAllViews();
             return;
         }
+
+        if (!saved) return;
+
+        if (!isExistingRule)
+        {
+            cfg.Targets.Add(targetRule);
+        }
+
+        if (newHideTray)
+        {
+            if (!curProcInTrayList)
+            {
+                cfg.TrayDeepHide.ProcessNames.Add(targetRule.ProcessName);
+            }
+            cfg.TrayDeepHide.Enabled = true;
+        }
+        else if (curProcInTrayList)
+        {
+            if (!cfg.TrayDeepHide.IsProtected || await VerifyTrayProtectionAsync())
+            {
+                cfg.TrayDeepHide.ProcessNames.RemoveAll(n =>
+                    string.Equals(n, targetRule.ProcessName, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        App.Current.NotifyRulesMutated();
+        RefreshAllViews();
     }
 
     private async void OnCleanStaleOfflineRulesClick(object sender, RoutedEventArgs e)
@@ -1677,30 +1781,35 @@ public sealed partial class MainWindow : Window
         try
         {
             var cfg = App.Current.Config;
+            bool en = LocalizationService.IsEnglish;
             var dlg = PreferenceDialogs.CreateStyledDialog(root, primaryText: string.Empty);
             dlg.PrimaryButtonText = string.Empty;
-            dlg.CloseButtonText = "关闭";
+            dlg.CloseButtonText = LocalizationService.Tr("关闭", "Close");
             dlg.DefaultButton = ContentDialogButton.Close;
-            SettingsUiKit.ConfigureDialog(dlg, targetWidth: 540, minWidth: 460, maxWidth: 580, maxHeight: 580, xamlRoot: root);
+            SettingsUiKit.ConfigureDialog(dlg, targetWidth: 590, minWidth: 480, maxWidth: 630, maxHeight: 650, xamlRoot: root);
 
-            var body = new StackPanel { Width = SettingsUiKit.ComputeResponsiveContentWidth(root, 500, 360), Spacing = 12 };
+            var body = new StackPanel { Width = SettingsUiKit.ComputeResponsiveContentWidth(root, 548, 380), Spacing = 12 };
             body.Children.Add(SettingsUiKit.CreateDialogHeader(
-                "场景预设切换",
-                "将当前开启贴边的软件组合保存为预设（如“办公模式”、“游戏模式”），随时一键批量切换"));
+                LocalizationService.Tr("全栈场景预设 2.0", "Full-Stack Workspace Presets 2.0"),
+                LocalizationService.Tr(
+                    "按规则级精度保存软件贴边组合，并支持一键联动切换消息灵动岛、投屏隐私脱敏、桌面歌词、托盘深隐与全屏免打扰。",
+                    "Save rule-level dock combinations and optionally sync Notification Hub, Screen-Share Privacy, Desktop Lyrics, Tray Deep-Hide, and Fullscreen DND.")));
 
+            string? editingRenamePresetId = null;
+            var saveCardStack = new StackPanel { Spacing = 8 };
             var saveRow = new Grid { ColumnSpacing = 8 };
             saveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             saveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var txtPresetName = new TextBox
             {
-                PlaceholderText = "输入新场景名称（例如：工作模式 / 摸鱼模式）",
+                PlaceholderText = LocalizationService.Tr("输入场景名称（如：深度办公 / 投屏汇报 / 沉浸游戏）", "Enter preset name (e.g., Focus Work / Screen Share / Gaming)"),
                 Height = 34,
                 CornerRadius = new CornerRadius(8),
                 FontSize = 12.5
             };
             var btnSaveCurrent = new Button
             {
-                Content = "保存当前方案",
+                Content = LocalizationService.Tr("保存当前方案", "Save Current"),
                 Height = 34,
                 Padding = new Thickness(12, 0, 12, 0),
                 CornerRadius = new CornerRadius(8),
@@ -1711,9 +1820,149 @@ public sealed partial class MainWindow : Window
             Grid.SetColumn(btnSaveCurrent, 1);
             saveRow.Children.Add(txtPresetName);
             saveRow.Children.Add(btnSaveCurrent);
-            body.Children.Add(SettingsUiKit.CreateCard("新建或更新预设", saveRow, new Thickness(12, 10, 12, 10)));
+            saveCardStack.Children.Add(saveRow);
+
+            var chkSyncEnv = new CheckBox
+            {
+                Content = LocalizationService.Tr(
+                    "同时联动全局环境（消息灵动岛、隐私脱敏、桌面歌词、托盘隐藏、全屏免打扰）",
+                    "Sync global environment (Notifications, Privacy Mode, Desktop Lyrics, Tray Hide, Fullscreen DND)"),
+                IsChecked = true,
+                FontSize = 12
+            };
+            saveCardStack.Children.Add(chkSyncEnv);
+
+            var tplRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            tplRow.Children.Add(new TextBlock
+            {
+                Text = LocalizationService.Tr("一键模板：", "Quick Templates:"),
+                FontFamily = SettingsUiKit.EditorialFont,
+                FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112))
+            });
 
             var listHost = new StackPanel { Spacing = 8 };
+
+            async Task ApplyPresetAsync(WorkspacePreset targetPreset)
+            {
+                var knownIds = cfg.Targets.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+                foreach (var r in cfg.Targets)
+                    r.Enabled = targetPreset.IsRuleEnabledInPreset(r, knownIds);
+
+                if (targetPreset.SyncEnvironment)
+                {
+                    if (cfg.TrayDeepHide.Enabled != targetPreset.EnvTrayDeepHideEnabled)
+                    {
+                        await App.Current.SetTrayDeepHideAsync(targetPreset.EnvTrayDeepHideEnabled);
+                    }
+                    App.Current.Controller.SetPaused(targetPreset.EnvEnginePaused);
+                    cfg.NotificationHub.PrivacyMode = targetPreset.EnvNotificationPrivacyMode;
+                    App.Current.SetNotificationHubEnabled(targetPreset.EnvNotificationEnabled);
+                    cfg.Bookmark.EnableDesktopLyrics = targetPreset.EnvDesktopLyricsEnabled;
+                    App.Current.SetFullscreenBlock(targetPreset.EnvBlockOnFullscreen);
+                }
+
+                cfg.ActivePresetId = targetPreset.Id;
+                App.Current.NotifyRulesMutated();
+                RefreshAllViews();
+            }
+
+            void UpsertQuickTemplate(string zhName, string enName, Action<WorkspacePreset> configureEnv, bool enableAllRules)
+            {
+                string tplName = en ? enName : zhName;
+                var target = cfg.Presets.FirstOrDefault(p =>
+                    string.Equals(p.Name, zhName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(p.Name, enName, StringComparison.OrdinalIgnoreCase));
+                if (target == null)
+                {
+                    target = new WorkspacePreset { Id = Guid.NewGuid().ToString("N")[..8], Name = tplName };
+                    cfg.Presets.Add(target);
+                }
+                else
+                {
+                    target.Name = tplName;
+                }
+
+                if (enableAllRules)
+                {
+                    target.EnabledRuleIds = cfg.Targets.Where(r => !string.IsNullOrWhiteSpace(r.Id)).Select(r => r.Id).Distinct(StringComparer.Ordinal).ToList();
+                    target.EnabledProcessNames = cfg.Targets.Select(r => r.ProcessName).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                }
+                else
+                {
+                    target.CaptureFrom(cfg, App.Current.Controller.IsPaused, syncEnvironment: true);
+                }
+
+                target.SyncEnvironment = true;
+                configureEnv(target);
+                target.Normalize();
+                _ = ApplyPresetAndRefreshUiAsync(target);
+            }
+
+            async Task ApplyPresetAndRefreshUiAsync(WorkspacePreset p)
+            {
+                await ApplyPresetAsync(p);
+                RebuildPresetsList();
+            }
+
+            Button CreateTemplatePill(string label, Action onClick)
+            {
+                var b = new Button
+                {
+                    Content = label,
+                    Height = 26,
+                    Padding = new Thickness(9, 0, 9, 0),
+                    CornerRadius = new CornerRadius(6),
+                    FontSize = 11.5
+                };
+                SettingsUiKit.ApplyButtonStyle(b, "SubtleGhostButtonStyle");
+                b.Click += (_, _) => onClick();
+                return b;
+            }
+
+            tplRow.Children.Add(CreateTemplatePill(
+                LocalizationService.Tr("高效办公", "Focus Work"),
+                () => UpsertQuickTemplate("高效办公", "Focus Work", p =>
+                {
+                    p.EnvEnginePaused = false;
+                    p.EnvNotificationEnabled = true;
+                    p.EnvNotificationPrivacyMode = false;
+                    p.EnvDesktopLyricsEnabled = cfg.Bookmark.EnableDesktopLyrics;
+                    p.EnvTrayDeepHideEnabled = cfg.TrayDeepHide.ProcessNames.Count > 0 || cfg.TrayDeepHide.Enabled;
+                    p.EnvBlockOnFullscreen = true;
+                }, enableAllRules: true)));
+
+            tplRow.Children.Add(CreateTemplatePill(
+                LocalizationService.Tr("投屏演示 (隐私脱敏)", "Screen Share (Privacy)"),
+                () => UpsertQuickTemplate("投屏演示", "Screen Share", p =>
+                {
+                    p.EnvEnginePaused = false;
+                    p.EnvNotificationEnabled = cfg.NotificationHub.Enabled;
+                    p.EnvNotificationPrivacyMode = true;
+                    p.EnvDesktopLyricsEnabled = false;
+                    p.EnvTrayDeepHideEnabled = cfg.TrayDeepHide.ProcessNames.Count > 0 || cfg.TrayDeepHide.Enabled;
+                    p.EnvBlockOnFullscreen = true;
+                }, enableAllRules: true)));
+
+            tplRow.Children.Add(CreateTemplatePill(
+                LocalizationService.Tr("沉浸游戏", "Immersive Gaming"),
+                () => UpsertQuickTemplate("沉浸游戏", "Immersive Gaming", p =>
+                {
+                    p.EnvEnginePaused = false;
+                    p.EnvNotificationEnabled = false;
+                    p.EnvNotificationPrivacyMode = true;
+                    p.EnvDesktopLyricsEnabled = false;
+                    p.EnvTrayDeepHideEnabled = cfg.TrayDeepHide.ProcessNames.Count > 0 || cfg.TrayDeepHide.Enabled;
+                    p.EnvBlockOnFullscreen = true;
+                }, enableAllRules: false)));
+
+            saveCardStack.Children.Add(tplRow);
+            body.Children.Add(SettingsUiKit.CreateCard(
+                LocalizationService.Tr("新建、重命名或套用场景模板", "Create, Rename, or Apply Quick Templates"),
+                saveCardStack,
+                new Thickness(12, 10, 12, 10)));
+
             void RebuildPresetsList()
             {
                 listHost.Children.Clear();
@@ -1721,7 +1970,9 @@ public sealed partial class MainWindow : Window
                 {
                     listHost.Children.Add(new TextBlock
                     {
-                        Text = LocalizationService.Tr("暂未保存任何场景预设。在上方输入名称即可保存当前各软件的贴边开关组合。", "No saved presets yet. Enter a name above to snapshot current active docked apps."),
+                        Text = LocalizationService.Tr(
+                            "暂未保存任何场景预设。可点击上方「一键模板」快速初始化，或输入名称保存当前工作台组合。",
+                            "No saved presets yet. Click a Quick Template above or enter a name to snapshot your current workspace."),
                         FontFamily = SettingsUiKit.EditorialFont,
                         FontSize = 12,
                         TextWrapping = TextWrapping.Wrap,
@@ -1730,57 +1981,121 @@ public sealed partial class MainWindow : Window
                     return;
                 }
 
+                bool enginePaused = App.Current.Controller.IsPaused;
                 foreach (var p in cfg.Presets.ToList())
                 {
                     bool isActive = string.Equals(cfg.ActivePresetId, p.Id, StringComparison.Ordinal);
-                    var row = new Grid { ColumnSpacing = 8 };
+                    bool isDirty = isActive && !p.MatchesCurrentState(cfg, enginePaused);
+                    var row = new Grid { ColumnSpacing = 6 };
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    string headerTitle = isActive
+                        ? (isDirty
+                            ? $"✓ {p.Name} ({LocalizationService.Tr("已修改 *", "Modified *")})"
+                            : $"✓ {p.Name}")
+                        : p.Name;
+
+                    int ruleCount = p.EnabledRuleIds.Count > 0 ? p.EnabledRuleIds.Count : p.EnabledProcessNames.Count;
+                    string rulesDesc = ruleCount > 0
+                        ? (en
+                            ? $"{ruleCount} rule(s): {string.Join(", ", p.EnabledProcessNames.Take(4))}"
+                            : $"开启 {ruleCount} 项：{string.Join("、", p.EnabledProcessNames.Take(4))}")
+                        : LocalizationService.Tr("全部暂停贴边（纯净桌面）", "All dock rules disabled (Clean desktop)");
+
+                    if (p.SyncEnvironment)
+                    {
+                        var envTags = new List<string>(4);
+                        envTags.Add(p.EnvNotificationEnabled
+                            ? (p.EnvNotificationPrivacyMode
+                                ? LocalizationService.Tr("通知:脱敏", "Notify:Privacy")
+                                : LocalizationService.Tr("通知:开", "Notify:On"))
+                            : LocalizationService.Tr("通知:关", "Notify:Off"));
+                        envTags.Add(p.EnvDesktopLyricsEnabled
+                            ? LocalizationService.Tr("歌词:开", "Lyrics:On")
+                            : LocalizationService.Tr("歌词:关", "Lyrics:Off"));
+                        if (p.EnvTrayDeepHideEnabled)
+                            envTags.Add(LocalizationService.Tr("托盘深隐", "TrayHide"));
+                        rulesDesc = $"{rulesDesc}  ·  [{string.Join(" / ", envTags)}]";
+                    }
 
                     var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                     info.Children.Add(new TextBlock
                     {
-                        Text = isActive ? $"✓ {p.Name}" : p.Name,
+                        Text = headerTitle,
                         FontFamily = SettingsUiKit.FontMedium,
                         FontSize = 13,
                         Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11))
                     });
                     info.Children.Add(new TextBlock
                     {
-                        Text = p.EnabledProcessNames.Count > 0
-                            ? $"开启 {p.EnabledProcessNames.Count} 项：{string.Join("、", p.EnabledProcessNames.Take(5))}"
-                            : "全部暂停贴边（纯净桌面）",
+                        Text = rulesDesc,
                         FontFamily = SettingsUiKit.EditorialFont,
                         FontSize = 11.5,
                         TextTrimming = TextTrimming.CharacterEllipsis,
                         Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112))
                     });
 
+                    var capturedPreset = p;
                     var btnApply = new Button
                     {
-                        Content = isActive ? "已启用" : "切换",
+                        Content = (isActive && !isDirty)
+                            ? LocalizationService.Tr("已启用", "Active")
+                            : (isActive ? LocalizationService.Tr("还原", "Revert") : LocalizationService.Tr("切换", "Apply")),
                         Height = 28,
-                        Padding = new Thickness(12, 0, 12, 0),
+                        Padding = new Thickness(10, 0, 10, 0),
                         CornerRadius = new CornerRadius(7),
                         FontSize = 12
                     };
                     SettingsUiKit.ApplyButtonStyle(btnApply, "RowActionButtonStyle");
-                    var capturedPreset = p;
-                    btnApply.Click += (_, _) =>
+                    btnApply.Click += async (_, _) => await ApplyPresetAndRefreshUiAsync(capturedPreset);
+
+                    var btnUpdate = new Button
                     {
-                        var enabledSet = capturedPreset.EnabledProcessNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                        foreach (var r in cfg.Targets)
-                            r.Enabled = enabledSet.Contains(r.ProcessName);
+                        Content = LocalizationService.Tr("更新", "Update"),
+                        Height = 28,
+                        Padding = new Thickness(8, 0, 8, 0),
+                        CornerRadius = new CornerRadius(7),
+                        FontSize = 12
+                    };
+                    SettingsUiKit.ApplyButtonStyle(btnUpdate, "SubtleGhostButtonStyle");
+                    ToolTipService.SetToolTip(
+                        btnUpdate,
+                        LocalizationService.Tr("用当前工作台的实时开关状态覆盖更新此预设", "Overwrite this preset with your current live workspace state"));
+                    btnUpdate.Click += (_, _) =>
+                    {
+                        capturedPreset.CaptureFrom(cfg, App.Current.Controller.IsPaused, chkSyncEnv.IsChecked == true);
                         cfg.ActivePresetId = capturedPreset.Id;
-                        App.Current.NotifyRulesMutated();
-                        RefreshAllViews();
+                        App.Current.SaveConfigInternal();
+                        RefreshGlobalSwitches();
                         RebuildPresetsList();
+                    };
+
+                    var btnRename = new Button
+                    {
+                        Content = LocalizationService.Tr("改名", "Rename"),
+                        Height = 28,
+                        Padding = new Thickness(8, 0, 8, 0),
+                        CornerRadius = new CornerRadius(7),
+                        FontSize = 12
+                    };
+                    SettingsUiKit.ApplyButtonStyle(btnRename, "SubtleGhostButtonStyle");
+                    btnRename.Click += (_, _) =>
+                    {
+                        editingRenamePresetId = capturedPreset.Id;
+                        txtPresetName.Text = capturedPreset.Name;
+                        chkSyncEnv.IsChecked = capturedPreset.SyncEnvironment;
+                        btnSaveCurrent.Content = LocalizationService.Tr("确认改名", "Confirm Rename");
+                        txtPresetName.Focus(FocusState.Programmatic);
+                        txtPresetName.SelectAll();
                     };
 
                     var btnDel = new Button
                     {
-                        Content = "删除",
+                        Content = LocalizationService.Tr("删除", "Delete"),
                         Height = 28,
                         Padding = new Thickness(8, 0, 8, 0),
                         CornerRadius = new CornerRadius(7),
@@ -1789,6 +2104,12 @@ public sealed partial class MainWindow : Window
                     SettingsUiKit.ApplyButtonStyle(btnDel, "DangerGhostButtonStyle");
                     btnDel.Click += (_, _) =>
                     {
+                        if (string.Equals(editingRenamePresetId, capturedPreset.Id, StringComparison.Ordinal))
+                        {
+                            editingRenamePresetId = null;
+                            txtPresetName.Text = "";
+                            btnSaveCurrent.Content = LocalizationService.Tr("保存当前方案", "Save Current");
+                        }
                         cfg.Presets.Remove(capturedPreset);
                         if (string.Equals(cfg.ActivePresetId, capturedPreset.Id, StringComparison.Ordinal))
                             cfg.ActivePresetId = "";
@@ -1799,9 +2120,13 @@ public sealed partial class MainWindow : Window
 
                     Grid.SetColumn(info, 0);
                     Grid.SetColumn(btnApply, 1);
-                    Grid.SetColumn(btnDel, 2);
+                    Grid.SetColumn(btnUpdate, 2);
+                    Grid.SetColumn(btnRename, 3);
+                    Grid.SetColumn(btnDel, 4);
                     row.Children.Add(info);
                     row.Children.Add(btnApply);
+                    row.Children.Add(btnUpdate);
+                    row.Children.Add(btnRename);
                     row.Children.Add(btnDel);
                     listHost.Children.Add(row);
                 }
@@ -1810,19 +2135,38 @@ public sealed partial class MainWindow : Window
             btnSaveCurrent.Click += (_, _) =>
             {
                 string name = (txtPresetName.Text ?? "").Trim();
+                if (!string.IsNullOrEmpty(editingRenamePresetId))
+                {
+                    var targetToRename = cfg.Presets.FirstOrDefault(p => string.Equals(p.Id, editingRenamePresetId, StringComparison.Ordinal));
+                    editingRenamePresetId = null;
+                    btnSaveCurrent.Content = LocalizationService.Tr("保存当前方案", "Save Current");
+                    if (targetToRename != null)
+                    {
+                        if (!string.IsNullOrEmpty(name))
+                            targetToRename.Name = name;
+                        targetToRename.SyncEnvironment = chkSyncEnv.IsChecked == true;
+                        if (targetToRename.SyncEnvironment)
+                        {
+                            targetToRename.CaptureFrom(cfg, App.Current.Controller.IsPaused, syncEnvironment: true);
+                        }
+                        targetToRename.Normalize();
+                        txtPresetName.Text = "";
+                        App.Current.SaveConfigInternal();
+                        RefreshGlobalSwitches();
+                        RebuildPresetsList();
+                        return;
+                    }
+                }
+
                 if (string.IsNullOrEmpty(name))
-                    name = $"场景 {cfg.Presets.Count + 1}";
+                    name = en ? $"Preset {cfg.Presets.Count + 1}" : $"场景 {cfg.Presets.Count + 1}";
 
-                var activeProcs = cfg.Targets
-                    .Where(r => r.Enabled)
-                    .Select(r => r.ProcessName)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-
+                bool syncEnv = chkSyncEnv.IsChecked == true;
                 var existing = cfg.Presets.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
                 if (existing != null)
                 {
-                    existing.EnabledProcessNames = activeProcs;
+                    existing.CaptureFrom(cfg, App.Current.Controller.IsPaused, syncEnv);
+                    existing.Name = name;
                     cfg.ActivePresetId = existing.Id;
                 }
                 else
@@ -1830,9 +2174,9 @@ public sealed partial class MainWindow : Window
                     var created = new WorkspacePreset
                     {
                         Id = Guid.NewGuid().ToString("N")[..8],
-                        Name = name,
-                        EnabledProcessNames = activeProcs
+                        Name = name
                     };
+                    created.CaptureFrom(cfg, App.Current.Controller.IsPaused, syncEnv);
                     cfg.Presets.Add(created);
                     cfg.ActivePresetId = created.Id;
                 }
@@ -1844,7 +2188,10 @@ public sealed partial class MainWindow : Window
             };
 
             RebuildPresetsList();
-            body.Children.Add(SettingsUiKit.CreateCard("已保存的场景方案", new ScrollViewer { MaxHeight = 240, Content = listHost }, new Thickness(12, 10, 12, 10)));
+            body.Children.Add(SettingsUiKit.CreateCard(
+                LocalizationService.Tr("已保存的场景方案", "Saved Workspace Presets"),
+                new ScrollViewer { MaxHeight = 250, Content = listHost },
+                new Thickness(12, 10, 12, 10)));
             dlg.Content = body;
             LocalizationService.ApplyToDialog(dlg);
             await dlg.ShowAsync();
@@ -1915,15 +2262,18 @@ public sealed partial class MainWindow : Window
                     suppressPortableEvent = true;
                     tglPortable.IsOn = !tglPortable.IsOn;
                     suppressPortableEvent = false;
-                    statusMsg.Text = $"切换便携模式失败（请检查目录写入权限）：{err}";
+                    statusMsg.Text = LocalizationService.IsEnglish
+                        ? $"Failed to switch portable mode (check directory write permission): {err}"
+                        : $"切换便携模式失败（请检查目录写入权限）：{err}";
                     statusMsg.Visibility = Visibility.Visible;
                     return;
                 }
+                App.Current.SaveConfigInternal();
                 App.Current.RefreshConfigWatcherPath();
                 UpdatePathText();
                 statusMsg.Text = tglPortable.IsOn
-                    ? "已开启真便携模式，配置已同步至软件根目录 config.json。"
-                    : "已切回系统本地模式（%LocalAppData%\\EdgeStudio\\config.json）。";
+                    ? LocalizationService.Tr("已开启真便携模式，配置已同步至软件根目录 config.json。", "Portable mode enabled. Config synced to root config.json.")
+                    : LocalizationService.Tr("已切回系统本地模式（%LocalAppData%\\EdgeStudio\\config.json）。", "Switched back to local mode (%LocalAppData%\\EdgeStudio\\config.json).");
                 statusMsg.Visibility = Visibility.Visible;
             };
             portableStack.Children.Add(portableRow);
@@ -2001,16 +2351,36 @@ public sealed partial class MainWindow : Window
 
                 if (cfg.ImportFromFile(openPath, out string? err))
                 {
+                    cfg.UseElevatedAutoStart = App.Current.IsElevatedTaskAutoStartActive();
+                    LocalizationService.SetLanguage(cfg.Personalization.Language);
                     App.Current.ApplyThemeSettings(cfg.Personalization);
-                    App.Current.Hotkeys.ApplyHotkeys(cfg.Hotkeys, out _);
+                    var allHkErrs = new List<string>();
+                    App.Current.Hotkeys.ApplyHotkeys(cfg.Hotkeys, out var hkErrs);
+                    App.Current.Hotkeys.ApplySlotHotkeys(cfg.Bookmark, DispatcherQueue, out var slotErrs);
+                    if (hkErrs.Count > 0) allHkErrs.AddRange(hkErrs);
+                    if (slotErrs.Count > 0) allHkErrs.AddRange(slotErrs);
                     App.Current.NotifyRulesMutated();
                     RefreshAllViews();
-                    statusMsg.Text = "配置导入成功并已立即生效！";
+                    if (allHkErrs.Count > 0)
+                    {
+                        string conflictDetail = string.Join(" / ", allHkErrs);
+                        statusMsg.Text = LocalizationService.IsEnglish
+                            ? $"Configuration imported, with hotkey conflict(s): {conflictDetail}"
+                            : $"配置已导入生效（部分热键存在占用：{conflictDetail}）";
+                        App.Current.ShowTrayToast(
+                            LocalizationService.Tr("部分热键冲突", "Hotkey Conflict"),
+                            conflictDetail,
+                            warning: true);
+                    }
+                    else
+                    {
+                        statusMsg.Text = LocalizationService.Tr("配置导入成功并已立即生效！", "Configuration imported and applied!");
+                    }
                     statusMsg.Visibility = Visibility.Visible;
                 }
                 else
                 {
-                    statusMsg.Text = $"导入失败：{err}";
+                    statusMsg.Text = LocalizationService.IsEnglish ? $"Import failed: {err}" : $"导入失败：{err}";
                     statusMsg.Visibility = Visibility.Visible;
                 }
             };
@@ -2264,6 +2634,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        string fullExePath = File.Exists(resolved) ? Path.GetFullPath(resolved) : "";
         var cfg = App.Current.Config;
         var existing = cfg.Targets.FirstOrDefault(r =>
             string.Equals(r.ProcessName, procName, StringComparison.OrdinalIgnoreCase) &&
@@ -2273,6 +2644,8 @@ public sealed partial class MainWindow : Window
         if (existing != null)
         {
             existing.Enabled = true;
+            if (string.IsNullOrWhiteSpace(existing.ExePath) && !string.IsNullOrEmpty(fullExePath))
+                existing.ExePath = fullExePath;
             if (existing.LastEdge == DockEdge.None)
                 existing.LastEdge = DockEdge.Right;
         }
@@ -2285,6 +2658,7 @@ public sealed partial class MainWindow : Window
                     ? procName
                     : $"{friendly} ({procName})",
                 ProcessName = procName,
+                ExePath = fullExePath,
                 RememberSize = true,
                 AutoRedock = true,
                 LastEdge = DockEdge.Right,
@@ -2375,11 +2749,15 @@ public sealed partial class MainWindow : Window
                 Padding = new Thickness(0, 4, 4, 4)
             };
             content.Children.Add(PreferenceDialogs.CreateDialogHeader(
-                "确认移除软件规则？",
-                $"即将删除「{row.DisplayName} ({targetRule.ProcessName}.exe)」的贴边记忆、独立配置与图标隐藏设置。"));
+                LocalizationService.Tr("确认移除软件规则？", "Remove App Rule?"),
+                LocalizationService.IsEnglish
+                    ? $"Remove dock memory, custom profile, and icon hiding settings for \"{row.DisplayName} ({targetRule.ProcessName}.exe)\"?"
+                    : $"即将删除「{row.DisplayName} ({targetRule.ProcessName}.exe)」的贴边记忆、独立配置与图标隐藏设置。"));
             content.Children.Add(new TextBlock
             {
-                Text = "软件进程本身不会被关闭，当前贴边或隐藏中的窗口与图标将立即还原显示。",
+                Text = LocalizationService.Tr(
+                    "软件进程本身不会被关闭，当前贴边或隐藏中的窗口与图标将立即还原显示。",
+                    "The application itself will not be closed; any docked windows or hidden icons will be restored immediately."),
                 FontFamily = SettingsUiKit.FontRegular,
                 FontSize = 12,
                 LineHeight = 18,
@@ -2387,6 +2765,7 @@ public sealed partial class MainWindow : Window
                 Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122))
             });
             dlg.Content = content;
+            LocalizationService.ApplyToDialog(dlg);
 
             var res = await dlg.ShowAsync();
             confirmed = res == ContentDialogResult.Primary;
@@ -2459,87 +2838,10 @@ public sealed partial class MainWindow : Window
     public async Task OpenRuleEditDialogByRuleIdAsync(string ruleId)
     {
         if (string.IsNullOrWhiteSpace(ruleId) || App.Current.IsModalDialogOpen) return;
-        var cfg = App.Current.Config;
-        var targetRule = cfg.Targets.FirstOrDefault(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
+        var targetRule = App.Current.Config.Targets.FirstOrDefault(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
         if (targetRule == null) return;
 
-        var root = await EnsureXamlRootReadyAsync();
-        if (root == null) return;
-
-        bool wasTrayHidden = cfg.TrayDeepHide.Enabled &&
-                             cfg.TrayDeepHide.ProcessNames.Contains(targetRule.ProcessName, StringComparer.OrdinalIgnoreCase);
-        bool saved = false;
-        bool deleteRequested = false;
-        bool newHideTray = wasTrayHidden;
-
-        while (true)
-        {
-            bool repick = false;
-            App.Current.IsModalDialogOpen = true;
-            try
-            {
-                var dlg = new RuleEditDialog(
-                    targetRule,
-                    isTrayIconHidden: newHideTray,
-                    isExistingRule: true)
-                {
-                    XamlRoot = root,
-                    RequestPickTargetWindow = () => repick = true
-                };
-                var res = await dlg.ShowAsync();
-                deleteRequested = dlg.DeleteRequested;
-                if (res == ContentDialogResult.Primary)
-                {
-                    saved = true;
-                    newHideTray = dlg.HideTrayIconSelected;
-                }
-            }
-            finally
-            {
-                App.Current.IsModalDialogOpen = false;
-            }
-
-            if (repick)
-            {
-                var picked = await WindowPickerOverlay.PickWindowAsync(_hwnd);
-                if (picked != null)
-                {
-                    targetRule.ProcessName = picked.ProcessName;
-                    targetRule.ExePath = picked.ExePath;
-                    targetRule.DisplayName = picked.FriendlyName;
-                    targetRule.ClassName = picked.ClassName;
-                    targetRule.TitleFilter = picked.Title;
-                }
-                continue;
-            }
-            break;
-        }
-
-        if (deleteRequested)
-        {
-            cfg.Targets.Remove(targetRule);
-            cfg.TrayDeepHide.ProcessNames.RemoveAll(n => string.Equals(n, targetRule.ProcessName, StringComparison.OrdinalIgnoreCase));
-            App.Current.NotifyRulesMutated();
-            RefreshAllViews();
-        }
-        else if (saved)
-        {
-            if (newHideTray != wasTrayHidden)
-            {
-                if (newHideTray)
-                {
-                    if (!cfg.TrayDeepHide.ProcessNames.Contains(targetRule.ProcessName, StringComparer.OrdinalIgnoreCase))
-                        cfg.TrayDeepHide.ProcessNames.Add(targetRule.ProcessName);
-                    cfg.TrayDeepHide.Enabled = true;
-                }
-                else
-                {
-                    cfg.TrayDeepHide.ProcessNames.RemoveAll(n => string.Equals(n, targetRule.ProcessName, StringComparison.OrdinalIgnoreCase));
-                }
-            }
-            App.Current.NotifyRulesMutated();
-            RefreshAllViews();
-        }
+        await RunUnifiedRuleEditWorkflowAsync(targetRule, isExistingRule: true);
     }
 
     private async void OnConfigureRowClick(object sender, RoutedEventArgs e)
@@ -2547,98 +2849,9 @@ public sealed partial class MainWindow : Window
         if (App.Current.IsModalDialogOpen || Content.XamlRoot == null) return;
         if (sender is not Button btn || btn.Tag is not WorkspaceAppRowViewModel row) return;
 
-        var cfg = App.Current.Config;
         bool isExistingRule = row.Rule != null;
         BindTargetRule targetRule = row.Rule ?? CreateRuleDraftForRow(row, enabledByDefault: false);
-        bool wasTrayHidden = cfg.TrayDeepHide.Enabled &&
-                             cfg.TrayDeepHide.ProcessNames.Contains(targetRule.ProcessName, StringComparer.OrdinalIgnoreCase);
-
-        bool saved = false;
-        bool deleteRequested = false;
-        bool newHideTray = wasTrayHidden;
-
-        while (true)
-        {
-            bool repick = false;
-            App.Current.IsModalDialogOpen = true;
-            try
-            {
-                var dlg = new RuleEditDialog(
-                    targetRule,
-                    isTrayIconHidden: newHideTray,
-                    isExistingRule: isExistingRule)
-                {
-                    XamlRoot = Content.XamlRoot,
-                    RequestPickTargetWindow = () => repick = true
-                };
-                var res = await dlg.ShowAsync();
-                deleteRequested = dlg.DeleteRequested;
-                if (res == ContentDialogResult.Primary)
-                {
-                    saved = true;
-                    newHideTray = dlg.HideTrayIconSelected;
-                }
-            }
-            finally
-            {
-                App.Current.IsModalDialogOpen = false;
-            }
-
-            if (repick)
-            {
-                var picked = await WindowPickerOverlay.PickWindowAsync(_hwnd);
-                if (picked != null)
-                {
-                    targetRule.ProcessName = picked.ProcessName;
-                    targetRule.ExePath = picked.ExePath;
-                    targetRule.DisplayName = picked.FriendlyName;
-                    targetRule.ClassName = picked.ClassName;
-                    targetRule.TitleFilter = picked.Title;
-                }
-                continue;
-            }
-            break;
-        }
-
-        if (deleteRequested && isExistingRule && row.Rule != null)
-        {
-            if (wasTrayHidden && cfg.TrayDeepHide.IsProtected && !await VerifyTrayProtectionAsync())
-                return;
-
-            cfg.Targets.Remove(row.Rule);
-            cfg.TrayDeepHide.ProcessNames.RemoveAll(n =>
-                string.Equals(n, row.Rule.ProcessName, StringComparison.OrdinalIgnoreCase));
-            App.Current.NotifyRulesMutated();
-            RefreshAllViews();
-            return;
-        }
-
-        if (!saved) return;
-
-        if (!isExistingRule)
-        {
-            cfg.Targets.Add(targetRule);
-        }
-
-        if (newHideTray && !wasTrayHidden)
-        {
-            if (!cfg.TrayDeepHide.ProcessNames.Contains(targetRule.ProcessName, StringComparer.OrdinalIgnoreCase))
-            {
-                cfg.TrayDeepHide.ProcessNames.Add(targetRule.ProcessName);
-            }
-            cfg.TrayDeepHide.Enabled = true;
-        }
-        else if (!newHideTray && wasTrayHidden)
-        {
-            if (!cfg.TrayDeepHide.IsProtected || await VerifyTrayProtectionAsync())
-            {
-                cfg.TrayDeepHide.ProcessNames.RemoveAll(n =>
-                    string.Equals(n, targetRule.ProcessName, StringComparison.OrdinalIgnoreCase));
-            }
-        }
-
-        App.Current.NotifyRulesMutated();
-        RefreshAllViews();
+        await RunUnifiedRuleEditWorkflowAsync(targetRule, isExistingRule);
     }
 
     private async void OnRowEdgeSwitchToggled(object sender, RoutedEventArgs e)
@@ -2704,25 +2917,33 @@ public sealed partial class MainWindow : Window
                 Spacing = 12
             };
             body.Children.Add(SettingsUiKit.CreateDialogHeader(
-                "需要管理员权限",
-                $"「{appName}」正以管理员身份运行（受 Windows UIPI 隔离限制）"));
+                LocalizationService.Tr("需要管理员权限", "Administrator Privileges Required"),
+                LocalizationService.IsEnglish
+                    ? $"\"{appName}\" is running as Administrator (isolated by Windows UIPI)"
+                    : $"「{appName}」正以管理员身份运行（受 Windows UIPI 隔离限制）"));
             body.Children.Add(new TextBlock
             {
-                Text = "普通权限下的 EdgeStudio 无法移动或隐藏管理员权限窗口。\n\n点击下方「以管理员身份重启」即可一键提权接管；若希望开机自动接管管理员软件且不弹 UAC，可在主界面点击「开机自动启动」开启任务计划高权限自启。",
+                Text = LocalizationService.Tr(
+                    "普通权限下的 EdgeStudio 无法移动或隐藏管理员权限窗口。\n\n点击下方「以管理员身份重启」即可一键提权接管；若希望开机自动接管管理员软件且不弹 UAC，可在主界面点击「开机自动启动」开启任务计划高权限自启。",
+                    "Standard EdgeStudio cannot move or hide elevated windows.\n\nClick \"Restart as Administrator\" below to take over immediately. To manage elevated apps automatically at sign-in without UAC prompts, enable Elevated Task Scheduler mode under Auto-Start."),
                 TextWrapping = TextWrapping.Wrap,
                 FontFamily = SettingsUiKit.FontRegular,
-                Language = "zh-CN",
+                Language = LocalizationService.IsEnglish ? "en-US" : "zh-CN",
                 FontSize = 13,
                 LineHeight = 20,
                 Foreground = ThemeManager.GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42))
             });
             dlg.Content = body;
+            LocalizationService.ApplyToDialog(dlg);
             var res = await dlg.ShowAsync();
             if (res == ContentDialogResult.Primary)
             {
                 if (!App.Current.RestartAsAdministrator(out string? err) && !string.IsNullOrWhiteSpace(err))
                 {
-                    App.Current.ShowTrayToast("提权未完成", err, warning: true);
+                    App.Current.ShowTrayToast(
+                        LocalizationService.Tr("提权未完成", "Elevation Cancelled"),
+                        err,
+                        warning: true);
                 }
             }
         }
@@ -2763,6 +2984,7 @@ public sealed partial class MainWindow : Window
         {
             DisplayName = string.IsNullOrWhiteSpace(row.DisplayName) ? row.ProcessName : row.DisplayName,
             ProcessName = row.ProcessName,
+            ExePath = win?.ExecutablePath ?? "",
             RememberSize = true,
             EnableMultiFormMemory = true,
             SavedWidth = 0,

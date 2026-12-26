@@ -28,6 +28,17 @@
                     <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#3F3F46" />
                     <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#4409090B" />
                     <CornerRadius x:Key="ContentDialogButtonCornerRadius">8</CornerRadius>
+                    <!-- 覆写 WinUI 3 TextBox 底部高亮线，统一为四周均匀 1px 细边框 -->
+                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="#343C37" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#48534C" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#3B82F6" />
+                    <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="#343C37" />
+                    <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="#3B82F6" />
+                    <SolidColorBrush x:Key="TextControlBackground" Color="#171C19" />
+                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#1B201D" />
+                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#1B201D" />
+                    <Thickness x:Key="TextControlBorderThemeThickness">1</Thickness>
+                    <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
@@ -47,6 +58,17 @@
                     <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#3F3F46" />
                     <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#4409090B" />
                     <CornerRadius x:Key="ContentDialogButtonCornerRadius">8</CornerRadius>
+                    <!-- 覆写 WinUI 3 TextBox 底部高亮线，统一为四周均匀 1px 细边框 -->
+                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="#D0D8E2" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#B8C6D6" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#09090B" />
+                    <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="#D0D8E2" />
+                    <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="#09090B" />
+                    <SolidColorBrush x:Key="TextControlBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#F9FAFC" />
+                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#FFFFFF" />
+                    <Thickness x:Key="TextControlBorderThemeThickness">1</Thickness>
+                    <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
@@ -69,6 +91,16 @@
             <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#3F3F46" />
             <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#4409090B" />
             <CornerRadius x:Key="ContentDialogButtonCornerRadius">8</CornerRadius>
+            <SolidColorBrush x:Key="TextControlBorderBrush" Color="#D0D8E2" />
+            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#B8C6D6" />
+            <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#09090B" />
+            <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="#D0D8E2" />
+            <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="#09090B" />
+            <SolidColorBrush x:Key="TextControlBackground" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#F9FAFC" />
+            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#FFFFFF" />
+            <Thickness x:Key="TextControlBorderThemeThickness">1</Thickness>
+            <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
 
             <!-- HarmonyOS Sans SC Static TTF Typography Tokens (Never override SymbolThemeFontFamily) -->
             <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
@@ -1028,6 +1060,15 @@
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
+            </Style>
+
+            <!-- 全局统一 TextBox 视觉：消除默认底部白色高光线，采用四周均匀 1px 细边框 -->
+            <Style TargetType="TextBox">
+                <Setter Property="BorderBrush" Value="{StaticResource HairlineBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Padding" Value="10,4,10,4" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>

@@ -284,9 +284,12 @@ internal sealed class NotificationToastOverlay : IDisposable
     private long _lastFrameTicks;
     private int _testSequence;
     private bool _poolWarmedUp;
+    private int _fullscreenMissedCount;
+    private readonly List<string> _fullscreenMissedSenders = [];
 
     public event Action<IncomingMessageNotification>? CardActivated;
     public event Action<IncomingMessageNotification>? CardMuteRequested;
+    public event Action? SummaryCardActivated;
 
     public NotificationToastOverlay(DispatcherQueue dispatcher)
     {
@@ -364,6 +367,8 @@ internal sealed class NotificationToastOverlay : IDisposable
         _fullscreenSuppressed = suppress;
         if (suppress)
         {
+            _fullscreenMissedCount = 0;
+            _fullscreenMissedSenders.Clear();
             for (int i = _cards.Count - 1; i >= 0; i--)
             {
                 if (!_cards[i].IsTestCard)
@@ -374,12 +379,63 @@ internal sealed class NotificationToastOverlay : IDisposable
             RelayoutCards(immediate: true);
             PresentAllDirtyOrMoved(forcePresent: true);
         }
+        else if (_fullscreenMissedCount > 0)
+        {
+            int missedTotal = _fullscreenMissedCount;
+            var missedNames = _fullscreenMissedSenders.ToList();
+            _fullscreenMissedCount = 0;
+            _fullscreenMissedSenders.Clear();
+
+            if (!_disposed && _settings.Enabled && _settings.ShowFullscreenSummaryOnExit)
+            {
+                bool en = LocalizationService.IsEnglish;
+                string sendersPart = missedNames.Count > 0
+                    ? string.Join(en ? ", " : "、", missedNames.Take(4))
+                    : "";
+                string preview = en
+                    ? (sendersPart.Length > 0
+                        ? $"From {sendersPart} · Click to view Notification History"
+                        : "Click to open Notification History drawer")
+                    : (sendersPart.Length > 0
+                        ? $"来自 {sendersPart} · 点击打开最近通知记录回看"
+                        : "点击打开最近通知记录回看");
+
+                EnqueueCard(new IncomingMessageNotification
+                {
+                    AppKey = "summary",
+                    ProcessName = "",
+                    SenderName = en
+                        ? $"Missed {missedTotal} message(s) during Fullscreen"
+                        : $"全屏免打扰期间收到 {missedTotal} 条新消息",
+                    MessagePreview = preview,
+                    UnreadCount = missedTotal,
+                    ReceivedAt = DateTime.Now
+                }, isTest: false, _settings, customDurationSec: 7.2);
+            }
+        }
     }
 
     public void PushNotification(IncomingMessageNotification notification)
     {
-        if (_disposed || !_settings.Enabled || _fullscreenSuppressed)
+        if (_disposed || !_settings.Enabled)
             return;
+
+        if (_fullscreenSuppressed)
+        {
+            _fullscreenMissedCount += Math.Max(1, notification.UnreadCount);
+            string senderTag = _settings.PrivacyMode
+                ? NotificationHubSettings.GetAppDisplayName(notification.AppKey)
+                : (!string.IsNullOrWhiteSpace(notification.SenderName)
+                    ? notification.SenderName.Trim()
+                    : NotificationHubSettings.GetAppDisplayName(notification.AppKey));
+            if (!string.IsNullOrWhiteSpace(senderTag) &&
+                !_fullscreenMissedSenders.Contains(senderTag, StringComparer.OrdinalIgnoreCase) &&
+                _fullscreenMissedSenders.Count < 6)
+            {
+                _fullscreenMissedSenders.Add(senderTag);
+            }
+            return;
+        }
 
         EnqueueCard(notification, isTest: false, _settings, customDurationSec: null);
     }
@@ -1165,10 +1221,15 @@ internal sealed class NotificationToastOverlay : IDisposable
         float bodyMaxW = Math.Max(40f * s, (cx + cw - rightPad) - textX);
 
         bool privacy = _settings.PrivacyMode;
-        string appLabel = card.Notification.AppKey.Equals("qq", StringComparison.OrdinalIgnoreCase) ? "QQ" : "微信";
-        string titleText = privacy ? appLabel : (string.IsNullOrWhiteSpace(card.Notification.SenderName) ? appLabel : card.Notification.SenderName);
-        string bodyText = privacy
-            ? (card.Notification.UnreadCount > 1 ? $"收到 {card.Notification.UnreadCount} 条新消息" : "收到一条新消息")
+        bool isSummaryCard = string.Equals(card.Notification.AppKey, "summary", StringComparison.OrdinalIgnoreCase);
+        string appLabel = NotificationHubSettings.GetAppDisplayName(card.Notification.AppKey);
+        string titleText = (privacy && !isSummaryCard)
+            ? appLabel
+            : (string.IsNullOrWhiteSpace(card.Notification.SenderName) ? appLabel : card.Notification.SenderName);
+        string bodyText = (privacy && !isSummaryCard)
+            ? (card.Notification.UnreadCount > 1
+                ? (LocalizationService.IsEnglish ? $"{card.Notification.UnreadCount} new messages received" : $"收到 {card.Notification.UnreadCount} 条新消息")
+                : LocalizationService.Tr("收到一条新消息", "1 new message received"))
             : card.Notification.MessagePreview;
 
         uint priCol = _isDarkTheme
@@ -1460,13 +1521,19 @@ internal sealed class NotificationToastOverlay : IDisposable
             }
             else
             {
-                bool isQq = item.AppKey.Equals("qq", StringComparison.OrdinalIgnoreCase);
-                uint topBrand = isQq
-                    ? BookmarkGdiPlus.ToArgb(255, 42, 198, 255)
-                    : BookmarkGdiPlus.ToArgb(255, 22, 206, 112);
-                uint botBrand = isQq
-                    ? BookmarkGdiPlus.ToArgb(255, 10, 146, 232)
-                    : BookmarkGdiPlus.ToArgb(255, 5, 168, 82);
+                string keyLower = (item.AppKey ?? "").Trim().ToLowerInvariant();
+                (uint topBrand, uint botBrand, string glyph) = keyLower switch
+                {
+                    "qq" => (BookmarkGdiPlus.ToArgb(255, 42, 198, 255), BookmarkGdiPlus.ToArgb(255, 10, 146, 232), "Q"),
+                    "wecom" => (BookmarkGdiPlus.ToArgb(255, 56, 189, 248), BookmarkGdiPlus.ToArgb(255, 37, 99, 235), LocalizationService.Tr("企", "WC")),
+                    "tim" => (BookmarkGdiPlus.ToArgb(255, 96, 165, 250), BookmarkGdiPlus.ToArgb(255, 37, 99, 235), "T"),
+                    "telegram" => (BookmarkGdiPlus.ToArgb(255, 56, 189, 248), BookmarkGdiPlus.ToArgb(255, 2, 132, 199), "TG"),
+                    "discord" => (BookmarkGdiPlus.ToArgb(255, 129, 140, 248), BookmarkGdiPlus.ToArgb(255, 79, 70, 229), "DC"),
+                    "feishu" => (BookmarkGdiPlus.ToArgb(255, 45, 212, 191), BookmarkGdiPlus.ToArgb(255, 37, 99, 235), LocalizationService.Tr("飞", "FS")),
+                    "dingtalk" => (BookmarkGdiPlus.ToArgb(255, 59, 130, 246), BookmarkGdiPlus.ToArgb(255, 29, 78, 216), LocalizationService.Tr("钉", "DT")),
+                    "summary" => (BookmarkGdiPlus.ToArgb(255, 251, 146, 60), BookmarkGdiPlus.ToArgb(255, 234, 88, 12), LocalizationService.Tr("汇", "∑")),
+                    _ => (BookmarkGdiPlus.ToArgb(255, 22, 206, 112), BookmarkGdiPlus.ToArgb(255, 5, 168, 82), LocalizationService.Tr("微", "WX"))
+                };
 
                 var bp1 = new BookmarkGdiPlus.PointF { X = ix, Y = iy };
                 var bp2 = new BookmarkGdiPlus.PointF { X = ix, Y = iy + isz };
@@ -1476,9 +1543,9 @@ internal sealed class NotificationToastOverlay : IDisposable
                     BookmarkGdiPlus.GdipDeleteBrush(bBrush);
                 }
 
-                string glyph = isQq ? "Q" : "微";
+                float glyphFont = glyph.Length >= 2 ? isz * 0.36f : isz * 0.46f;
                 uint wCol = BookmarkGdiPlus.ToArgb(255, 255, 255, 255);
-                DrawCrispText(g, glyph, ix, iy, isz, isz, isz * 0.46f, wCol, bold: true, singleLine: true, rightAlign: false, centerAlign: true);
+                DrawCrispText(g, glyph, ix, iy, isz, isz, glyphFont, wCol, bold: true, singleLine: true, rightAlign: false, centerAlign: true);
             }
 
             // 图标容器精细高光描边
@@ -1921,6 +1988,17 @@ internal sealed class NotificationToastOverlay : IDisposable
             case NativeMethods.WM_MOUSEACTIVATE:
                 return (IntPtr)NativeMethods.MA_NOACTIVATE;
 
+            case 0x007E: // WM_DISPLAYCHANGE
+            case 0x02E0: // WM_DPICHANGED
+                if (!_disposed && _cards.Count > 0)
+                {
+                    for (int i = 0; i < _cards.Count; i++)
+                        _cards[i].SurfaceDirty = true;
+                    RelayoutCards(immediate: true);
+                    PresentAllDirtyOrMoved(forcePresent: true);
+                }
+                return IntPtr.Zero;
+
             case NativeMethods.WM_SETCURSOR:
             {
                 bool onCard = card is { IsHovered: true };
@@ -2015,7 +2093,10 @@ internal sealed class NotificationToastOverlay : IDisposable
                     DismissCardImmediate(card);
                     if (!(onClose && wasClosePressed))
                     {
-                        CardActivated?.Invoke(notif);
+                        if (string.Equals(notif.AppKey, "summary", StringComparison.OrdinalIgnoreCase))
+                            SummaryCardActivated?.Invoke();
+                        else
+                            CardActivated?.Invoke(notif);
                     }
                 }
                 return IntPtr.Zero;
@@ -2073,8 +2154,12 @@ internal sealed class NotificationToastOverlay : IDisposable
             ExePath = notif.ExePath,
             ProcessId = notif.ProcessId,
             SourceHwnd = IntPtr.Zero,
-            SenderName = $"已屏蔽「{notif.SenderName}」",
-            MessagePreview = "该会话将不再弹出桌面通知，可在设置页「清空已屏蔽会话」恢复。",
+            SenderName = LocalizationService.IsEnglish
+                ? $"Muted \"{notif.SenderName}\""
+                : $"已屏蔽「{notif.SenderName}」",
+            MessagePreview = LocalizationService.Tr(
+                "该会话将不再弹出桌面通知，可在设置页「清空已屏蔽会话」恢复。",
+                "This chat will no longer show desktop toasts. Restore anytime in Notification Hub settings."),
             UnreadCount = 0,
             ReceivedAt = DateTime.Now
         }, isTest: true, _settings, customDurationSec: 2.2);
@@ -2095,6 +2180,8 @@ internal sealed class NotificationToastOverlay : IDisposable
             return;
         }
         RelayoutCards(immediate: false);
+        PresentAllDirtyOrMoved(forcePresent: false);
+        ResumeHighFreqAnimTimer(resetClock: true);
     }
 
     public void Dispose()

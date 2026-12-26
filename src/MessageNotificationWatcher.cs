@@ -1400,6 +1400,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
         bool isMuted = helpText.Contains("免打扰", StringComparison.Ordinal) ||
                        helpText.Contains("已静音", StringComparison.Ordinal);
         int unread = 0;
+        bool sawTimeToken = false;
         var previewParts = new List<string>();
 
         for (int i = 1; i < tokens.Count; i++)
@@ -1419,13 +1420,18 @@ internal sealed class MessageNotificationWatcher : IDisposable
                 unread = Math.Max(unread, cnt);
                 continue;
             }
-            if (int.TryParse(t, out int badgeNum) && badgeNum > 0 && badgeNum <= 999 && i >= tokens.Count - 2)
+            if (s_pureTimeRegex.IsMatch(t))
+            {
+                sawTimeToken = true;
+                continue;
+            }
+            // 仅当已提取出消息正文与时间戳且该纯数字位于末尾独立角标节点时才视为未读数，杜绝纯数字聊天内容（如 "1" / "666"）误报未读
+            if (sawTimeToken && previewParts.Count > 0 && i == tokens.Count - 1 &&
+                int.TryParse(t, out int badgeNum) && badgeNum > 0 && badgeNum <= 99)
             {
                 unread = Math.Max(unread, badgeNum);
                 continue;
             }
-            if (s_pureTimeRegex.IsMatch(t))
-                continue;
             if (t.StartsWith("[草稿]", StringComparison.Ordinal))
                 return null;
 
@@ -1584,6 +1590,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        MessageReceived = null;
 
         try { _wechatContext.WakeSignal.Set(); } catch (ObjectDisposedException) { }
         try { _qqContext.WakeSignal.Set(); } catch (ObjectDisposedException) { }
@@ -1635,7 +1642,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
     // ───────────────────────── 扩展 IM 监听与点击通知自动定位会话 ─────────────────────────
 
     private static readonly Regex s_titleBadgeRegex = new(
-        @"(?:\((?<c1>\d+)\+?\)|\[(?<c2>\d+)\+?\]|（(?<c3>\d+)\+?）)",
+        @"^(?:\s*[•\*]?\s*)(?:\((?<c1>\d{1,3})\+?\)|\[(?<c2>\d{1,3})\+?\]|（(?<c3>\d{1,3})\+?）)|(?:\((?<c4>\d{1,3})\+?\)|\[(?<c5>\d{1,3})\+?\]|（(?<c6>\d{1,3})\+?）)\s*$",
         RegexOptions.Compiled);
 
     private bool IsExtAppEnabled(NotificationHubSettings cfg, string appKey) => cfg.Enabled && appKey switch
@@ -1744,14 +1751,16 @@ internal sealed class MessageNotificationWatcher : IDisposable
             // 若标题本身没有计数，轻量探测前排 UIA 会话项未读角标（兼容企业微信/钉钉/飞书/TIM）
             string detectedSender = ext.Label;
             string detectedPreview = LocalizationService.Tr("收到一条新消息，点击卡片唤出查看", "New unread message received");
+            string stateSignature = title;
             if (badgeCount <= 0 && pUia != IntPtr.Zero && pTrueCond != IntPtr.Zero &&
                 ext.AppKey is "wecom" or "dingtalk" or "feishu" or "tim")
             {
-                if (TryProbeGenericUiaUnread(pUia, pTrueCond, target.Value.Hwnd, out int uiaCnt, out string uiaSender, out string uiaPreview))
+                if (TryProbeGenericUiaUnread(pUia, pTrueCond, target.Value.Hwnd, out int uiaCnt, out string uiaSender, out string uiaPreview, out string uiaSig))
                 {
                     badgeCount = uiaCnt;
                     if (!string.IsNullOrWhiteSpace(uiaSender)) detectedSender = uiaSender;
                     if (!string.IsNullOrWhiteSpace(uiaPreview)) detectedPreview = uiaPreview;
+                    stateSignature = $"{title}||{uiaSig}";
                 }
             }
             else if (badgeCount > 0 && !string.IsNullOrWhiteSpace(title))
@@ -1765,15 +1774,15 @@ internal sealed class MessageNotificationWatcher : IDisposable
             if (!_extTitleTrackers.TryGetValue(ext.AppKey, out var prev))
             {
                 // 首次建立基线，不补弹历史未读
-                _extTitleTrackers[ext.AppKey] = (badgeCount, title, now);
+                _extTitleTrackers[ext.AppKey] = (badgeCount, stateSignature, now);
                 continue;
             }
 
             bool increased = badgeCount > prev.LastCount && badgeCount > 0;
             bool changedWhileUnread = badgeCount > 0 &&
-                                      !string.Equals(title, prev.LastTitle, StringComparison.Ordinal) &&
+                                      !string.Equals(stateSignature, prev.LastTitle, StringComparison.Ordinal) &&
                                       (now - prev.LastEmitTick >= 3500);
-            _extTitleTrackers[ext.AppKey] = (badgeCount, title, increased || changedWhileUnread ? now : prev.LastEmitTick);
+            _extTitleTrackers[ext.AppKey] = (badgeCount, stateSignature, increased || changedWhileUnread ? now : prev.LastEmitTick);
 
             if ((increased || changedWhileUnread) && !cfg.IsSenderMuted(ext.AppKey, detectedSender))
             {
@@ -1798,9 +1807,13 @@ internal sealed class MessageNotificationWatcher : IDisposable
         if (string.IsNullOrWhiteSpace(title)) return 0;
         var m = s_titleBadgeRegex.Match(title);
         if (!m.Success) return 0;
-        string raw = m.Groups["c1"].Success ? m.Groups["c1"].Value
-            : (m.Groups["c2"].Success ? m.Groups["c2"].Value : m.Groups["c3"].Value);
-        return int.TryParse(raw, out int cnt) && cnt > 0 ? cnt : 0;
+        for (int g = 1; g <= 6; g++)
+        {
+            var grp = m.Groups[$"c{g}"];
+            if (grp.Success && int.TryParse(grp.Value, out int cnt) && cnt > 0)
+                return cnt;
+        }
+        return 0;
     }
 
     private static string CleanTitleForPreview(string title, string fallbackLabel)
@@ -1857,11 +1870,13 @@ internal sealed class MessageNotificationWatcher : IDisposable
         IntPtr hwnd,
         out int unreadCount,
         out string senderName,
-        out string preview)
+        out string preview,
+        out string unreadSignature)
     {
         unreadCount = 0;
         senderName = "";
         preview = "";
+        unreadSignature = "";
         IntPtr pRoot = IntPtr.Zero;
         IntPtr pAll = IntPtr.Zero;
         try
@@ -1887,7 +1902,9 @@ internal sealed class MessageNotificationWatcher : IDisposable
                 return false;
 
             int cap = Math.Min(len, 120);
-            for (int i = 0; i < cap; i++)
+            int matchedSessions = 0;
+            var sigParts = new List<string>(4);
+            for (int i = 0; i < cap && matchedSessions < MaxSessionScanCount; i++)
             {
                 IntPtr pEl = IntPtr.Zero;
                 try
@@ -1906,16 +1923,26 @@ internal sealed class MessageNotificationWatcher : IDisposable
                     var parsed = ParseGenericSessionItem(rawName, help, pEl, elVtbl, pTrueCond);
                     if (parsed != null && parsed.UnreadCount > 0 && !parsed.IsMuted)
                     {
-                        unreadCount = parsed.UnreadCount;
-                        senderName = parsed.SenderName;
-                        preview = parsed.MessagePreview;
-                        return true;
+                        if (matchedSessions == 0)
+                        {
+                            senderName = parsed.SenderName;
+                            preview = parsed.MessagePreview;
+                        }
+                        unreadCount += parsed.UnreadCount;
+                        matchedSessions++;
+                        sigParts.Add($"{parsed.SenderName}:{parsed.UnreadCount}:{NormalizePreviewForDiff(parsed.MessagePreview)}");
                     }
                 }
                 finally
                 {
                     if (pEl != IntPtr.Zero) ReleaseCom(pEl);
                 }
+            }
+
+            if (unreadCount > 0)
+            {
+                unreadSignature = string.Join("|", sigParts);
+                return true;
             }
         }
         catch { }
@@ -1991,18 +2018,31 @@ internal sealed class MessageNotificationWatcher : IDisposable
                         if (ctrl != UiaListItemControlTypeId && ctrl != UiaGroupControlTypeId)
                             continue;
 
-                        string name = ReadBstrProperty(pEl, elVtbl, 23);
+                        string name = ReadBstrProperty(pEl, elVtbl, 23).Trim();
                         string cls = ReadBstrProperty(pEl, elVtbl, 30);
+                        if (cls.Contains("message", StringComparison.OrdinalIgnoreCase) ||
+                            cls.Contains("chat-msg", StringComparison.OrdinalIgnoreCase) ||
+                            cls.Contains("bubble", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
                         bool match = !string.IsNullOrWhiteSpace(name) &&
                                      (name.Equals(cleanSender, StringComparison.OrdinalIgnoreCase) ||
                                       name.StartsWith(cleanSender + " ", StringComparison.OrdinalIgnoreCase) ||
                                       name.StartsWith(cleanSender + "\n", StringComparison.OrdinalIgnoreCase) ||
-                                      name.Contains(cleanSender, StringComparison.OrdinalIgnoreCase));
+                                      name.StartsWith(cleanSender + "\r", StringComparison.OrdinalIgnoreCase) ||
+                                      name.StartsWith(cleanSender + "\t", StringComparison.OrdinalIgnoreCase));
 
                         if (!match && appKey == "qq" && cls.Contains("recent-contact-item", StringComparison.OrdinalIgnoreCase))
                         {
                             var parsed = ParseQqSessionItem(pEl, elVtbl, cls, pTrueCond);
                             match = parsed != null && string.Equals(parsed.SenderName, cleanSender, StringComparison.OrdinalIgnoreCase);
+                        }
+                        else if (!match && ctrl == UiaListItemControlTypeId && !string.IsNullOrWhiteSpace(name))
+                        {
+                            string firstLine = name.Split(['\r', '\n', '\t'], 2)[0].Trim();
+                            match = string.Equals(firstLine, cleanSender, StringComparison.OrdinalIgnoreCase);
                         }
 
                         if (!match) continue;

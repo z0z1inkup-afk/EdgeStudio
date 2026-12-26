@@ -511,13 +511,13 @@ public static class PersonalizationDialogs
             initialLuminousDisplayMode: config.Bookmark.LuminousDisplayMode,
             initialAnchorMode: config.Bookmark.BookmarkAnchorMode);
 
-        // ── Tab 1：书签外观（左侧控制区补响应式 ScrollViewer 防高 DPI 裁切）──
+        // ── Tab 1：书签外观（左侧控制区补足右侧 16px 滚动安全边距，确保与滚动条清晰分隔）──
         var tabAppearanceScroll = new ScrollViewer
         {
             MaxHeight = scrollMaxH,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(0, 0, 4, 0),
+            Padding = new Thickness(0, 0, 16, 0),
             Content = styleEditor.LeftPanel
         };
 
@@ -625,7 +625,7 @@ public static class PersonalizationDialogs
         string slotMods = HotkeyManager.NormalizeModifiersString(config.Bookmark.SlotHotkeyModifiers);
 
         var (wheelRow, tglWheelSwitch, _) = SettingsUiKit.CreateToggleRow(
-            "底座滚轮切窗", "悬停胶囊底座上下滚动快速轮换", config.Bookmark.EnableEdgeWheelSwitch);
+            "底座滚轮切窗", "悬停多窗底座上下滚动快速轮换", config.Bookmark.EnableEdgeWheelSwitch);
         var (slotRow, tglSlotHotkeys, _) = SettingsUiKit.CreateToggleRow(
             $"{slotMods}+1~0 槽位热键", "按住窥视 · 短按锁定切换前 10 个软件", config.Bookmark.EnableSlotHotkeys);
         var slotTitleTb = ((slotRow.Children[0] as StackPanel)?.Children[0] as TextBlock);
@@ -642,7 +642,7 @@ public static class PersonalizationDialogs
             CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
             Language = "zh-CN"
         };
-        txtSlotMod.GotFocus += (_, _) => txtSlotMod.Text = "请按修饰键 (如 Ctrl+Alt)...";
+        txtSlotMod.GotFocus += (_, _) => txtSlotMod.Text = LocalizationService.Tr("请按修饰键 (如 Ctrl+Alt)...", "Hold modifiers (e.g. Ctrl+Alt)...");
         txtSlotMod.LostFocus += (_, _) => txtSlotMod.Text = $"{slotMods} + 1~0";
         txtSlotMod.PreviewKeyDown += (_, e) =>
         {
@@ -656,7 +656,8 @@ public static class PersonalizationDialogs
             {
                 slotMods = HotkeyManager.FormatModifiers(mods);
                 txtSlotMod.Text = $"{slotMods} + 1~0";
-                if (slotTitleTb != null) slotTitleTb.Text = $"{slotMods}+1~0 槽位热键";
+                if (slotTitleTb != null)
+                    slotTitleTb.Text = LocalizationService.Tr($"{slotMods}+1~0 槽位热键", $"{slotMods}+1~0 Slot Hotkeys");
             }
         };
         txtSlotMod.PreviewKeyUp += (_, e) =>
@@ -679,6 +680,15 @@ public static class PersonalizationDialogs
             slotModRow.Visibility = tglSlotHotkeys.IsOn ? Visibility.Visible : Visibility.Collapsed;
         };
 
+        var slotConflictWarn = new TextBlock
+        {
+            Visibility = Visibility.Collapsed,
+            FontFamily = SettingsUiKit.EditorialFont,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ThemeManager.GetBrush("DangerTextBrush", Color.FromArgb(255, 220, 38, 38))
+        };
+
         var quickCtrlBody = new StackPanel { Spacing = 10 };
         quickCtrlBody.Children.Add(wheelRow);
         quickCtrlBody.Children.Add(new Border
@@ -688,6 +698,7 @@ public static class PersonalizationDialogs
         });
         quickCtrlBody.Children.Add(slotRow);
         quickCtrlBody.Children.Add(slotModRow);
+        quickCtrlBody.Children.Add(slotConflictWarn);
         tabTriggerLeft.Children.Add(SettingsUiKit.CreateCard("快捷操控", quickCtrlBody, new Thickness(14, 11, 14, 11)));
 
         var compatBody = new StackPanel { Spacing = 6 };
@@ -819,7 +830,7 @@ public static class PersonalizationDialogs
             MaxHeight = scrollMaxH,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(0, 0, 4, 0),
+            Padding = new Thickness(0, 0, 16, 0),
             Visibility = Visibility.Collapsed,
             Content = tabTriggerLeft
         };
@@ -874,6 +885,55 @@ public static class PersonalizationDialogs
             styleEditor.ApplyStyle(defGlobal.DefaultStyle, defGlobal.LuminousDisplayMode, defGlobal.BookmarkAnchorMode);
             styleEditor.SetTopmostPreview(defGlobal.IsBookmarkTopmost);
             onTopmostPreviewChanged?.Invoke(defGlobal.IsBookmarkTopmost);
+        };
+
+        dlg.PrimaryButtonClick += (_, args) =>
+        {
+            slotConflictWarn.Visibility = Visibility.Collapsed;
+            if (!tglSlotHotkeys.IsOn)
+                return;
+
+            string normMods = HotkeyManager.NormalizeModifiersString(slotMods);
+            if (config.Bookmark.EnableFullscreenSlotHotkeys &&
+                string.Equals(normMods, config.Bookmark.FullscreenSlotHotkeyModifiers, StringComparison.OrdinalIgnoreCase))
+            {
+                args.Cancel = true;
+                tabBar.SetSelectedIndex(1);
+                slotConflictWarn.Text = LocalizationService.Tr(
+                    $"当前槽位修饰键 ({normMods}) 与已启用的「全屏穿透唤出槽位」相同，请更换修饰键或前往快捷键设置调整。",
+                    $"Slot modifier ({normMods}) conflicts with Fullscreen Slot Override. Choose a different modifier.");
+                slotConflictWarn.Visibility = Visibility.Visible;
+                return;
+            }
+
+            uint slotBits = HotkeyManager.ParseModifiersExact(normMods);
+            string[] globalRaws =
+            [
+                config.Hotkeys.ToggleSlide,
+                config.Hotkeys.ToggleBindWindow,
+                config.Hotkeys.TogglePinWindow,
+                config.Hotkeys.TogglePause,
+                config.Hotkeys.ToggleDeepHideTray,
+                config.Hotkeys.ToggleMainWindow,
+                config.Hotkeys.ToggleSecondaryTray
+            ];
+            foreach (string raw in globalRaws)
+            {
+                if (!string.IsNullOrWhiteSpace(raw) &&
+                    HotkeyManager.TryParse(raw, out var gSpec) &&
+                    !gSpec.IsEmpty &&
+                    gSpec.Modifiers == slotBits &&
+                    gSpec.VirtualKey is >= '0' and <= '9')
+                {
+                    args.Cancel = true;
+                    tabBar.SetSelectedIndex(1);
+                    slotConflictWarn.Text = LocalizationService.Tr(
+                        $"槽位热键 ({normMods} + 1~0) 与现有全局快捷键「{gSpec}」冲突。",
+                        $"Slot hotkeys ({normMods} + 1~0) conflict with global shortcut '{gSpec}'.");
+                    slotConflictWarn.Visibility = Visibility.Visible;
+                    return;
+                }
+            }
         };
 
         dlg.Content = root;
@@ -1011,18 +1071,18 @@ public sealed class BookmarkStyleEditorControl
         RootElement.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         RootElement.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(260) });
 
-        // ── 左侧控制区（3 组清晰模块，一屏零滚动）──
-        _leftControlsRoot = new StackPanel { Spacing = 8, Padding = new Thickness(0, 0, 2, 2) };
+        // ── 左侧控制区（3 组统一外框卡片，严丝合缝左右对齐）──
+        _leftControlsRoot = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 0, 2) };
 
-        // 1. 2 列双形态大卡片（紧凑堆叠胶囊簇 [推荐] | 极简光丝磁针）
+        // 1. 2 列双形态大卡片（多窗底座 [推荐] | 彩色细条）
         var shapeGrid = new Grid { ColumnSpacing = 10 };
         shapeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         shapeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var shapeDefs = new (BookmarkShapeStyle Shape, string Name, string Desc, bool Recommended)[]
         {
-            (BookmarkShapeStyle.MiniDock, "紧凑堆叠胶囊簇", "统一胶囊底座 · 滚轮切窗", true),
-            (BookmarkShapeStyle.LuminousThread, "极简光丝磁针", "常驻彩色标签 · 可切 3px 光丝", false)
+            (BookmarkShapeStyle.MiniDock, "多窗底座", "多个软件合并收纳 · 滚轮快速切窗", true),
+            (BookmarkShapeStyle.LuminousThread, "彩色细条", "贴边彩色细条 · 悬停展开标签", false)
         };
 
         for (int i = 0; i < shapeDefs.Length; i++)
@@ -1075,7 +1135,7 @@ public sealed class BookmarkStyleEditorControl
                     Background = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235)),
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, -3, -3, 0),
+                    Margin = new Thickness(0),
                     IsHitTestVisible = false,
                     Child = new TextBlock
                     {
@@ -1112,10 +1172,10 @@ public sealed class BookmarkStyleEditorControl
             shapeGrid.Children.Add(card);
             _shapeCards.Add((shape, card, thumb, tbTitle));
         }
-        _leftControlsRoot.Children.Add(shapeGrid);
+        _leftControlsRoot.Children.Add(SettingsUiKit.CreateCard("书签形态", shapeGrid, new Thickness(14, 10, 14, 10)));
 
         // 2. 视觉风格卡片：配色质感 (+ 静默形态并排零增高) + 显示内容
-        var visualBody = new StackPanel { Spacing = 8 };
+        var visualBody = new StackPanel { Spacing = 12 };
 
         _accentAndModeRow = new Grid { ColumnSpacing = 0 };
         _accentAndModeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1149,8 +1209,8 @@ public sealed class BookmarkStyleEditorControl
 
         visualBody.Children.Add(_accentAndModeRow);
 
-        var contentGroup = new StackPanel { Spacing = 5 };
-        contentGroup.Children.Add(SettingsUiKit.CreateFieldLabel("显示内容", "胶囊底座与展开态同步"));
+        var contentGroup = new StackPanel { Spacing = 6 };
+        contentGroup.Children.Add(SettingsUiKit.CreateFieldLabel("显示内容", "多窗底座与展开态同步"));
         int initContentIdx = (_draft.ShowIcon, _draft.ShowName) switch
         {
             (true, false) => 0,
@@ -1167,7 +1227,7 @@ public sealed class BookmarkStyleEditorControl
         _leftControlsRoot.Children.Add(SettingsUiKit.CreateCard("视觉风格", visualBody, new Thickness(14, 10, 14, 10)));
 
         // 3. 透明度与位置卡片：静默透明度 + 书签悬停位置 + 窗口展开对齐
-        var paramCardBody = new StackPanel { Spacing = 7 };
+        var paramCardBody = new StackPanel { Spacing = 12 };
         var (idleRow, sldIdle, _, _) = SettingsUiKit.CreateSliderRow(
             "静默透明度", "悬停书签时自动提亮至清晰状态", 25, 100, 1,
             Math.Clamp(_draft.IdleOpacityPercent, 25, 100),
@@ -1349,7 +1409,7 @@ public sealed class BookmarkStyleEditorControl
         stageCanvas.Children.Add(_previewMiniDockBorder);
         stageCanvas.Children.Add(_previewExpandedListPanel);
 
-        var pillSize = SettingsUiKit.CreateMetaPill("胶囊底座", out _pillSizeText);
+        var pillSize = SettingsUiKit.CreateMetaPill("多窗底座", out _pillSizeText);
         var pillState = SettingsUiKit.CreateMetaPill("静默 75%", out _pillStateText);
         PreviewStage = SettingsUiKit.CreateDesktopPreviewStage(
             260,
@@ -1733,8 +1793,8 @@ public sealed class BookmarkStyleEditorControl
         Canvas.SetZIndex(_mockWindowBox, _isTopmostPreview ? 0 : 2);
 
         _pillSizeText.Text = style.ShapeStyle == BookmarkShapeStyle.LuminousThread
-            ? (SelectedLuminousDisplayMode == LuminousDisplayMode.ExpandedList ? "常驻罗列" : "贴边微露")
-            : "胶囊底座";
+            ? (SelectedLuminousDisplayMode == LuminousDisplayMode.ExpandedList ? "常驻罗列" : "彩色细条")
+            : "多窗底座";
         _pillStateText.Text = _isPreviewHovered
             ? (showExpandedList ? "悬停 100%" : $"悬停 {style.HoverOpacityPercent}%")
             : $"静默 {style.IdleOpacityPercent}%";

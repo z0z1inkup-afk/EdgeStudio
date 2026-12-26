@@ -201,17 +201,17 @@
                         x:Name="LeftControlCard"
                         Grid.Row="1">
 
-                        <Grid RowSpacing="14" Padding="20,18,14,18">
+                        <Grid RowSpacing="14" Padding="20,18,20,18">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
-                            <!-- 一级标题栏：独立衬底、徽标与分割线，明显区隔于下方滚动内容 -->
+                            <!-- 一级标题栏：独立衬底、徽标与分割线，与下方分组卡片、底部按钮严丝合缝左右齐平 -->
                             <Border
                                 Grid.Row="0"
-                                Margin="0,0,6,0"
+                                Margin="0"
                                 Padding="14,12"
                                 CornerRadius="12"
                                 Background="{StaticResource SubtleSurfaceBrush}"
@@ -256,8 +256,8 @@
                                 </Grid>
                             </Border>
 
-                            <!-- 留足右侧 20px 安全边距，确保滚动条 hover 展开时绝不遮挡开关 -->
-                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,2,20,2">
+                            <!-- 滚动条外挂在右侧留白槽中，确保分组卡片与上下模块左右边缘 100% 齐平且不被滚动条遮挡 -->
+                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,0,-14,0" Padding="0,2,14,2">
                                 <StackPanel x:Name="PreferencesStack" Spacing="10">
                                     <!-- 分组卡片 01：交互方式 -->
                                     <Border
@@ -614,6 +614,7 @@
                                                             FontWeight="Normal"
                                                             Foreground="{StaticResource InkPrimaryBrush}" />
                                                         <TextBlock
+                                                            x:Name="TxtTrayDeepHideHint"
                                                             Text="点击管理要隐藏的系统托盘软件"
                                                             FontFamily="{StaticResource AppFontRegular}"
                                                             FontSize="11"
@@ -685,7 +686,7 @@
                             </ScrollViewer>
 
                             <!-- 底部三按钮统一中性克制配色与边框语言，仅通过图标颜色与分割线区分主次及退出语义 -->
-                            <StackPanel Grid.Row="2" Spacing="8" Margin="0,6,6,0">
+                            <StackPanel Grid.Row="2" Spacing="8" Margin="0,6,0,0">
                                 <Button
                                     x:Name="BtnToggleSlide"
                                     Style="{StaticResource SecondarySoftButtonStyle}"
@@ -741,7 +742,7 @@
                     x:Name="WorkspaceCard"
                     Grid.Column="1">
 
-                    <Grid RowSpacing="16" Padding="24,22,14,20">
+                    <Grid RowSpacing="16" Padding="24,22,24,20">
                         <Grid.Resources>
                             <DataTemplate x:Key="WorkspaceAppRowTemplate">
                                 <Grid
@@ -935,7 +936,7 @@
                         </Grid.RowDefinitions>
 
                         <!-- Card Header (Title * <-16px-> Action Group [gap 8px]) -->
-                        <Grid Grid.Row="0" ColumnSpacing="16" Margin="0,0,10,0">
+                        <Grid Grid.Row="0" ColumnSpacing="16" Margin="0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -950,7 +951,7 @@
                                     Foreground="{StaticResource InkPrimaryBrush}" />
                                 <TextBlock
                                     x:Name="TxtWorkspaceSubtitle"
-                                    Text="打开右侧开关即可自动贴边收纳，点「配置」可微调边缘与尺寸"
+                                    Text="打开右侧开关自动贴边"
                                     FontFamily="{StaticResource AppFontRegular}"
                                     FontSize="12"
                                     LineHeight="18"
@@ -999,7 +1000,7 @@
                         </Grid>
 
                         <!-- Workspace Filter & Presets Bar -->
-                        <Grid Grid.Row="1" ColumnSpacing="8" Margin="0,0,16,0">
+                        <Grid Grid.Row="1" ColumnSpacing="8" Margin="0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -1009,8 +1010,10 @@
                             <TextBox
                                 x:Name="TxtWorkspaceSearch"
                                 Grid.Column="0"
-                                Height="32"
+                                Height="34"
                                 CornerRadius="8"
+                                BorderThickness="1"
+                                BorderBrush="{StaticResource HairlineBorderBrush}"
                                 FontSize="12.5"
                                 PlaceholderText="搜索软件名、进程或标题..."
                                 TextChanged="OnWorkspaceSearchTextChanged" />
@@ -1024,7 +1027,7 @@
                                 x:Name="BtnWorkspacePresets"
                                 Grid.Column="2"
                                 Style="{StaticResource SecondarySoftButtonStyle}"
-                                Height="32"
+                                Height="34"
                                 Padding="10,0"
                                 CornerRadius="8"
                                 FontSize="12"
@@ -1041,7 +1044,7 @@
                         <Border
                             x:Name="EmptyWorkspaceState"
                             Grid.Row="2"
-                            Margin="0,0,10,0"
+                            Margin="0"
                             Visibility="Collapsed"
                             Background="{StaticResource HoverSurfaceBrush}"
                             BorderBrush="{StaticResource SoftDividerBrush}"
@@ -1067,8 +1070,8 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- 右侧列表留足 20px 安全边距，确保滚动条 hover 展开时绝不遮挡开关 -->
-                        <ScrollViewer x:Name="WorkspaceScrollViewer" Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="0,2,20,2">
+                        <!-- 滚动条外挂在右侧留白槽中，确保列表卡片与顶部工具栏/搜索栏右侧完全齐平 -->
+                        <ScrollViewer x:Name="WorkspaceScrollViewer" Grid.Row="2" VerticalScrollBarVisibility="Auto" Margin="0,0,-16,0" Padding="0,2,16,2">
                             <StackPanel Spacing="12">
                                 <ItemsControl
                                     x:Name="WorkspaceItemsControl"

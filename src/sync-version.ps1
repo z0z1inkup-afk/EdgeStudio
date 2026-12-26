@@ -14,6 +14,7 @@ $rootDir = Split-Path -Parent $srcDir
 $csprojPath    = Join-Path $srcDir "EdgeStudio.csproj"
 $manifestPath  = Join-Path $srcDir "app.manifest"
 $readmePath    = Join-Path $rootDir "README.md"
+$readmeEnPath  = Join-Path $rootDir "README_EN.md"
 $changelogPath = Join-Path $rootDir "CHANGELOG.md"
 $handoffPath   = Join-Path $rootDir "HANDOFF.md"
 $mainXamlPath  = Join-Path $srcDir "MainWindow.xaml"
@@ -62,10 +63,20 @@ if (-not $CheckOnly -and ($SyncManifestOnly -or $SyncAll)) {
 if (-not $CheckOnly -and $SyncAll) {
     if (Test-Path -LiteralPath $readmePath) {
         $rRaw = [System.IO.File]::ReadAllText($readmePath, [System.Text.Encoding]::UTF8)
-        $rNew = [regex]::Replace($rRaw, '\[下载最新版 v\d+\.\d+\.\d+\]', "[下载最新版 $tagVer]")
+        $rNew = [regex]::Replace($rRaw, '下载最新版 v\d+\.\d+\.\d+', "下载最新版 $tagVer")
         $rNew = [regex]::Replace($rNew, 'EdgeStudio_v\d+\.\d+\.\d+_win-x64_portable\.zip', "EdgeStudio_${tagVer}_win-x64_portable.zip")
+        $rNew = [regex]::Replace($rNew, 'Version-v\d+\.\d+\.\d+', "Version-$tagVer")
         if (Write-Utf8NoBomIfChanged $readmePath $rNew $rRaw) {
             Write-Host "[sync-version] Updated README.md -> $tagVer"
+        }
+    }
+    if (Test-Path -LiteralPath $readmeEnPath) {
+        $reRaw = [System.IO.File]::ReadAllText($readmeEnPath, [System.Text.Encoding]::UTF8)
+        $reNew = [regex]::Replace($reRaw, 'Download Latest v\d+\.\d+\.\d+', "Download Latest $tagVer")
+        $reNew = [regex]::Replace($reNew, 'EdgeStudio_v\d+\.\d+\.\d+_win-x64_portable\.zip', "EdgeStudio_${tagVer}_win-x64_portable.zip")
+        $reNew = [regex]::Replace($reNew, 'Version-v\d+\.\d+\.\d+', "Version-$tagVer")
+        if (Write-Utf8NoBomIfChanged $readmeEnPath $reNew $reRaw) {
+            Write-Host "[sync-version] Updated README_EN.md -> $tagVer"
         }
     }
 }
@@ -116,6 +127,7 @@ if ($CheckOnly -or $VerifyChangelog) {
         $rTxt = [System.IO.File]::ReadAllText($readmePath, [System.Text.Encoding]::UTF8)
         $dlMatches = [regex]::Matches($rTxt, '下载最新版 v(\d+\.\d+\.\d+)')
         $zipMatches = [regex]::Matches($rTxt, 'EdgeStudio_v(\d+\.\d+\.\d+)_win-x64_portable\.zip')
+        $badgeMatches = [regex]::Matches($rTxt, 'Version-v(\d+\.\d+\.\d+)')
         $readmeBad = $false
         foreach ($m in $dlMatches) {
             if ($m.Groups[1].Value -ne $semVer) {
@@ -129,8 +141,37 @@ if ($CheckOnly -or $VerifyChangelog) {
                 $readmeBad = $true
             }
         }
+        foreach ($m in $badgeMatches) {
+            if ($m.Groups[1].Value -ne $semVer) {
+                $errors.Add("README.md: badge version v$($m.Groups[1].Value) != $tagVer")
+                $readmeBad = $true
+            }
+        }
         if (-not $readmeBad) {
             Write-Host "[OK] README.md version references == $tagVer"
+        }
+    }
+
+    # 3.2b README_EN.md
+    if (Test-Path -LiteralPath $readmeEnPath) {
+        $reTxt = [System.IO.File]::ReadAllText($readmeEnPath, [System.Text.Encoding]::UTF8)
+        $reZipMatches = [regex]::Matches($reTxt, 'EdgeStudio_v(\d+\.\d+\.\d+)_win-x64_portable\.zip')
+        $reBadgeMatches = [regex]::Matches($reTxt, 'Version-v(\d+\.\d+\.\d+)')
+        $readmeEnBad = $false
+        foreach ($m in $reZipMatches) {
+            if ($m.Groups[1].Value -ne $semVer) {
+                $errors.Add("README_EN.md: zip filename v$($m.Groups[1].Value) != $tagVer")
+                $readmeEnBad = $true
+            }
+        }
+        foreach ($m in $reBadgeMatches) {
+            if ($m.Groups[1].Value -ne $semVer) {
+                $errors.Add("README_EN.md: badge version v$($m.Groups[1].Value) != $tagVer")
+                $readmeEnBad = $true
+            }
+        }
+        if (-not $readmeEnBad) {
+            Write-Host "[OK] README_EN.md version references == $tagVer"
         }
     }
 

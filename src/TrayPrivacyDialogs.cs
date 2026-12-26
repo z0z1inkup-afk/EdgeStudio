@@ -145,17 +145,29 @@ public static class TrayPrivacyDialogs
         var s = cfg.TrayDeepHide;
         string hk = cfg.Hotkeys.ToggleDeepHideTray;
         if (s.ProcessNames.Count == 0)
-            return "未选择软件 · 点击配置隐藏列表";
+            return LocalizationService.Tr("未选择软件 · 点击配置隐藏列表", "No apps selected · Click to configure");
 
         if (s.Enabled)
         {
-            string tail = s.IsProtected ? " · 已启用验证保护" : string.Empty;
-            return $"已深度隐藏 {s.ProcessNames.Count} 个软件图标{tail}";
+            int suppressedCount = s.ProcessNames.Count(SystemTrayManager.IsProcessAntiFlickerSuppressed);
+            int activeCount = Math.Max(0, s.ProcessNames.Count - suppressedCount);
+            string tail = s.IsProtected
+                ? LocalizationService.Tr(" · 已启用验证保护", " · Privacy Locked")
+                : string.Empty;
+            if (suppressedCount > 0)
+            {
+                return LocalizationService.Tr(
+                    $"已隐藏 {activeCount} 项（防闪烁跳过 {suppressedCount} 项）{tail}",
+                    $"{activeCount} hidden ({suppressedCount} anti-flicker skipped){tail}");
+            }
+            return LocalizationService.Tr(
+                $"已深度隐藏 {s.ProcessNames.Count} 个软件图标{tail}",
+                $"Deep-hiding {s.ProcessNames.Count} app tray icon(s){tail}");
         }
 
         return string.IsNullOrWhiteSpace(hk)
-            ? $"已选 {s.ProcessNames.Count} 个软件 · 开启后生效"
-            : $"已选 {s.ProcessNames.Count} 个软件 · {hk} 一键隐藏";
+            ? LocalizationService.Tr($"已关闭 · 保留 {s.ProcessNames.Count} 项规则", $"Off · {s.ProcessNames.Count} rule(s) saved")
+            : LocalizationService.Tr($"已关闭 · 按 {hk} 一键隐藏 ({s.ProcessNames.Count} 项)", $"Off · Press {hk} to hide ({s.ProcessNames.Count})");
     }
 
     // ───────────────────────── 验证对话框 ─────────────────────────
@@ -266,7 +278,8 @@ public static class TrayPrivacyDialogs
         btnConfirmForgotReset.Click += (_, _) =>
         {
             App.Current.ResetForgottenTrayProtectionAndRestoreAll();
-            verified = true;
+            // 安全重置已将全部托盘图标恢复至任务栏并关闭深度隐藏，此处必须返回 false 中止调用方继续弹出空白二级托盘
+            verified = false;
             dlg.Hide();
         };
 
@@ -284,20 +297,25 @@ public static class TrayPrivacyDialogs
             if (fails >= MaxVerifyAttempts)
             {
                 args.Cancel = true;
-                err.Text = "连续验证失败次数已达上限，若遗忘密码可点击下方「忘记密码或手势」安全重置。";
+                err.Text = LocalizationService.Tr(
+                    "连续验证失败次数已达上限，若遗忘密码可点击下方「忘记密码或手势」安全重置。",
+                    "Maximum attempts reached. Use Safe Reset below if you forgot your password or pattern.");
                 err.Visibility = Visibility.Visible;
                 forgotConfirmPanel.Visibility = Visibility.Visible;
                 return;
             }
 
             args.Cancel = true;
-            err.Text = $"验证未通过，还可尝试 {MaxVerifyAttempts - fails} 次";
+            err.Text = LocalizationService.Tr(
+                $"验证未通过，还可尝试 {MaxVerifyAttempts - fails} 次",
+                $"Verification failed ({MaxVerifyAttempts - fails} attempt(s) left)");
             err.Visibility = Visibility.Visible;
             if (pad != null) pad.Reset();
             else pwd!.Password = string.Empty;
         };
 
         dlg.Content = root;
+        LocalizationService.ApplyToDialog(dlg);
         await dlg.ShowAsync();
         return verified;
     }
@@ -699,18 +717,14 @@ public static class TrayPrivacyDialogs
                     if (applying && SystemTrayManager.IsProcessAntiFlickerSuppressed(proc))
                     {
                         SystemTrayManager.ResetAntiFlickerForProcess(proc);
-                        RebuildList();
+                        _ = RebuildListAsync();
                         return;
                     }
 
+                    // 严格遵守模态对话框“取消不落盘”契约：仅从当前草稿集合移出，点击「保存并应用」时再统一持久化
                     selected.Remove(proc);
                     if (rowCheckBoxes.TryGetValue(proc, out var cb))
                         cb.IsChecked = false;
-                    if (settings.ProcessNames.RemoveAll(n => string.Equals(n, proc, StringComparison.OrdinalIgnoreCase)) > 0)
-                    {
-                        App.Current.TrayManager.Reconcile();
-                        App.Current.NotifyRulesMutated();
-                    }
                     UpdateCount();
                     RebuildPoissonChips();
                 };
@@ -721,14 +735,21 @@ public static class TrayPrivacyDialogs
             }
         }
 
-        void RebuildList()
+        int rebuildVersion = 0;
+        bool dialogClosed = false;
+
+        async Task RebuildListAsync()
         {
+            int myVersion = ++rebuildVersion;
+            var icons = await Task.Run(() => SystemTrayManager.EnumerateIcons(withIcons: true));
+            if (dialogClosed || myVersion != rebuildVersion)
+                return;
+
             listPanel.Children.Clear();
             rowCheckBoxes.Clear();
             iconLookup.Clear();
             titleLookup.Clear();
 
-            var icons = SystemTrayManager.EnumerateIcons(withIcons: true);
             var groups = icons
                 .GroupBy(i => i.ProcessName, StringComparer.OrdinalIgnoreCase)
                 .OrderBy(g => g.Any(i => i.InOverflow) ? 1 : 0)
@@ -777,7 +798,7 @@ public static class TrayPrivacyDialogs
                     btnRetryHide.Click += (_, _) =>
                     {
                         SystemTrayManager.ResetAntiFlickerForProcess(procKey);
-                        RebuildList();
+                        _ = RebuildListAsync();
                     };
                     Grid.SetColumn(btnRetryHide, 1);
                     retryGrid.Children.Add(btnRetryHide);
@@ -812,6 +833,8 @@ public static class TrayPrivacyDialogs
             }
             UpdateCount();
             RebuildPoissonChips();
+            if (LocalizationService.IsEnglish)
+                LocalizationService.ApplyToVisualTree(listPanel);
         }
 
         CheckBox CreateRow(string procName, string title, string meta, TrayIconInfo? iconSource)
@@ -879,18 +902,17 @@ public static class TrayPrivacyDialogs
             return cb;
         }
 
-        btnRefresh.Click += (_, _) => RebuildList();
+        btnRefresh.Click += (_, _) => _ = RebuildListAsync();
         btnRestoreAll.Click += (_, _) =>
         {
+            // 仅清空当前对话框草稿选择（不直接清空 settings 落盘，以便用户误点后仍可通过「取消」安全放弃）
             selected.Clear();
-            settings.Enabled = true;
-            settings.ProcessNames.Clear();
-            settings.Normalize();
-            App.Current.TrayManager.RestoreAll();
-            App.Current.NotifyRulesMutated();
-            RebuildList();
+            foreach (var cb in rowCheckBoxes.Values)
+                cb.IsChecked = false;
+            UpdateCount();
+            RebuildPoissonChips();
         };
-        RebuildList();
+        _ = RebuildListAsync();
 
         // ═══════════════ Tab 2：隐私验证保护（单栏零滚动）═══════════════
         var tabProtect = new StackPanel { Spacing = 12, Visibility = Visibility.Collapsed };
@@ -1106,7 +1128,22 @@ public static class TrayPrivacyDialogs
             }
         };
 
+        var dq = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        void OnHiddenStateChangedInDialog()
+        {
+            if (!dialogClosed)
+                dq?.TryEnqueue(() => { if (!dialogClosed) _ = RebuildListAsync(); });
+        }
+
+        SystemTrayManager.HiddenStateChanged += OnHiddenStateChangedInDialog;
+        dlg.Closed += (_, _) =>
+        {
+            dialogClosed = true;
+            SystemTrayManager.HiddenStateChanged -= OnHiddenStateChangedInDialog;
+        };
+
         dlg.Content = root;
+        LocalizationService.ApplyToDialog(dlg);
 
         var res = await dlg.ShowAsync();
         if (res != ContentDialogResult.Primary)

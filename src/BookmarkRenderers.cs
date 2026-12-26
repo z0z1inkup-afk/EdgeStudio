@@ -15,6 +15,9 @@ internal sealed class BookmarkSlotInfo
     public BookmarkSlotState SlotState { get; set; } = BookmarkSlotState.Hidden;
     public bool HasUnreadPulse { get; set; }
     public float UnreadPulseIntensity { get; set; }
+    public int UnreadCount { get; set; }
+    public string UnreadSummary { get; set; } = "";
+    public bool IsMediaPlaying { get; set; }
 }
 
 internal sealed class BookmarkRenderContext
@@ -32,6 +35,9 @@ internal sealed class BookmarkRenderContext
     public BookmarkSlotState SlotState { get; set; } = BookmarkSlotState.Hidden;
     public bool HasUnreadPulse { get; set; }
     public float UnreadPulseIntensity { get; set; }
+    public int UnreadCount { get; set; }
+    public string UnreadSummary { get; set; } = "";
+    public bool IsMediaPlaying { get; set; }
     public int OpacityPercent { get; set; } = 65;
     public List<BookmarkSlotInfo> Slots { get; set; } = [];
     public int HoveredSlotIndex { get; set; } = -1;
@@ -217,16 +223,26 @@ internal static class BookmarkGdiPlus
         _ => 1.0f
     };
 
-    public static string FormatSlotTooltip(string appName, BookmarkSlotState state, bool isPinnedCompare = false)
+    public static string FormatSlotTooltip(
+        string appName,
+        BookmarkSlotState state,
+        bool isPinnedCompare = false,
+        string? unreadSummary = null,
+        bool isMediaPlaying = false)
     {
-        string baseName = isPinnedCompare ? $"[钉住] {appName}" : appName;
-        return state switch
+        string pinTag = isPinnedCompare ? LocalizationService.Tr("[钉住] ", "[Pinned] ") : "";
+        string playTag = isMediaPlaying ? "♪ " : "";
+        string baseName = $"{pinTag}{playTag}{appName}";
+        string stateText = state switch
         {
-            BookmarkSlotState.Visible => $"{baseName}（已展开）",
-            BookmarkSlotState.Minimized => $"{baseName}（已最小化 · 点击恢复）",
-            BookmarkSlotState.TrayResident => $"{baseName}（后台驻留 · 点击唤回）",
+            BookmarkSlotState.Visible => LocalizationService.Tr($"{baseName}（已展开）", $"{baseName} (Expanded)"),
+            BookmarkSlotState.Minimized => LocalizationService.Tr($"{baseName}（已最小化 · 点击恢复）", $"{baseName} (Minimized · Click to restore)"),
+            BookmarkSlotState.TrayResident => LocalizationService.Tr($"{baseName}（后台驻留 · 点击唤回）", $"{baseName} (In Tray · Click to open)"),
             _ => baseName
         };
+        return !string.IsNullOrWhiteSpace(unreadSummary)
+            ? $"{stateText}  ·  {unreadSummary.Trim()}"
+            : stateText;
     }
 
     public static void DrawSlotStateIndicator(
@@ -440,6 +456,60 @@ internal static class BookmarkGdiPlus
         {
             GdipFillEllipse(g, coreBrush, cx - coreR, cy - coreR, coreR * 2f, coreR * 2f);
             GdipDeleteBrush(coreBrush);
+        }
+    }
+
+    public static void DrawUnreadCountBadge(IntPtr g, float cx, float cy, float scale, int count)
+    {
+        if (count <= 0) return;
+        string text = count > 99 ? "99+" : count.ToString();
+        float h = 13.5f * scale;
+        float w = text.Length switch
+        {
+            1 => 13.5f * scale,
+            2 => 18.5f * scale,
+            _ => 23.0f * scale
+        };
+        float x = cx - w * 0.5f;
+        float y = cy - h * 0.5f;
+        float rad = h * 0.5f;
+
+        IntPtr pill = CreateDockedRoundedPath(x, y, w, h, rad, rad, rad, rad);
+        if (pill != IntPtr.Zero)
+        {
+            if (GdipCreateSolidFill(ToArgb(245, 239, 68, 68), out IntPtr bgBrush) == 0 && bgBrush != IntPtr.Zero)
+            {
+                GdipFillPath(g, bgBrush, pill);
+                GdipDeleteBrush(bgBrush);
+            }
+            if (GdipCreatePen1(ToArgb(215, 255, 255, 255), Math.Max(1.0f, 1.0f * scale), 2, out IntPtr pen) == 0 && pen != IntPtr.Zero)
+            {
+                GdipDrawPath(g, pen, pill);
+                GdipDeletePen(pen);
+            }
+            GdipDeletePath(pill);
+        }
+
+        DrawSingleLineText(g, text, x - 1f * scale, y - 0.5f * scale, w + 2f * scale, h + 1f * scale, 8.8f * scale, ToArgb(255, 255, 255, 255), centerAlign: true, bold: true, dpiScale: scale);
+    }
+
+    public static void DrawMediaPlayingBars(IntPtr g, float cx, float bottomY, float scale, byte r, byte gCol, byte b)
+    {
+        float barW = Math.Max(1.4f, 1.7f * scale);
+        float gap = Math.Max(1.2f, 1.5f * scale);
+        float[] heights = [3.6f * scale, 6.2f * scale, 4.4f * scale];
+        float startX = cx - (barW * 3f + gap * 2f) * 0.5f;
+
+        if (GdipCreateSolidFill(ToArgb(235, r, gCol, b), out IntPtr brush) == 0 && brush != IntPtr.Zero)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                float bh = heights[i];
+                float bx = startX + i * (barW + gap);
+                float by = bottomY - bh;
+                GdipFillRectangle(g, brush, bx, by, barW, bh);
+            }
+            GdipDeleteBrush(brush);
         }
     }
 
@@ -987,10 +1057,21 @@ internal sealed class LuminousThreadRenderer : IBookmarkRenderer
             float px = ctx.DockEdge == DockEdge.Right ? 8f * sc : widthPx - 8f * sc;
             BookmarkGdiPlus.DrawPinBadge(g, px, 7f * sc, sc, barR, barG, barB);
         }
+        else if (ctx.UnreadCount > 0)
+        {
+            float ux = ctx.DockEdge == DockEdge.Right ? 11f * sc : widthPx - 11f * sc;
+            BookmarkGdiPlus.DrawUnreadCountBadge(g, ux, heightPx * 0.5f, sc * 0.92f, ctx.UnreadCount);
+        }
         else if (ctx.HasUnreadPulse)
         {
             float ux = ctx.DockEdge == DockEdge.Right ? 7f * sc : widthPx - 7f * sc;
             BookmarkGdiPlus.DrawUnreadDot(g, ux, heightPx * 0.5f, sc, barR, barG, barB, ctx.UnreadPulseIntensity);
+        }
+
+        if (ctx.IsMediaPlaying)
+        {
+            float mx = ctx.DockEdge == DockEdge.Right ? widthPx - 8f * sc : 8f * sc;
+            BookmarkGdiPlus.DrawMediaPlayingBars(g, mx, heightPx - 3.5f * sc, sc * 0.85f, 16, 185, 129);
         }
 
         if (ctx.SlotState is BookmarkSlotState.Minimized or BookmarkSlotState.TrayResident)
@@ -1174,10 +1255,20 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
             {
                 BookmarkGdiPlus.DrawPinBadge(g, sx + sw - 6 * sc, sy + 6 * sc, sc * 0.85f, ar, ag, ab);
             }
+            else if (slot.UnreadCount > 0)
+            {
+                float bx = ctx.DockEdge == DockEdge.Right ? sx + 8.5f * sc : sx + sw - 8.5f * sc;
+                BookmarkGdiPlus.DrawUnreadCountBadge(g, bx, sy + 7.5f * sc, sc * 0.88f, slot.UnreadCount);
+            }
             else if (slot.HasUnreadPulse)
             {
                 float dx = ctx.DockEdge == DockEdge.Right ? sx + 5 * sc : sx + sw - 5 * sc;
                 BookmarkGdiPlus.DrawUnreadDot(g, dx, sy + sh - 6 * sc, sc * 0.85f, ar, ag, ab, slot.UnreadPulseIntensity);
+            }
+
+            if (slot.IsMediaPlaying)
+            {
+                BookmarkGdiPlus.DrawMediaPlayingBars(g, sx + sw * 0.5f, sy + sh - 2.2f * sc, sc * 0.82f, 16, 185, 129);
             }
 
             if (slot.SlotState is BookmarkSlotState.Minimized or BookmarkSlotState.TrayResident)
@@ -1224,8 +1315,11 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
         bool isDark,
         (byte R, byte G, byte B) accentRgb,
         bool isPinnedCompare,
-        BookmarkSlotState slotState = BookmarkSlotState.Hidden)
+        BookmarkSlotState slotState = BookmarkSlotState.Hidden,
+        string? unreadSummary = null,
+        bool isMediaPlaying = false)
     {
+        _ = accentRgb;
         float sc = (float)scale;
         byte bgR = isDark ? (byte)24 : (byte)249;
         byte bgG = isDark ? (byte)28 : (byte)250;
@@ -1249,7 +1343,7 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
         }
         if (inner != IntPtr.Zero) BookmarkGdiPlus.GdipDeletePath(inner);
 
-        string label = BookmarkGdiPlus.FormatSlotTooltip(title, slotState, isPinnedCompare);
+        string label = BookmarkGdiPlus.FormatSlotTooltip(title, slotState, isPinnedCompare, unreadSummary, isMediaPlaying);
         BookmarkGdiPlus.DrawSingleLineText(
             g, label,
             8f * sc, 0f, Math.Max(8f, widthPx - 16f * sc), heightPx,
@@ -1261,6 +1355,7 @@ internal enum ContextMenuIconKind
 {
     Pin,
     Topmost,
+    Bell,
     MoveEdge,
     ReorderUp,
     ReorderDown,
@@ -1591,6 +1686,12 @@ internal static class BookmarkContextMenuRenderer
                     BookmarkGdiPlus.GdipDrawLine(g, pen, cx, cy - 1.6f * sc, cx, cy + 4.6f * sc);
                     BookmarkGdiPlus.GdipDrawLine(g, pen, cx - 3.0f * sc, cy + 1.2f * sc, cx, cy - 1.8f * sc);
                     BookmarkGdiPlus.GdipDrawLine(g, pen, cx + 3.0f * sc, cy + 1.2f * sc, cx, cy - 1.8f * sc);
+                    break;
+
+                case ContextMenuIconKind.Bell:
+                    BookmarkGdiPlus.GdipDrawEllipse(g, pen, cx - 3.6f * sc, cy - 4.0f * sc, 7.2f * sc, 6.2f * sc);
+                    BookmarkGdiPlus.GdipDrawLine(g, pen, cx - 4.4f * sc, cy + 2.2f * sc, cx + 4.4f * sc, cy + 2.2f * sc);
+                    BookmarkGdiPlus.GdipDrawLine(g, pen, cx - 1.2f * sc, cy + 3.8f * sc, cx + 1.2f * sc, cy + 3.8f * sc);
                     break;
 
                 case ContextMenuIconKind.MoveEdge:

@@ -14,6 +14,18 @@ internal static class Launcher
         {
             RuntimeStateStore.SetCustomStateFilePath(customState);
         }
+        else
+        {
+            string customConfig = TryGetArgValue(args, "--config");
+            if (!string.IsNullOrEmpty(customConfig))
+            {
+                string derivedState = RuntimeStateStore.BuildScopedStatePathForConfig(customConfig);
+                if (!string.IsNullOrEmpty(derivedState))
+                {
+                    RuntimeStateStore.SetCustomStateFilePath(derivedState);
+                }
+            }
+        }
 
         // 本地直通逃生：无需拉起 WinUI 3 主程序，毫秒级执行全部窗口/托盘/任务栏还原
         if (HasFlag(args, "--restore-all"))

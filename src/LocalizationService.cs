@@ -194,9 +194,11 @@ public static class LocalizationService
         ["软件个性化与外观中心"] = "Personalization & Appearance",
         ["自定义工作台主题深浅、全局强调色、面板材质与透明度"] = "Customize theme mode, UI language, accent color, and backdrop material",
         ["界面语言 / Language"] = "UI Language / 界面语言",
+        ["界面语言 / UI Language"] = "UI Language / 界面语言",
         ["主题与色彩"] = "Theme & Accent Color",
         ["界面主题模式"] = "Theme Mode",
         ["跟随系统"] = "System",
+        ["跟随设备"] = "System",
         ["浅色"] = "Light",
         ["深色"] = "Dark",
         ["跟随 Windows 系统强调色"] = "Use Windows Accent Color",
@@ -209,9 +211,162 @@ public static class LocalizationService
         ["纯色"] = "Solid",
         ["面板不透明度"] = "Panel Opacity",
         ["紧凑底座"] = "MiniDock",
+        ["多窗底座"] = "Multi-App Dock",
+        ["多个软件合并收纳 · 滚轮快速切窗"] = "Merge docked apps · Scroll to switch",
         ["极简光丝"] = "Light Sliver",
+        ["彩色细条"] = "Color Strip",
+        ["贴边彩色细条 · 悬停展开标签"] = "Slim edge strip · Hover to expand",
+        ["书签形态"] = "Bookmark Style",
+        ["多窗底座与展开态同步"] = "Synced with dock & expanded states",
+        ["悬停多窗底座上下滚动快速轮换"] = "Scroll over dock to switch apps",
+        ["打开右侧开关自动贴边"] = "Toggle switch to auto-dock",
+        ["常驻罗列"] = "Always Listed",
+        ["快捷预设色板"] = "Quick Preset Swatches",
+        ["拖动取色盘或点选下方色板实时预览"] = "Pick a color or click a preset below to preview",
+        ["性能说明：仅在开启此开关时检测桌面双击，关闭后不占用后台资源。玩高帧率竞技游戏或使用 4K/8K 高回报率鼠标时，可随时按需关闭。"] = "Performance: Desktop double-click detection only runs while enabled and uses zero background resources when off. Turn it off anytime for competitive FPS games or 4K/8K high-polling mice.",
+        ["卡片大小"] = "Card Size",
+        ["卡片样式"] = "Card Style",
+        ["卡片不透明度"] = "Card Opacity",
+        ["弹出目标显示器"] = "Target Monitor",
+        ["屏幕锚点位置"] = "Screen Anchor",
+        ["调节弹窗宽高与字号比例，改完可点右上角测试预览"] = "Adjust toast width & font scale; test via top-right button",
+        ["切换亚克力通透、柔和磨砂或高对比纯色背景"] = "Choose translucent acrylic, soft frosted, or crisp solid",
+        ["调低更通透，调高文字更清晰（建议 85% ~ 95%）"] = "Lower for glass feel, higher for sharper text (85%~95% recommended)",
+        ["多屏办公时可固定副屏或跟随鼠标所在屏幕"] = "Pin to a specific monitor or follow your cursor screen",
+        ["默认右上角，顶部预留间距自动避开桌面时钟"] = "Top-right by default with safe top margin for desktop widgets",
         ["发送测试通知"] = "Send Test Toast",
-        ["最近记录"] = "Recent History"
+        ["最近记录"] = "Recent History",
+
+        // 托盘隐私与管理弹窗
+        ["验证"] = "Verify",
+        ["验证身份"] = "Identity Verification",
+        ["请依次点击或滑动圆点还原九宫格手势"] = "Draw your 3×3 gesture pattern to continue",
+        ["请输入无痕恢复密码以继续"] = "Enter your privacy password to continue",
+        ["九宫格验证"] = "Pattern Verification",
+        ["无痕恢复密码"] = "Privacy Password",
+        ["密码验证"] = "Password Verification",
+        ["输入密码"] = "Enter password",
+        ["再次输入密码"] = "Re-enter password",
+        ["忘记密码或手势？点击安全重置"] = "Forgot password or pattern? Safe Reset",
+        ["安全重置说明：为防止他人在无感知下篡改名单，重置将立即清除密码锁，并把所有已隐藏的托盘图标全部恢复显示到系统任务栏。"] = "Safe Reset: Clears the forgotten lock and immediately restores all hidden tray icons back to the Windows taskbar.",
+        ["确认清除密码并还原全部托盘图标"] = "Confirm Clear Lock & Restore All Icons",
+        ["托盘图标管理"] = "Tray Icons",
+        ["隐私验证保护"] = "Privacy Lock",
+        ["将指定软件的托盘图标从任务栏与折叠区隐身，软件后台照常运行"] = "Hide selected tray icons from taskbar & overflow while apps keep running",
+        ["后台运行状态监控"] = "Background Readiness Monitor",
+        ["图标右下角显示小圆点提示运行状态，未启动的软件可点击一键补启"] = "Show green/amber status dot on tray icon and allow one-click relaunch",
+        ["托盘中的第三方软件"] = "Third-Party Tray Apps",
+        ["刷新列表"] = "Refresh",
+        ["重试隐藏"] = "Retry Hide",
+        ["启用无痕恢复保护"] = "Enable Privacy Lock",
+        ["管理本列表或恢复被深度隐藏的托盘图标前需先验证身份"] = "Require verification before viewing or restoring protected hidden tray icons",
+        ["验证方式"] = "Protection Method",
+        ["简单密码 / PIN"] = "Password / PIN",
+        ["九宫格手势"] = "3×3 Pattern",
+        ["无痕恢复保护"] = "Privacy Lock Settings",
+        ["新密码（留空保持原密码）"] = "New Password (leave blank to keep current)",
+        ["设置密码（至少 4 位）"] = "Set Password (at least 4 characters)",
+        ["确认密码"] = "Confirm Password",
+        ["密码凭据"] = "Password Credentials",
+        ["九宫格手势图案"] = "3×3 Pattern",
+        ["按住鼠标滑动或依次点击圆点连接至少 4 个节点"] = "Drag or click to connect at least 4 dots",
+        ["重新绘制"] = "Redraw",
+
+        // 偏好设置弹窗（自启 / 双击 / 置顶描边 / 消息通知区 / 书签歌词）
+        ["开机自动启动方式"] = "Startup Mode",
+        ["配置登录 Windows 后的后台静默自启策略"] = "Configure silent auto-start behavior after Windows sign-in",
+        ["启用开机自动启动"] = "Enable Launch at Startup",
+        ["登录 Windows 后自动在后台静默运行 EdgeStudio"] = "Run EdgeStudio silently in the background after signing in",
+        ["标准注册表启动（推荐日常使用）"] = "Standard Registry Startup (Recommended)",
+        ["任务计划最高权限启动（免 UAC 接管管理员软件）"] = "Elevated Task Scheduler Startup (Bypasses UAC for admin apps)",
+        ["触发动作"] = "Trigger Action",
+        ["双击桌面空白处时执行的操作"] = "Action performed when double-clicking empty desktop area",
+        ["唤出 / 收起全部贴边窗口"] = "Toggle All Docked Windows",
+        ["仅切换勾选的指定软件"] = "Toggle Selected Apps Only",
+        ["将刚激活的活动窗口贴边隐藏"] = "Dock Last Active Window",
+        ["描边颜色与样式"] = "Border Color & Geometry",
+        ["线条粗细"] = "Border Thickness",
+        ["圆角半径"] = "Corner Radius",
+        ["不透明度"] = "Opacity",
+        ["监听消息来源"] = "Monitored IM Sources",
+        ["微信 (WeChat 4.0)"] = "WeChat 4.0",
+        ["腾讯 QQ (QQNT)"] = "Tencent QQ (QQNT)",
+        ["企业微信 (WeCom)"] = "WeCom",
+        ["钉钉 (DingTalk)"] = "DingTalk",
+        ["飞书 / Lark"] = "Feishu / Lark",
+        ["免打扰与交互"] = "Do Not Disturb & Synergy",
+        ["通知隐私脱敏模式"] = "Privacy Redaction Mode",
+        ["隐藏发送者昵称与具体消息正文，仅提示收到新消息"] = "Hide sender name and message preview on desktop toast cards",
+        ["隐私模式"] = "Privacy Mode",
+        ["全屏免打扰"] = "Pause in Fullscreen",
+        ["玩游戏或看全屏视频时自动静音不弹窗"] = "Suppress popup toast cards during fullscreen games or videos",
+        ["联动边缘书签未读角标"] = "Sync Unread Badges to Edge Bookmarks",
+        ["收到新消息时在对应贴边书签显示未读数字角标与悬停消息预览"] = "Show unread count badge and hover message preview on docked bookmarks",
+        ["退出全屏时汇总提醒"] = "Show Missed Summary After Fullscreen",
+        ["全屏游戏或观影结束后，自动合并提醒期间静默拦截的新消息"] = "Push a single summary toast after exiting fullscreen if messages arrived",
+        ["群聊免打扰时放行 @我"] = "Allow @Mentions in Muted Groups",
+        ["弹窗位置与外观"] = "Monitor Placement & Card Style",
+        ["弹出显示器"] = "Target Monitor",
+        ["主显示器"] = "Primary Monitor",
+        ["跟随鼠标所在屏幕"] = "Follow Cursor Monitor",
+        ["指定显示器"] = "Specific Monitor",
+        ["停靠角落"] = "Screen Corner",
+        ["右上角"] = "Top-Right",
+        ["左上角"] = "Top-Left",
+        ["右下角"] = "Bottom-Right",
+        ["左下角"] = "Bottom-Left",
+        ["卡片尺寸"] = "Card Size",
+        ["紧凑"] = "Compact",
+        ["标准"] = "Standard",
+        ["宽大"] = "Large",
+        ["卡片材质"] = "Card Material",
+        ["停留时长"] = "Display Duration",
+        ["最大并列数"] = "Max Visible Cards",
+        ["已屏蔽的会话"] = "Muted Conversations",
+        ["外观与形态"] = "Appearance & Shape",
+        ["触发与交互"] = "Triggers & Shortcuts",
+        ["媒体与桌面歌词"] = "Media & Desktop Lyrics",
+        ["书签悬停迷你音乐卡片"] = "Hover Mini Media Player",
+        ["独立双语桌面歌词"] = "Bilingual Desktop Lyrics",
+        ["锁定桌面歌词（鼠标穿透）"] = "Lock Desktop Lyrics (Click-Through)",
+        ["显示双行双语翻译歌词"] = "Show Bilingual Translation Line",
+
+        // 备份便携与清理弹窗
+        ["配置备份迁移与真便携模式"] = "Configuration Backup & Portable Mode",
+        ["支持导入/导出脱敏 JSON 配置文件，或启用软件目录随 U 盘/同步盘漫游的真便携模式"] = "Import/export sanitized JSON backups or enable USB-roaming portable mode",
+        ["启用真便携模式（根目录 portable.flag）"] = "Enable True Portable Mode (portable.flag in app root)",
+        ["开启后所有规则直接保存在软件目录 config.json 中，换电脑或放 U 盘漫游不再清空规则"] = "Store config.json directly in app folder for seamless cross-PC roaming",
+        ["存储模式"] = "Storage Mode",
+        ["配置导入与导出"] = "Import & Export Backup",
+        ["导出时保留本机软件完整路径 (.exe)（跨不同电脑迁移建议取消勾选，按进程名自动匹配）"] = "Include local .exe file paths in export (uncheck when migrating across PCs)",
+        ["导出配置备份 (.json)"] = "Export Backup (.json)",
+        ["导入配置备份 (.json)"] = "Import Backup (.json)",
+        ["未发现失效规则"] = "No Stale Rules Found",
+        ["当前所有离线规则对应的可执行文件路径均有效或为按进程名动态匹配。"] = "All offline rules either point to valid executables or match dynamically by process name.",
+        ["清理失效离线规则"] = "Clean Stale Offline Rules",
+        ["需要管理员权限"] = "Administrator Privileges Required",
+
+        // 新手引导与在线更新弹窗
+        ["欢迎使用 EdgeStudio"] = "Welcome to EdgeStudio",
+        ["轻量级 Windows 窗口贴边隐藏、单窗口置顶与系统托盘隐身收纳工作台"] = "Lightweight Windows 4-edge auto-hide, layered bookmarks & zero-injection tray hub",
+        ["选择界面外观"] = "Choose Theme Mode",
+        ["已知晓，之后不再显示"] = "Got It, Don't Show Again",
+        ["仅本次关闭"] = "Close for Now",
+        ["已知晓，关闭教程"] = "Close Guide",
+        ["检查版本更新"] = "Software Update",
+        ["官方直连"] = "GitHub Direct",
+        ["加速镜像"] = "Mirror Proxy",
+        ["检测中..."] = "Checking...",
+        ["已是最新"] = "Up to Date",
+        ["重新检查"] = "Check Again",
+        ["发现新版本"] = "Update Available",
+        ["立即下载并更新"] = "Download & Update Now",
+        ["跳过此版本"] = "Skip This Version",
+        ["正在更新"] = "Updating...",
+        ["取消下载"] = "Cancel Download",
+        ["校验通过"] = "Verified",
+        ["操作受阻"] = "Update Error",
+        ["重试"] = "Retry"
     };
 
     public static void SetLanguage(AppLanguage language, bool raiseEvent = true)
@@ -240,9 +395,12 @@ public static class LocalizationService
             return exact;
 
         // 动态带计数的状态词条自动翻译
+        if (string.Equals(trimmed, "已暂停 · 窗口停泊保护", StringComparison.Ordinal))
+            return "Paused · Window Dock Protection";
+
         var mOffline = Regex.Match(trimmed, @"^未运行的已配置软件\s*\((\d+)\)$");
         if (mOffline.Success)
-            return $"Offline Configured Apps ({mOffline.Groups[1].Value})";
+            return $"Configured Offline Apps ({mOffline.Groups[1].Value})";
 
         var mHiddenTray = Regex.Match(trimmed, @"^已收纳系统托盘\s*\((\d+)\)$");
         if (mHiddenTray.Success)
@@ -250,15 +408,29 @@ public static class LocalizationService
 
         var mTrayRun = Regex.Match(trimmed, @"^运行中\s*·\s*(\d+)\s*贴边(.*)$");
         if (mTrayRun.Success)
-            return $"Running · {mTrayRun.Groups[1].Value} docked{mTrayRun.Groups[2].Value}";
+        {
+            string tail = Regex.Replace(mTrayRun.Groups[2].Value, @"(\d+)\s*未启动", "$1 offline");
+            return $"Running · {mTrayRun.Groups[1].Value} docked{tail}";
+        }
 
         var mTrayPause = Regex.Match(trimmed, @"^已暂停\s*·\s*(\d+)\s*贴边(.*)$");
         if (mTrayPause.Success)
-            return $"Paused · {mTrayPause.Groups[1].Value} docked{mTrayPause.Groups[2].Value}";
+        {
+            string tail = Regex.Replace(mTrayPause.Groups[2].Value, @"(\d+)\s*未启动", "$1 offline");
+            return $"Paused · {mTrayPause.Groups[1].Value} docked{tail}";
+        }
 
         var mRuleTitle = Regex.Match(trimmed, @"^软件配置\s*—\s*(.+)$");
         if (mRuleTitle.Success)
             return $"App Rule — {mRuleTitle.Groups[1].Value}";
+
+        var mCountdown = Regex.Match(trimmed, @"^请仔细阅读声明\s*\((\d+)s\)$");
+        if (mCountdown.Success)
+            return $"Please Read Notice ({mCountdown.Groups[1].Value}s)";
+
+        var mCleanBtn = Regex.Match(trimmed, @"^确认清理\s*\((\d+)\)$");
+        if (mCleanBtn.Success)
+            return $"Clean ({mCleanBtn.Groups[1].Value})";
 
         return rawZh;
     }
@@ -334,7 +506,9 @@ public static class LocalizationService
         {
             ApplyToVisualTree(svChild);
         }
-        else if (root is ComboBox cmb && VisualTreeHelper.GetChildrenCount(root) == 0)
+
+        // ComboBox 下拉项在未展开 Popup 时不在视觉树子级中，必须始终显式遍历 Items
+        if (root is ComboBox cmb)
         {
             foreach (var item in cmb.Items)
             {
@@ -364,6 +538,8 @@ public static class LocalizationService
         {
             case TextBlock tb when !string.IsNullOrEmpty(tb.Text):
             {
+                if (tb.ReadLocalValue(TextBlock.TextProperty) is Microsoft.UI.Xaml.Data.BindingExpressionBase)
+                    break;
                 string next = TranslateDynamicControlString(tb, OriginalTextProperty, tb.Text);
                 if (!string.Equals(tb.Text, next, StringComparison.Ordinal))
                     tb.Text = next;
@@ -374,6 +550,13 @@ public static class LocalizationService
                 string next = TranslateDynamicControlString(box, OriginalPlaceholderProperty, box.PlaceholderText);
                 if (!string.Equals(box.PlaceholderText, next, StringComparison.Ordinal))
                     box.PlaceholderText = next;
+                break;
+            }
+            case PasswordBox pbox when !string.IsNullOrEmpty(pbox.PlaceholderText):
+            {
+                string next = TranslateDynamicControlString(pbox, OriginalPlaceholderProperty, pbox.PlaceholderText);
+                if (!string.Equals(pbox.PlaceholderText, next, StringComparison.Ordinal))
+                    pbox.PlaceholderText = next;
                 break;
             }
             case Expander exp when exp.Header is string hStr && !string.IsNullOrEmpty(hStr):
@@ -388,6 +571,20 @@ public static class LocalizationService
                 string next = TranslateDynamicControlString(cbi, OriginalTextProperty, cStr);
                 if (!string.Equals(cStr, next, StringComparison.Ordinal))
                     cbi.Content = next;
+                break;
+            }
+            case MenuFlyoutItem mfi when !string.IsNullOrEmpty(mfi.Text):
+            {
+                string next = TranslateDynamicControlString(mfi, OriginalTextProperty, mfi.Text);
+                if (!string.Equals(mfi.Text, next, StringComparison.Ordinal))
+                    mfi.Text = next;
+                break;
+            }
+            case MenuFlyoutSubItem mfsi when !string.IsNullOrEmpty(mfsi.Text):
+            {
+                string next = TranslateDynamicControlString(mfsi, OriginalTextProperty, mfsi.Text);
+                if (!string.Equals(mfsi.Text, next, StringComparison.Ordinal))
+                    mfsi.Text = next;
                 break;
             }
             case ButtonBase btn when btn.Content is string bStr && !string.IsNullOrEmpty(bStr):

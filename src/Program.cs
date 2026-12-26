@@ -89,6 +89,14 @@ internal static class Program
         {
             RuntimeStateStore.SetCustomStateFilePath(customState);
         }
+        else if (!string.IsNullOrWhiteSpace(customConfig))
+        {
+            string derivedState = RuntimeStateStore.BuildScopedStatePathForConfig(customConfig);
+            if (!string.IsNullOrWhiteSpace(derivedState))
+            {
+                RuntimeStateStore.SetCustomStateFilePath(derivedState);
+            }
+        }
 
         string? diagLog = TryGetArgValue(args, "--diag-log");
         if (!string.IsNullOrWhiteSpace(diagLog))

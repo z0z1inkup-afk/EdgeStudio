@@ -452,38 +452,46 @@ public sealed class Win11TrayEnumerator : ITrayIconEnumerator
         IReadOnlyList<IntPtr> hwnds = targetHwnds ?? pGroup.Hwnds;
 
         // 1. 优先按 GuidItem 为外层探测：Shell_NotifyIconGetRect(guidItem) 按 guidItem 全局匹配并忽略具体 hwnd，
-        // 同一 guidItem 全局最多只能命中 1 个有效窗口，命中后立即 break 跳出窗口循环，防止多窗口重复计数。
+        // 优先绑定非可见后台消息/宿主窗口（如 HWND_MESSAGE），防止用户关闭主界面退入后台时宿主句柄失效导致图标脱管。
         foreach (Guid guid in candidateGuids)
         {
             if (guid == Guid.Empty || matchedGuids.Contains(guid))
                 continue;
 
             uint syntheticUid = (uint)guid.GetHashCode();
+            IntPtr preferredHost = IntPtr.Zero;
+            IntPtr fallbackHost = IntPtr.Zero;
             foreach (IntPtr hwnd in hwnds)
             {
                 if (!NativeMethods.IsWindow(hwnd)) continue;
                 if (alreadyMatched.Contains((hwnd.ToInt64(), syntheticUid)))
                     continue;
-
-                bool exists = SystemTrayManager.ProbeIconExists(hwnd, 0, guid);
-                if (exists)
+                if (fallbackHost == IntPtr.Zero)
+                    fallbackHost = hwnd;
+                if (!NativeMethods.IsWindowVisible(hwnd))
                 {
-                    matchedGuids.Add(guid);
-                    alreadyMatched.Add((hwnd.ToInt64(), syntheticUid));
-                    uint? realUid = null;
-                    if (guidToRegUIds != null && guidToRegUIds.TryGetValue(guid, out var assocUids))
-                    {
-                        if (assocUids.Count > 0)
-                            realUid = assocUids[0];
-                        foreach (uint u in assocUids)
-                        {
-                            alreadyMatched.Add((hwnd.ToInt64(), u));
-                        }
-                    }
-                    hits.Add((hwnd, syntheticUid, guid, realUid));
-                    if (stopAtFirstHit) return hits;
+                    preferredHost = hwnd;
                     break;
                 }
+            }
+
+            IntPtr bindHwnd = preferredHost != IntPtr.Zero ? preferredHost : fallbackHost;
+            if (bindHwnd != IntPtr.Zero && SystemTrayManager.ProbeIconExists(bindHwnd, 0, guid))
+            {
+                matchedGuids.Add(guid);
+                alreadyMatched.Add((bindHwnd.ToInt64(), syntheticUid));
+                uint? realUid = null;
+                if (guidToRegUIds != null && guidToRegUIds.TryGetValue(guid, out var assocUids))
+                {
+                    if (assocUids.Count > 0)
+                        realUid = assocUids[0];
+                    foreach (uint u in assocUids)
+                    {
+                        alreadyMatched.Add((bindHwnd.ToInt64(), u));
+                    }
+                }
+                hits.Add((bindHwnd, syntheticUid, guid, realUid));
+                if (stopAtFirstHit) return hits;
             }
         }
 

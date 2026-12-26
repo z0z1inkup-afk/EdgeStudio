@@ -523,26 +523,30 @@ public static class UpdateDialog
             switch (next)
             {
                 case DialogPhase.Checking:
-                    statusPillText.Text = "检测中...";
-                    dlg.PrimaryButtonText = "检测中...";
+                    statusPillText.Text = LocalizationService.Tr("检测中...", "Checking...");
+                    dlg.PrimaryButtonText = LocalizationService.Tr("检测中...", "Checking...");
                     dlg.IsPrimaryButtonEnabled = false;
                     dlg.SecondaryButtonText = string.Empty;
-                    dlg.CloseButtonText = "关闭";
+                    dlg.CloseButtonText = LocalizationService.Tr("关闭", "Close");
                     break;
 
                 case DialogPhase.UpToDate:
-                    statusPillText.Text = "已是最新";
+                    statusPillText.Text = LocalizationService.Tr("已是最新", "Up to Date");
                     if (currentResult?.CheckedAtUtc is DateTimeOffset checkedAt)
-                        okSubtitle.Text = $"上次检查：{checkedAt.ToLocalTime():yyyy-MM-dd HH:mm} · 当前已是最新发布版本。";
-                    dlg.PrimaryButtonText = "重新检查";
+                        okSubtitle.Text = LocalizationService.Tr(
+                            $"上次检查：{checkedAt.ToLocalTime():yyyy-MM-dd HH:mm} · 当前已是最新发布版本。",
+                            $"Last checked: {checkedAt.ToLocalTime():yyyy-MM-dd HH:mm} · You are on the latest release.");
+                    dlg.PrimaryButtonText = LocalizationService.Tr("重新检查", "Check Again");
                     dlg.IsPrimaryButtonEnabled = true;
                     dlg.SecondaryButtonText = string.Empty;
-                    dlg.CloseButtonText = "关闭";
+                    dlg.CloseButtonText = LocalizationService.Tr("关闭", "Close");
                     break;
 
                 case DialogPhase.UpdateAvailable:
                     var rel = currentResult?.LatestRelease;
-                    statusPillText.Text = rel != null ? $"新版 {rel.TagName}" : "发现新版本";
+                    statusPillText.Text = rel != null
+                        ? LocalizationService.Tr($"新版 {rel.TagName}", $"New {rel.TagName}")
+                        : LocalizationService.Tr("发现新版本", "Update Available");
                     if (rel != null)
                     {
                         currentOpenUrl = rel.HtmlUrl;
@@ -550,53 +554,60 @@ public static class UpdateDialog
                         txtNewVerTitle.Text = $"{UpdateService.CurrentVersionDisplay}  →  {rel.TagName}";
                         string sizeText = rel.AssetSizeBytes > 0
                             ? $"{rel.AssetSizeBytes / 1024.0 / 1024.0:F1} MB"
-                            : "便携自包含包";
+                            : LocalizationService.Tr("便携自包含包", "Portable Package");
                         string dateText = rel.PublishedAtUtc.HasValue
                             ? rel.PublishedAtUtc.Value.ToLocalTime().ToString("yyyy-MM-dd")
-                            : "最新发布";
+                            : LocalizationService.Tr("最新发布", "Latest");
                         bool hasSha = !string.IsNullOrWhiteSpace(rel.ExpectedSha256);
                         string shaBadge = hasSha
-                            ? " · 支持 SHA-256 强制校验"
-                            : " · ⚠ 备用通道（无官方 SHA-256 摘要）";
-                        txtNewVerMeta.Text = $"发布于 {dateText} · {sizeText}{shaBadge}";
+                            ? LocalizationService.Tr(" · 支持 SHA-256 强制校验", " · SHA-256 Verified")
+                            : LocalizationService.Tr(" · ⚠ 备用通道（无官方 SHA-256 摘要）", " · ⚠ Fallback feed (no official SHA-256)");
+                        txtNewVerMeta.Text = LocalizationService.Tr(
+                            $"发布于 {dateText} · {sizeText}{shaBadge}",
+                            $"Released {dateText} · {sizeText}{shaBadge}");
                         txtReleaseNotes.Text = rel.ReleaseNotesFormatted;
                         unverifiedWarnPanel.Visibility = hasSha ? Visibility.Collapsed : Visibility.Visible;
                     }
-                    dlg.PrimaryButtonText = "立即下载并更新";
+                    dlg.PrimaryButtonText = LocalizationService.Tr("立即下载并更新", "Download & Update Now");
                     dlg.IsPrimaryButtonEnabled = true;
-                    dlg.SecondaryButtonText = "跳过此版本";
-                    dlg.CloseButtonText = "稍后";
+                    dlg.SecondaryButtonText = LocalizationService.Tr("跳过此版本", "Skip This Version");
+                    dlg.CloseButtonText = LocalizationService.Tr("稍后", "Later");
                     break;
 
                 case DialogPhase.Downloading:
-                    statusPillText.Text = "正在更新";
+                    statusPillText.Text = LocalizationService.Tr("正在更新", "Updating");
                     progressBar.Value = 0;
-                    txtProgressStage.Text = "正在连接下载节点...";
+                    txtProgressStage.Text = LocalizationService.Tr("正在连接下载节点...", "Connecting to download server...");
                     txtProgressBytes.Text = "";
-                    dlg.PrimaryButtonText = "正在准备更新...";
+                    dlg.PrimaryButtonText = LocalizationService.Tr("正在准备更新...", "Preparing update...");
                     dlg.IsPrimaryButtonEnabled = false;
                     dlg.SecondaryButtonText = string.Empty;
-                    dlg.CloseButtonText = "取消下载";
+                    dlg.CloseButtonText = LocalizationService.Tr("取消下载", "Cancel Download");
                     break;
 
                 case DialogPhase.DevStagedDone:
-                    statusPillText.Text = "校验通过";
-                    dlg.PrimaryButtonText = "重新检查";
+                    statusPillText.Text = LocalizationService.Tr("校验通过", "Verified");
+                    dlg.PrimaryButtonText = LocalizationService.Tr("重新检查", "Check Again");
                     dlg.IsPrimaryButtonEnabled = true;
                     dlg.SecondaryButtonText = string.Empty;
-                    dlg.CloseButtonText = "关闭";
+                    dlg.CloseButtonText = LocalizationService.Tr("关闭", "Close");
                     break;
 
                 case DialogPhase.Error:
-                    statusPillText.Text = "操作受阻";
-                    txtErrorDetail.Text = string.IsNullOrWhiteSpace(errMsg) ? "无法完成检查更新，请稍后重试。" : errMsg;
+                    statusPillText.Text = LocalizationService.Tr("操作受阻", "Update Error");
+                    txtErrorDetail.Text = string.IsNullOrWhiteSpace(errMsg)
+                        ? LocalizationService.Tr("无法完成检查更新，请稍后重试。", "Could not check for updates. Please try again later.")
+                        : errMsg;
                     btnErrUseMirror.Visibility = currentResult?.LatestRelease != null ? Visibility.Visible : Visibility.Collapsed;
-                    dlg.PrimaryButtonText = "重试";
+                    dlg.PrimaryButtonText = LocalizationService.Tr("重试", "Retry");
                     dlg.IsPrimaryButtonEnabled = true;
                     dlg.SecondaryButtonText = string.Empty;
-                    dlg.CloseButtonText = "关闭";
+                    dlg.CloseButtonText = LocalizationService.Tr("关闭", "Close");
                     break;
             }
+
+            // 每次动态切换按钮显隐后必须重刷 CommandSpace 列宽比例，否则 Checking 态被设为 0px 的「跳过此版本」按钮将不可见
+            ThemeManager.RefreshDialogButtonsTheme(dlg);
         }
 
         async Task RunCheckAsync()
@@ -623,7 +634,9 @@ public static class UpdateDialog
 
                 if (res.HasUpdate && res.LatestRelease != null)
                 {
-                    if (!string.IsNullOrWhiteSpace(cfg.Update.IgnoredVersion))
+                    // 仅当远端发布了比已忽略版本更新的版本时才清除忽略标记，避免用户手动打开查看同一版本后红点重新亮起
+                    if (!string.IsNullOrWhiteSpace(cfg.Update.IgnoredVersion) &&
+                        !string.Equals(cfg.Update.IgnoredVersion, res.LatestRelease.TagName, StringComparison.OrdinalIgnoreCase))
                     {
                         cfg.Update.IgnoredVersion = "";
                         App.Current.SaveConfigInternal();
@@ -767,6 +780,7 @@ public static class UpdateDialog
 
         dlg.Opened += async (_, _) =>
         {
+            LocalizationService.ApplyToDialog(dlg);
             if (initialResult is { Success: true, HasUpdate: true, LatestRelease: not null })
             {
                 SetPhase(DialogPhase.UpdateAvailable);

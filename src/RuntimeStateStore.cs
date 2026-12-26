@@ -149,8 +149,71 @@ namespace SteamEdgeHide
                 {
                     return s_customStateFilePath;
                 }
-                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                return Path.Combine(Path.Combine(localAppData, "EdgeStudio"), "runtime_state.json");
+                return Path.Combine(ResolveDefaultStateDirectory(), "runtime_state.json");
+            }
+        }
+
+        private static string ResolveDefaultStateDirectory()
+        {
+            try
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory ?? string.Empty;
+                string trimmed = baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (trimmed.Length == 2 && trimmed[1] == ':')
+                {
+                    trimmed = trimmed + Path.DirectorySeparatorChar;
+                }
+
+                string rootDir = trimmed;
+                if (string.Equals(Path.GetFileName(trimmed), "app", StringComparison.OrdinalIgnoreCase) &&
+                    !Directory.Exists(Path.Combine(trimmed, "app")))
+                {
+                    string parent = Path.GetDirectoryName(trimmed) ?? string.Empty;
+                    if (!string.IsNullOrEmpty(parent) && File.Exists(Path.Combine(parent, "EdgeStudio.exe")))
+                    {
+                        rootDir = parent;
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(rootDir) && File.Exists(Path.Combine(rootDir, "portable.flag")))
+                {
+                    return rootDir;
+                }
+            }
+            catch
+            {
+            }
+
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(localAppData, "EdgeStudio");
+        }
+
+        public static string BuildScopedStatePathForConfig(string configFilePath)
+        {
+            if (string.IsNullOrEmpty(configFilePath))
+            {
+                return string.Empty;
+            }
+            try
+            {
+                string full = Path.GetFullPath(configFilePath.Trim());
+                string norm = full.TrimEnd('\\', '/').ToUpperInvariant();
+                uint hash = 2166136261u;
+                for (int i = 0; i < norm.Length; i++)
+                {
+                    hash ^= norm[i];
+                    hash *= 16777619u;
+                }
+                string dir = Path.GetDirectoryName(full) ?? string.Empty;
+                if (string.IsNullOrEmpty(dir))
+                {
+                    dir = ResolveDefaultStateDirectory();
+                }
+                return Path.Combine(dir, string.Format("runtime_state_{0}.json", hash.ToString("X8")));
+            }
+            catch
+            {
+                return string.Empty;
             }
         }
 

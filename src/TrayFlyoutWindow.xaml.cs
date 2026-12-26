@@ -338,17 +338,21 @@ public sealed partial class TrayFlyoutWindow : Window
             if (paused)
             {
                 StatusIndicatorDot.Background = s_pausedAmberDot;
-                TxtTrayStatus.Text = "已暂停 · 窗口停泊保护";
+                TxtTrayStatus.Text = LocalizationService.Tr("已暂停 · 窗口停泊保护", "Paused · Window Dock Protection");
             }
             else if (hasMissingResident)
             {
                 StatusIndicatorDot.Background = s_pausedAmberDot;
-                TxtTrayStatus.Text = $"运行中 · {ctrl.DockedCount} 贴边 · {resident.MissingDisplayNames.Count} 未启动";
+                TxtTrayStatus.Text = LocalizationService.Tr(
+                    $"运行中 · {ctrl.DockedCount} 贴边 · {resident.MissingDisplayNames.Count} 未启动",
+                    $"Running · {ctrl.DockedCount} docked · {resident.MissingDisplayNames.Count} offline");
             }
             else
             {
                 StatusIndicatorDot.Background = s_activeGreenDot;
-                TxtTrayStatus.Text = $"运行中 · {ctrl.DockedCount} 贴边";
+                TxtTrayStatus.Text = LocalizationService.Tr(
+                    $"运行中 · {ctrl.DockedCount} 贴边",
+                    $"Running · {ctrl.DockedCount} docked");
             }
 
             // 暂停胶囊态联动：常规态释放本地值让 SecondarySoftButtonStyle 无闪烁模板 100% 接管
@@ -370,22 +374,28 @@ public sealed partial class TrayFlyoutWindow : Window
                 TxtPauseToggle.FontFamily = SettingsUiKit.FontRegular;
             }
             IconPausePath.Data = paused ? s_playGeometry : s_pauseGeometry;
-            TxtPauseToggle.Text = paused ? "恢复引擎" : "暂停引擎";
+            TxtPauseToggle.Text = paused
+                ? LocalizationService.Tr("恢复引擎", "Resume")
+                : LocalizationService.Tr("暂停引擎", "Pause");
 
             ToolTipService.SetToolTip(BtnPauseToggle, paused
-                ? "当前已暂停自动贴边保护，点击恢复运行"
-                : "暂停自动贴边隐藏与唤醒（不会关闭任何窗口）");
+                ? LocalizationService.Tr("当前已暂停自动贴边保护，点击恢复运行", "Edge docking is paused · Click to resume")
+                : LocalizationService.Tr("暂停自动贴边隐藏与唤醒（不会关闭任何窗口）", "Temporarily pause edge auto-hide (windows stay open)"));
             ToolTipService.SetToolTip(BtnQuickSlide, string.IsNullOrWhiteSpace(cfg.Hotkeys.ToggleSlide)
-                ? "呼出或收起所有已贴边的窗口"
-                : $"呼出或收起所有已贴边的窗口 ({cfg.Hotkeys.ToggleSlide})");
+                ? LocalizationService.Tr("呼出或收起所有已贴边的窗口", "Slide out or hide all docked windows")
+                : LocalizationService.Tr(
+                    $"呼出或收起所有已贴边的窗口 ({cfg.Hotkeys.ToggleSlide})",
+                    $"Slide out or hide all docked windows ({cfg.Hotkeys.ToggleSlide})"));
 
             // 已收纳系统托盘微舱
             RefreshMicroTraySection(cfg);
 
             // 3 行单控件设置卡
             TxtTrayBookmarkSummary.Text = cfg.Bookmark.DefaultStyle.ShapeStyle == BookmarkShapeStyle.LuminousThread
-                ? (cfg.Bookmark.LuminousDisplayMode == LuminousDisplayMode.ExpandedList ? "常驻罗列" : "极简光丝")
-                : "紧凑底座";
+                ? (cfg.Bookmark.LuminousDisplayMode == LuminousDisplayMode.ExpandedList
+                    ? LocalizationService.Tr("常驻罗列", "Always Listed")
+                    : LocalizationService.Tr("彩色细条", "Color Strip"))
+                : LocalizationService.Tr("多窗底座", "Multi-App Dock");
 
             if (cfg.PinBorder.Enabled)
             {
@@ -396,7 +406,7 @@ public sealed partial class TrayFlyoutWindow : Window
             else
             {
                 TrayPinColorDot.Background = s_disabledDot;
-                TxtTrayBorderSummary.Text = "已关闭";
+                TxtTrayBorderSummary.Text = LocalizationService.Tr("已关闭", "Off");
             }
 
             if (TglTrayFullscreen.IsOn != cfg.BlockOnFullscreen)
@@ -418,7 +428,7 @@ public sealed partial class TrayFlyoutWindow : Window
             _lastMicroTraySignature = string.Empty;
             TrayMicroActivePanel.Visibility = Visibility.Collapsed;
             BtnMicroFallbackRow.Visibility = Visibility.Visible;
-            TxtMicroFallbackLabel.Text = "暂无已收纳托盘 · 点击管理";
+            TxtMicroFallbackLabel.Text = LocalizationService.Tr("暂无已收纳托盘 · 点击管理", "No hidden tray icons · Click to manage");
             return;
         }
 
@@ -427,13 +437,15 @@ public sealed partial class TrayFlyoutWindow : Window
             _lastMicroTraySignature = string.Empty;
             TrayMicroActivePanel.Visibility = Visibility.Collapsed;
             BtnMicroFallbackRow.Visibility = Visibility.Visible;
-            TxtMicroFallbackLabel.Text = $"已加密收纳 {items.Count} 个托盘图标 · 点击解锁展开";
+            TxtMicroFallbackLabel.Text = LocalizationService.Tr(
+                $"已加密收纳 {items.Count} 个托盘图标 · 点击解锁展开",
+                $"{items.Count} tray icon(s) locked · Click to unlock");
             return;
         }
 
         BtnMicroFallbackRow.Visibility = Visibility.Collapsed;
         TrayMicroActivePanel.Visibility = Visibility.Visible;
-        TxtMicroTrayHeader.Text = $"已收纳系统托盘 ({items.Count})";
+        TxtMicroTrayHeader.Text = LocalizationService.Tr($"已收纳系统托盘 ({items.Count})", $"Hidden System Tray ({items.Count})");
 
         int showCount = items.Count > 6 ? 5 : items.Count;
         string signature = BuildMicroTraySignature(items, showCount);
@@ -469,7 +481,7 @@ public sealed partial class TrayFlyoutWindow : Window
     private static string BuildMicroTraySignature(IReadOnlyList<SecondaryTrayItem> items, int showCount)
     {
         var sb = new System.Text.StringBuilder(128);
-        sb.Append(items.Count).Append('|');
+        sb.Append((int)LocalizationService.CurrentLanguage).Append('|').Append(items.Count).Append('|');
         for (int i = 0; i < showCount; i++)
         {
             var it = items[i];
@@ -553,8 +565,8 @@ public sealed partial class TrayFlyoutWindow : Window
 
         cell.Child = root;
         ToolTipService.SetToolTip(cell, item.IsRunning
-            ? $"{item.DisplayName} · 左键唤窗 / 右键菜单"
-            : $"{item.DisplayName}（未运行 · 点击一键启动）");
+            ? LocalizationService.Tr($"{item.DisplayName} · 左键唤窗 / 右键菜单 / 中键更多", $"{item.DisplayName} · Left: Open / Right: Menu / Middle: More")
+            : LocalizationService.Tr($"{item.DisplayName}（未运行 · 点击一键启动）", $"{item.DisplayName} (Offline · Click to launch)"));
         InteractionMotionHelper.AttachTactilePressFeedback(cell, hoverScale: 1.0f, pressScale: 0.96f, ownerWindow: this);
 
         bool hovered = false;

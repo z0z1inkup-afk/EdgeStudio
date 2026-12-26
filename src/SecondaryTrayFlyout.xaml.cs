@@ -401,14 +401,16 @@ public sealed partial class SecondaryTrayFlyout : Window
         TxtCount.Text = items.Count.ToString();
         StatusDot.Fill = missingCount > 0 ? s_amberDot : s_emeraldDot;
         TxtFooterHint.Text = resident.Enabled && missingCount > 0
-            ? $"{missingCount} 项未运行 · 点击补启"
-            : "左键唤窗 · 右键菜单";
+            ? LocalizationService.Tr($"{missingCount} 项未运行 · 点击补启", $"{missingCount} offline · Click to launch")
+            : LocalizationService.Tr("左键唤窗 · 右键菜单 · 中键贴边", "Left: Open · Right: Menu · Middle: Dock");
 
         bool released = SystemTrayManager.IsTemporaryReleaseAllActive;
-        TxtReleaseAll.Text = released ? "一键收回" : "临时全放";
+        TxtReleaseAll.Text = released
+            ? LocalizationService.Tr("一键收回", "Reclaim All")
+            : LocalizationService.Tr("临时全放", "Release All");
         ToolTipService.SetToolTip(BtnReleaseAll, released
-            ? "将刚才临时放出的图标重新收回到此处"
-            : "临时把所有已收纳图标放回 Windows 系统托盘，方便查看");
+            ? LocalizationService.Tr("将刚才临时放出的图标重新收回到此处", "Re-hide temporarily released icons back into Secondary Tray")
+            : LocalizationService.Tr("临时把所有已收纳图标放回 Windows 系统托盘，方便查看", "Temporarily show all hidden icons on Windows taskbar"));
         IconReleasePath.Visibility = released ? Visibility.Collapsed : Visibility.Visible;
         IconReclaimPath.Visibility = released ? Visibility.Visible : Visibility.Collapsed;
         BtnReleaseAll.IsEnabled = items.Any(i => i.IsRunning);
@@ -445,7 +447,7 @@ public sealed partial class SecondaryTrayFlyout : Window
         {
             var emptyTb = new TextBlock
             {
-                Text = "暂无已收纳图标",
+                Text = LocalizationService.Tr("暂无已收纳图标", "No hidden tray icons"),
                 FontFamily = SettingsUiKit.FontRegular,
                 Language = "zh-CN",
                 FontSize = 11.5,
@@ -470,7 +472,7 @@ public sealed partial class SecondaryTrayFlyout : Window
     private static string BuildIconGridSignature(IReadOnlyList<SecondaryTrayItem> items, int cols)
     {
         var sb = new System.Text.StringBuilder(160);
-        sb.Append(cols).Append('|').Append(items.Count).Append('|');
+        sb.Append((int)LocalizationService.CurrentLanguage).Append('|').Append(cols).Append('|').Append(items.Count).Append('|');
         for (int i = 0; i < items.Count; i++)
         {
             var it = items[i];
@@ -575,11 +577,15 @@ public sealed partial class SecondaryTrayFlyout : Window
         string tip;
         if (!item.IsRunning)
         {
-            tip = $"{item.DisplayName}（未运行 · 左键一键补启）";
+            tip = LocalizationService.Tr(
+                $"{item.DisplayName}（未运行 · 左键一键补启）",
+                $"{item.DisplayName} (Offline · Left-click to launch)");
         }
         else
         {
-            string baseTip = $"{item.DisplayName} · 左键唤窗 / 右键菜单";
+            string baseTip = LocalizationService.Tr(
+                $"{item.DisplayName} · 左键唤窗 / 右键菜单 / 中键贴边",
+                $"{item.DisplayName} · Left: Open / Right: Menu / Middle: Dock");
             if (!string.IsNullOrWhiteSpace(item.Tooltip) &&
                 !string.Equals(item.Tooltip, item.DisplayName, StringComparison.OrdinalIgnoreCase))
             {
@@ -587,7 +593,7 @@ public sealed partial class SecondaryTrayFlyout : Window
             }
             if (item.IsTemporarilyReleased)
             {
-                baseTip += "\n（已临时放回系统托盘）";
+                baseTip += LocalizationService.Tr("\n（已临时放回系统托盘）", "\n(Temporarily shown on taskbar)");
             }
             tip = baseTip;
         }

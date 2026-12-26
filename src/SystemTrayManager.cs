@@ -522,10 +522,27 @@ public sealed class SystemTrayManager : IDisposable
         }
 
         RestoreNotIn(names);
-        ApplyHiding(_enumerator, names);
         if (!_pollTimer.IsRunning)
         {
             _pollTimer.Start();
+        }
+
+        if (_dispatcher.HasThreadAccess)
+        {
+            var namesCopy = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    if (!_disposed)
+                        ApplyHiding(_enumerator, namesCopy);
+                }
+                catch { }
+            });
+        }
+        else
+        {
+            ApplyHiding(_enumerator, names);
         }
     }
 
@@ -689,7 +706,7 @@ public sealed class SystemTrayManager : IDisposable
                     .Where(kv =>
                         names.Contains(kv.Value.Proc) &&
                         !s_temporaryBypassProcesses.Contains(kv.Value.Proc) &&
-                        NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
+                        IsHiddenEntryAlive(kv.Key, kv.Value))
                     .Select(kv => (kv.Key, kv.Value))
                     .ToList();
             }
@@ -725,7 +742,7 @@ public sealed class SystemTrayManager : IDisposable
             {
                 foreach (var kv in s_hidden)
                 {
-                    if (kv.Value.GuidItem == guidItem && NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
+                    if (kv.Value.GuidItem == guidItem && IsHiddenEntryAlive(kv.Key, kv.Value))
                         return true;
                 }
             }
@@ -781,6 +798,10 @@ public sealed class SystemTrayManager : IDisposable
             if (s_lastExplorerPid != 0 && s_lastExplorerPid != explorerPid)
             {
                 s_hidden.Clear();
+                s_tempReleaseAllActive = false;
+                s_tempReleasedAll.Clear();
+                s_singleTempReleased.Clear();
+                s_temporaryBypassProcesses.Clear();
                 s_flickerTrackers.Clear();
                 s_antiFlickerSuppressed.Clear();
                 cleared = true;
@@ -963,7 +984,7 @@ public sealed class SystemTrayManager : IDisposable
     /// </summary>
     internal static bool ProbeIconExists(IntPtr hwnd, uint uid, Guid guidItem = default)
     {
-        if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
+        if (guidItem == Guid.Empty && (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd)))
             return false;
 
         var identifier = new NativeMethods.NOTIFYICONIDENTIFIER
@@ -1099,6 +1120,37 @@ public sealed class SystemTrayManager : IDisposable
         }
     }
 
+    private static IntPtr ResolveLiveProcessWindow(uint pid)
+    {
+        if (pid == 0 || !NativeMethods.IsProcessAlive(pid))
+            return IntPtr.Zero;
+
+        IntPtr found = IntPtr.Zero;
+        IntPtr msgHwnd = IntPtr.Zero;
+        int guard = 0;
+        IntPtr hwndMessage = new(-3);
+        while (guard++ < 2048)
+        {
+            msgHwnd = NativeMethods.FindWindowExW(hwndMessage, msgHwnd, null, null);
+            if (msgHwnd == IntPtr.Zero) break;
+            NativeMethods.GetWindowThreadProcessId(msgHwnd, out uint wPid);
+            if (wPid == pid)
+                return msgHwnd;
+        }
+
+        NativeMethods.EnumWindows((h, _) =>
+        {
+            NativeMethods.GetWindowThreadProcessId(h, out uint wPid);
+            if (wPid == pid)
+            {
+                found = h;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
     private static void RestoreEntry((long Hwnd, uint UId) key, HiddenEntry entry)
     {
         if (entry.ViaToolbar)
@@ -1111,15 +1163,19 @@ public sealed class SystemTrayManager : IDisposable
         }
 
         IntPtr hwnd = (IntPtr)key.Hwnd;
-        if (NativeMethods.IsWindow(hwnd))
+        IntPtr effectiveHwnd = NativeMethods.IsWindow(hwnd)
+            ? hwnd
+            : (entry.GuidItem != Guid.Empty ? ResolveLiveProcessWindow(entry.Pid) : IntPtr.Zero);
+        if (NativeMethods.IsWindow(effectiveHwnd) || entry.GuidItem != Guid.Empty)
         {
-            if (!SetIconHidden(hwnd, key.UId, hidden: false, entry.GuidItem, out int err, out bool elevated, out string? reason, entry.RealUId))
+            if (!SetIconHidden(effectiveHwnd, key.UId, hidden: false, entry.GuidItem, out int err, out bool elevated, out string? reason, entry.RealUId))
             {
                 uint fallbackUid = entry.RealUId ?? key.UId;
                 if (entry.GuidItem == Guid.Empty ||
-                    !SetIconHidden(hwnd, fallbackUid, hidden: false, Guid.Empty, out err, out elevated, out reason))
+                    !NativeMethods.IsWindow(effectiveHwnd) ||
+                    !SetIconHidden(effectiveHwnd, fallbackUid, hidden: false, Guid.Empty, out err, out elevated, out reason))
                 {
-                    RecordModifyFailure("Restore", entry.Proc, hwnd, fallbackUid, entry.GuidItem, err, elevated, reason);
+                    RecordModifyFailure("Restore", entry.Proc, effectiveHwnd, fallbackUid, entry.GuidItem, err, elevated, reason);
                 }
             }
         }
@@ -1446,7 +1502,7 @@ public sealed class SystemTrayManager : IDisposable
                 {
                     if (!s_singleTempReleased.Values.Any(x => string.Equals(x.Proc, v.Proc, StringComparison.OrdinalIgnoreCase)))
                         s_temporaryBypassProcesses.Remove(v.Proc);
-                    if (NativeMethods.IsWindow((IntPtr)k.Hwnd))
+                    if (IsHiddenEntryAlive(k, v))
                         s_hidden[k] = v;
                 }
             }
@@ -1457,7 +1513,7 @@ public sealed class SystemTrayManager : IDisposable
             try
             {
                 if (nowReleased) RestoreEntry(k, v);
-                else if (NativeMethods.IsWindow((IntPtr)k.Hwnd)) RehideEntry(k, v);
+                else if (IsHiddenEntryAlive(k, v)) RehideEntry(k, v);
             }
             catch { }
         }
@@ -1468,7 +1524,7 @@ public sealed class SystemTrayManager : IDisposable
 
     public static bool TemporarilyReleaseSingleIcon(SecondaryTrayItem item)
     {
-        if (item.OwnerHwnd == IntPtr.Zero || !NativeMethods.IsWindow(item.OwnerHwnd))
+        if (item.GuidItem == Guid.Empty && (item.OwnerHwnd == IntPtr.Zero || !NativeMethods.IsWindow(item.OwnerHwnd)))
             return false;
 
         var key = (item.OwnerHwnd.ToInt64(), item.UId);
@@ -1521,7 +1577,7 @@ public sealed class SystemTrayManager : IDisposable
 
     public static bool RehideSingleIcon(SecondaryTrayItem item)
     {
-        if (item.OwnerHwnd == IntPtr.Zero) return false;
+        if (item.OwnerHwnd == IntPtr.Zero && item.GuidItem == Guid.Empty) return false;
         (long Hwnd, uint UId) key = (item.OwnerHwnd.ToInt64(), item.UId);
         HiddenEntry? entry = null;
         lock (s_gate)
@@ -1544,14 +1600,14 @@ public sealed class SystemTrayManager : IDisposable
                 {
                     s_temporaryBypassProcesses.Remove(e.Proc);
                 }
-                if (NativeMethods.IsWindow((IntPtr)key.Hwnd))
+                if (IsHiddenEntryAlive(key, e))
                 {
                     s_hidden[key] = e;
                 }
             }
         }
 
-        if (entry != null && NativeMethods.IsWindow((IntPtr)key.Hwnd))
+        if (entry != null && IsHiddenEntryAlive(key, entry))
         {
             try { RehideEntry(key, entry); } catch { }
         }
@@ -1569,18 +1625,34 @@ public sealed class SystemTrayManager : IDisposable
             return;
         }
         IntPtr hwnd = (IntPtr)key.Hwnd;
-        if (NativeMethods.IsWindow(hwnd))
+        IntPtr effectiveHwnd = NativeMethods.IsWindow(hwnd)
+            ? hwnd
+            : (entry.GuidItem != Guid.Empty ? ResolveLiveProcessWindow(entry.Pid) : IntPtr.Zero);
+        if (NativeMethods.IsWindow(effectiveHwnd) || entry.GuidItem != Guid.Empty)
         {
-            if (!SetIconHidden(hwnd, key.UId, hidden: true, entry.GuidItem, out int err, out bool elevated, out string? reason, entry.RealUId))
+            if (!SetIconHidden(effectiveHwnd, key.UId, hidden: true, entry.GuidItem, out int err, out bool elevated, out string? reason, entry.RealUId))
             {
                 uint fallbackUid = entry.RealUId ?? key.UId;
                 if (entry.GuidItem == Guid.Empty ||
-                    !SetIconHidden(hwnd, fallbackUid, hidden: true, Guid.Empty, out err, out elevated, out reason))
+                    !NativeMethods.IsWindow(effectiveHwnd) ||
+                    !SetIconHidden(effectiveHwnd, fallbackUid, hidden: true, Guid.Empty, out err, out elevated, out reason))
                 {
-                    RecordModifyFailure("Rehide", entry.Proc, hwnd, fallbackUid, entry.GuidItem, err, elevated, reason);
+                    RecordModifyFailure("Rehide", entry.Proc, effectiveHwnd, fallbackUid, entry.GuidItem, err, elevated, reason);
                 }
             }
         }
+    }
+
+    private static bool IsHiddenEntryAlive((long Hwnd, uint UId) key, HiddenEntry entry)
+    {
+        IntPtr hwnd = (IntPtr)key.Hwnd;
+        if (NativeMethods.IsWindow(hwnd))
+            return true;
+        if (entry.GuidItem == Guid.Empty)
+            return false;
+        bool procAlive = (entry.Pid != 0 && NativeMethods.IsProcessAlive(entry.Pid)) ||
+                         (!string.IsNullOrWhiteSpace(entry.Proc) && IsProcessRunningByName(entry.Proc));
+        return procAlive && ProbeIconExists(IntPtr.Zero, 0, entry.GuidItem);
     }
 
     private static bool HasTempReleasedGuidLocked(Guid guidItem)
@@ -1588,12 +1660,12 @@ public sealed class SystemTrayManager : IDisposable
         if (guidItem == Guid.Empty) return false;
         foreach (var kv in s_tempReleasedAll)
         {
-            if (kv.Value.GuidItem == guidItem && NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
+            if (kv.Value.GuidItem == guidItem && IsHiddenEntryAlive(kv.Key, kv.Value))
                 return true;
         }
         foreach (var kv in s_singleTempReleased)
         {
-            if (kv.Value.GuidItem == guidItem && NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
+            if (kv.Value.GuidItem == guidItem && IsHiddenEntryAlive(kv.Key, kv.Value))
                 return true;
         }
         return false;
@@ -1604,7 +1676,7 @@ public sealed class SystemTrayManager : IDisposable
         if (guidItem == Guid.Empty) return false;
         foreach (var kv in s_hidden)
         {
-            if (kv.Value.GuidItem == guidItem && NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
+            if (kv.Value.GuidItem == guidItem && IsHiddenEntryAlive(kv.Key, kv.Value))
                 return true;
         }
         return HasTempReleasedGuidLocked(guidItem);
@@ -1617,7 +1689,7 @@ public sealed class SystemTrayManager : IDisposable
         var seenGuids = new HashSet<Guid>();
         foreach (var kv in dict)
         {
-            if (!NativeMethods.IsWindow((IntPtr)kv.Key.Hwnd))
+            if (!IsHiddenEntryAlive(kv.Key, kv.Value))
             {
                 toRemove.Add(kv.Key);
                 continue;

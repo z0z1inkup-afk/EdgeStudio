@@ -183,7 +183,7 @@ public static class SettingsUiKit
     /// </summary>
     public static Border CreateCard(string? groupTitle, UIElement body, Thickness? padding = null)
     {
-        var stack = new StackPanel { Spacing = 10 };
+        var stack = new StackPanel { Spacing = 12 };
         if (!string.IsNullOrWhiteSpace(groupTitle))
         {
             stack.Children.Add(new TextBlock
@@ -265,11 +265,11 @@ public static class SettingsUiKit
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var texts = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        var texts = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         texts.Children.Add(new TextBlock
         {
             Text = title,
-            FontFamily = EditorialFont,
+            FontFamily = FontMedium,
             Language = "zh-CN",
             FontSize = ItemTitleFontSize,
             FontWeight = FontWeights.Normal,
@@ -281,7 +281,8 @@ public static class SettingsUiKit
             Text = subtitle,
             FontFamily = EditorialFont,
             Language = "zh-CN",
-            FontSize = SubtextFontSize,
+            FontSize = 11.5,
+            LineHeight = 18,
             FontWeight = FontWeights.Normal,
             TextWrapping = TextWrapping.Wrap,
             Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112))
@@ -323,13 +324,13 @@ public static class SettingsUiKit
         Action<double>? onChanged = null,
         double valueWidth = SliderValueWidth)
     {
-        var outer = new StackPanel { Spacing = 4 };
+        var outer = new StackPanel { Spacing = 6 };
 
-        var titleStack = new StackPanel { Spacing = 1 };
+        var titleStack = new StackPanel { Spacing = 4 };
         titleStack.Children.Add(new TextBlock
         {
             Text = title,
-            FontFamily = EditorialFont,
+            FontFamily = FontMedium,
             Language = "zh-CN",
             FontSize = ItemTitleFontSize,
             FontWeight = FontWeights.Normal,
@@ -344,7 +345,8 @@ public static class SettingsUiKit
                 Text = subtitle,
                 FontFamily = EditorialFont,
                 Language = "zh-CN",
-                FontSize = SubtextFontSize,
+                FontSize = 11.5,
+                LineHeight = 18,
                 FontWeight = FontWeights.Normal,
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112))
@@ -604,7 +606,7 @@ public sealed class SegmentedControlHost
         _compact = compact;
         SelectedIndex = Math.Clamp(initialIndex, 0, Math.Max(0, options.Count - 1));
 
-        double itemHeight = compact ? 28 : 32;
+        double itemHeight = compact ? 26 : 30;
         double horizPad = options.Count >= 4 ? 6 : (compact ? 8 : 12);
 
         _activeIndicator = new Border
@@ -670,6 +672,7 @@ public sealed class SegmentedControlHost
                 Padding = new Thickness(horizPad, 0, horizPad, 0),
                 CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(0),
+                UseSystemFocusVisuals = false,
                 Content = inner
             };
             SettingsUiKit.ApplyButtonStyle(btn, "SubtleGhostButtonStyle");
@@ -678,6 +681,7 @@ public sealed class SegmentedControlHost
             btn.Padding = new Thickness(horizPad, 0, horizPad, 0);
             btn.MinWidth = 0;
             btn.MinHeight = 0;
+            btn.UseSystemFocusVisuals = false;
             InteractionMotionHelper.AttachTactilePressFeedback(btn, hoverScale: 1.0f, pressScale: 0.975f);
 
             if (!string.IsNullOrWhiteSpace(opt.Tooltip))
@@ -748,16 +752,22 @@ public sealed class SegmentedControlHost
 
     public void RefreshTheme()
     {
+        bool isDark = ThemeManager.ResolveIsDark(App.Current?.Config?.Personalization);
         var trackBg = ThemeManager.GetBrush("HeroCanvasBgBrush", Color.FromArgb(255, 232, 237, 243));
         var trackBorder = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
-        var cardBg = ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
+        var activeBg = isDark
+            ? ThemeManager.GetBrush("SubtleHoverBgBrush", Color.FromArgb(255, 44, 52, 47))
+            : ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
+        var activeBorder = isDark
+            ? ThemeManager.GetBrush("SubtleHoverBorderBrush", Color.FromArgb(255, 72, 83, 76))
+            : ThemeManager.GetBrush("SubtleHoverBorderBrush", Color.FromArgb(255, 184, 198, 214));
         var inkPrimary = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
         var inkMuted = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112));
 
         Root.Background = trackBg;
         Root.BorderBrush = trackBorder;
-        _activeIndicator.Background = cardBg;
-        _activeIndicator.BorderBrush = trackBorder;
+        _activeIndicator.Background = activeBg;
+        _activeIndicator.BorderBrush = activeBorder;
 
         for (int i = 0; i < _buttons.Count; i++)
         {
@@ -826,14 +836,14 @@ public sealed class OptionCardRadioGroup
 
             var texts = new StackPanel
             {
-                Spacing = 2,
+                Spacing = 4,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             };
             var tbTitle = new TextBlock
             {
                 Text = title,
-                FontFamily = SettingsUiKit.FontRegular,
+                FontFamily = SettingsUiKit.FontMedium,
                 Language = "zh-CN",
                 FontSize = SettingsUiKit.ItemTitleFontSize,
                 FontWeight = FontWeights.Normal,
@@ -844,7 +854,8 @@ public sealed class OptionCardRadioGroup
                 Text = subtitle,
                 FontFamily = SettingsUiKit.FontRegular,
                 Language = "zh-CN",
-                FontSize = SettingsUiKit.SubtextFontSize,
+                FontSize = 11.5,
+                LineHeight = 18,
                 FontWeight = FontWeights.Normal,
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112))

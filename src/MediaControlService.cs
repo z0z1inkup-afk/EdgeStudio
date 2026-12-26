@@ -414,6 +414,45 @@ public sealed class MediaControlService : IDisposable
         }
     }
 
+    public HashSet<string> GetCurrentlyPlayingProcessHints()
+    {
+        var hints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        lock (_gate)
+        {
+            foreach (var snap in _snapshots.Values)
+            {
+                if (!snap.IsPlaying || string.IsNullOrWhiteSpace(snap.SourceAppUserModelId))
+                    continue;
+
+                string raw = snap.SourceAppUserModelId.Trim();
+                string baseName = BindTargetRule.CleanProcessName(Path.GetFileNameWithoutExtension(raw));
+                if (!string.IsNullOrWhiteSpace(baseName))
+                    hints.Add(baseName);
+
+                if (raw.Contains("cloudmusic", StringComparison.OrdinalIgnoreCase) ||
+                    raw.Contains("NetEase", StringComparison.OrdinalIgnoreCase))
+                    hints.Add("cloudmusic");
+                else if (raw.Contains("QQMusic", StringComparison.OrdinalIgnoreCase))
+                    hints.Add("QQMusic");
+                else if (raw.Contains("Spotify", StringComparison.OrdinalIgnoreCase))
+                    hints.Add("Spotify");
+                else if (raw.Contains("AppleMusic", StringComparison.OrdinalIgnoreCase))
+                    hints.Add("AppleMusic");
+                else if (raw.Contains("kugou", StringComparison.OrdinalIgnoreCase))
+                    hints.Add("KuGou");
+                else if (raw.Contains("kuwo", StringComparison.OrdinalIgnoreCase))
+                    hints.Add("kwmusic");
+                else if (raw.Contains("msedge", StringComparison.OrdinalIgnoreCase))
+                    hints.Add("msedge");
+                else if (raw.Contains("chrome", StringComparison.OrdinalIgnoreCase))
+                    hints.Add("chrome");
+                else if (raw.Contains("firefox", StringComparison.OrdinalIgnoreCase))
+                    hints.Add("firefox");
+            }
+        }
+        return hints;
+    }
+
     public async Task<bool> TryTogglePlayPauseAsync(string? sessionKey)
     {
         var session = GetSessionByKey(sessionKey);
@@ -486,7 +525,9 @@ public sealed class MediaControlService : IDisposable
     {
         try
         {
-            return (session.SourceAppUserModelId ?? "").Trim();
+            string appId = (session.SourceAppUserModelId ?? "").Trim();
+            int instHash = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(session);
+            return string.IsNullOrEmpty(appId) ? $"smtc#{instHash:X8}" : $"{appId}#{instHash:X8}";
         }
         catch
         {

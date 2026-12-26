@@ -8,7 +8,7 @@ $rootDir    = Split-Path -Parent $PSScriptRoot
 $srcDir     = $PSScriptRoot
 $releaseDir = Join-Path $rootDir "release"
 
-[xml]$csproj = Get-Content (Join-Path $srcDir "EdgeStudio.csproj") -Encoding UTF8
+[xml]$csproj = Get-Content -LiteralPath (Join-Path $srcDir "EdgeStudio.csproj") -Encoding UTF8
 $appVersion = $csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 if ([string]::IsNullOrWhiteSpace($appVersion)) {
     throw "Could not read <Version> from EdgeStudio.csproj"
@@ -27,6 +27,7 @@ try {
     & $syncScript -SyncAll -VerifyChangelog -EmitLauncherAssemblyInfoPath $tmpAsmInfo
 
     Write-Host "[1/5] Preparing clean staging directory for v${appVersion}..."
+    Remove-Item (Join-Path $srcDir "bin"), (Join-Path $srcDir "obj") -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Path $pkgAppDir -Force | Out-Null
     New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
 
@@ -34,7 +35,7 @@ try {
     dotnet publish (Join-Path $srcDir "EdgeStudio.csproj") `
         -c Release `
         -r win-x64 `
-        --self-contained true `
+        -p:SelfContained=true `
         -p:WindowsAppSDKSelfContained=true `
         -p:DebugType=none `
         -p:DebugSymbols=false `
@@ -42,20 +43,20 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
     $priSrc = Join-Path $pkgAppDir "EdgeStudio.pri"
-    if (Test-Path $priSrc) {
-        Copy-Item $priSrc (Join-Path $pkgAppDir "resources.pri") -Force
+    if (Test-Path -LiteralPath $priSrc) {
+        Copy-Item -LiteralPath $priSrc -Destination (Join-Path $pkgAppDir "resources.pri") -Force
     }
-    Copy-Item (Join-Path $srcDir "app.ico") (Join-Path $pkgAppDir "app.ico") -Force
+    Copy-Item -LiteralPath (Join-Path $srcDir "app.ico") -Destination (Join-Path $pkgAppDir "app.ico") -Force
 
     # Strip third-party .pdb/.xml docs, unused locale satellite folders, and unused Windows AI / NPU native payloads (~40 MB savings)
-    Get-ChildItem $pkgAppDir -Recurse -Include *.pdb,*.xml -File -ErrorAction SilentlyContinue | Remove-Item -Force
+    Get-ChildItem -LiteralPath $pkgAppDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.pdb', '.xml' } | Remove-Item -Force
     $keepLocales = @("zh-CN", "zh-Hans", "en-US")
-    Get-ChildItem $pkgAppDir -Directory -ErrorAction SilentlyContinue | Where-Object {
+    Get-ChildItem -LiteralPath $pkgAppDir -Directory -ErrorAction SilentlyContinue | Where-Object {
         ($_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){1,2}$' -and $keepLocales -notcontains $_.Name) -or ($_.Name -eq "NpuDetect")
     } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     foreach ($unusedBin in @("onnxruntime.dll", "DirectML.dll")) {
         $binPath = Join-Path $pkgAppDir $unusedBin
-        if (Test-Path $binPath) { Remove-Item $binPath -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $binPath) { Remove-Item -LiteralPath $binPath -Force -ErrorAction SilentlyContinue }
     }
 
     Write-Host "[3/5] Compiling root launcher EdgeStudio.exe & writing end-user README..."
@@ -123,16 +124,16 @@ try {
     [System.IO.File]::WriteAllText((Join-Path $pkgFolder "使用说明（必读）.txt"), $userReadme, (New-Object System.Text.UTF8Encoding($true)))
 
     Write-Host "[4/5] Running privacy & self-containment verification..."
-    if (-not (Test-Path (Join-Path $pkgFolder "EdgeStudio.exe"))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $pkgFolder "EdgeStudio.exe"))) {
         throw "Verification failed: root EdgeStudio.exe missing!"
     }
-    if (-not (Test-Path (Join-Path $pkgAppDir "coreclr.dll"))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $pkgAppDir "coreclr.dll"))) {
         throw "Verification failed: coreclr.dll missing (package is not self-contained)!"
     }
-    if (-not (Test-Path (Join-Path $pkgAppDir "resources.pri"))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $pkgAppDir "resources.pri"))) {
         throw "Verification failed: resources.pri missing!"
     }
-    if (-not (Test-Path (Join-Path $pkgAppDir "Assets\brand_hero_3d.png"))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $pkgAppDir "Assets\brand_hero_3d.png"))) {
         throw "Verification failed: Assets\brand_hero_3d.png missing!"
     }
     $srcFontsDir = Join-Path $srcDir "Assets\Fonts"
@@ -172,8 +173,8 @@ try {
     }
 
     Write-Host "[5/5] Creating high-compression ZIP archive..."
-    if (Test-Path $zipPath) {
-        Remove-Item $zipPath -Force
+    if (Test-Path -LiteralPath $zipPath) {
+        Remove-Item -LiteralPath $zipPath -Force
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [System.IO.Compression.ZipFile]::CreateFromDirectory(
@@ -182,9 +183,9 @@ try {
         [System.IO.Compression.CompressionLevel]::Optimal,
         $false)
 
-    $zipInfo = Get-Item $zipPath
+    $zipInfo = Get-Item -LiteralPath $zipPath
     $sizeMb = [math]::Round($zipInfo.Length / 1MB, 2)
-    $sha256 = (Get-FileHash $zipPath -Algorithm SHA256).Hash
+    $sha256 = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
     Write-Host "Package complete: $zipPath ($sizeMb MB)"
     Write-Host "SHA-256: $sha256"
 
@@ -206,7 +207,7 @@ try {
             Copy-Item (Join-Path $srcDir "app.ico") (Join-Path $liteAppDir "app.ico") -Force
             Copy-Item $outLauncher (Join-Path $liteFolder "EdgeStudio.exe") -Force
             Copy-Item (Join-Path $pkgFolder "使用说明（必读）.txt") (Join-Path $liteFolder "使用说明（必读）.txt") -Force
-            Get-ChildItem $liteAppDir -Recurse -Include *.pdb,*.xml -File -ErrorAction SilentlyContinue | Remove-Item -Force
+            Get-ChildItem -LiteralPath $liteAppDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.pdb', '.xml' } | Remove-Item -Force
             Get-ChildItem $liteAppDir -Directory -ErrorAction SilentlyContinue | Where-Object {
                 ($_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){1,2}$' -and $keepLocales -notcontains $_.Name)
             } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue

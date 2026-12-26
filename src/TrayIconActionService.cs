@@ -49,6 +49,8 @@ public sealed class TrayIconActionService : IDisposable
         public long LastActiveTick { get; set; }
     }
 
+    public event Action<SecondaryTrayItem>? ToggleEdgeDockRequested;
+
     public TrayIconActionService(DispatcherQueue dispatcher)
     {
         _dispatcher = dispatcher;
@@ -136,7 +138,11 @@ public sealed class TrayIconActionService : IDisposable
 
             StopMenuPositionClamp();
             // UIPI 拦截或句柄失效：降级走分支 C（单图标临时放出 + 离开 5s 自动收回）
-            StartFallbackTempRelease(item, $"「{item.DisplayName}」已临时放回系统托盘，操作完成后自动收回。");
+            StartFallbackTempRelease(
+                item,
+                LocalizationService.IsEnglish
+                    ? $"\"{item.DisplayName}\" was temporarily restored to the system tray and will re-hide automatically."
+                    : $"「{item.DisplayName}」已临时放回系统托盘，操作完成后自动收回。");
             return;
         }
 
@@ -162,7 +168,11 @@ public sealed class TrayIconActionService : IDisposable
         if (!foundVisible)
         {
             // 分支 C：图标位于 ^ 溢出区，保持单图标临时放出并在离开任务栏 5 秒后自动收回
-            StartFallbackTempRelease(item, $"「{item.DisplayName}」已临时放回系统托盘溢出区，操作后将自动收回。");
+            StartFallbackTempRelease(
+                item,
+                LocalizationService.IsEnglish
+                    ? $"\"{item.DisplayName}\" was temporarily restored to the tray overflow area and will re-hide automatically."
+                    : $"「{item.DisplayName}」已临时放回系统托盘溢出区，操作后将自动收回。");
             return;
         }
 
@@ -190,19 +200,30 @@ public sealed class TrayIconActionService : IDisposable
         Action? closeFlyout = null)
     {
         var menu = new MenuFlyout();
+        string lang = LocalizationService.IsEnglish ? "en-US" : "zh-CN";
         FontFamily font = Application.Current.Resources.TryGetValue("AppFontRegular", out object? fontObj) && fontObj is FontFamily appFont
             ? appFont
             : new FontFamily("Microsoft YaHei UI");
 
         if (item.IsRunning)
         {
-            var miOpen = new MenuFlyoutItem { Text = "打开主窗口", FontFamily = font, Language = "zh-CN" };
+            var miOpen = new MenuFlyoutItem
+            {
+                Text = LocalizationService.Tr("打开主窗口", "Open Main Window"),
+                FontFamily = font,
+                Language = lang
+            };
             miOpen.Click += (_, _) => ExecuteLeftClick(item, closeFlyout);
             menu.Items.Add(miOpen);
 
             if (item.IsTemporarilyReleased)
             {
-                var miRehide = new MenuFlyoutItem { Text = "立即重新隐藏", FontFamily = font, Language = "zh-CN" };
+                var miRehide = new MenuFlyoutItem
+                {
+                    Text = LocalizationService.Tr("立即重新隐藏", "Re-hide Immediately"),
+                    FontFamily = font,
+                    Language = lang
+                };
                 miRehide.Click += (_, _) =>
                 {
                     SystemTrayManager.RehideSingleIcon(item);
@@ -212,23 +233,64 @@ public sealed class TrayIconActionService : IDisposable
             }
             else
             {
-                var miTempRelease = new MenuFlyoutItem { Text = "临时放回系统托盘", FontFamily = font, Language = "zh-CN" };
+                var miTempRelease = new MenuFlyoutItem
+                {
+                    Text = LocalizationService.Tr("临时放回系统托盘", "Temporarily Show in System Tray"),
+                    FontFamily = font,
+                    Language = lang
+                };
                 miTempRelease.Click += (_, _) =>
                 {
                     closeFlyout?.Invoke();
-                    StartFallbackTempRelease(item, $"「{item.DisplayName}」已临时放回系统托盘，操作后自动收回。");
+                    StartFallbackTempRelease(
+                        item,
+                        LocalizationService.IsEnglish
+                            ? $"\"{item.DisplayName}\" was temporarily restored to the system tray and will re-hide automatically."
+                            : $"「{item.DisplayName}」已临时放回系统托盘，操作后自动收回。");
                 };
                 menu.Items.Add(miTempRelease);
             }
         }
         else
         {
-            var miLaunch = new MenuFlyoutItem { Text = "启动此软件", FontFamily = font, Language = "zh-CN" };
+            var miLaunch = new MenuFlyoutItem
+            {
+                Text = LocalizationService.Tr("启动此软件", "Launch Application"),
+                FontFamily = font,
+                Language = lang
+            };
             miLaunch.Click += (_, _) => ExecuteLeftClick(item, closeFlyout);
             menu.Items.Add(miLaunch);
         }
 
-        var miRemove = new MenuFlyoutItem { Text = "移出隐藏列表（永久恢复）", FontFamily = font, Language = "zh-CN" };
+        if (!string.IsNullOrWhiteSpace(item.ProcessName) &&
+            !string.Equals(item.ProcessName, "EdgeStudio", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(item.ProcessName, "SteamEdgeHide", StringComparison.OrdinalIgnoreCase))
+        {
+            bool isDocked = App.Current.Config.Targets.Any(r =>
+                r.Enabled && string.Equals(r.ProcessName, item.ProcessName, StringComparison.OrdinalIgnoreCase));
+            var miDock = new MenuFlyoutItem
+            {
+                Text = isDocked
+                    ? LocalizationService.Tr("移出边缘贴边隐藏", "Remove from Edge Auto-Hide")
+                    : LocalizationService.Tr("加入边缘贴边隐藏", "Add to Edge Auto-Hide"),
+                FontFamily = font,
+                Language = lang
+            };
+            miDock.Click += (_, _) =>
+            {
+                closeFlyout?.Invoke();
+                ToggleEdgeDockRequested?.Invoke(item);
+            };
+            menu.Items.Add(miDock);
+        }
+
+        var miRemove = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Tr("移出隐藏列表（永久恢复）", "Remove from Hidden Tray List"),
+            FontFamily = font,
+            Language = lang
+        };
         miRemove.Click += (_, _) =>
         {
             closeFlyout?.Invoke();
@@ -239,7 +301,12 @@ public sealed class TrayIconActionService : IDisposable
         if (item.IsRunning && item.Pid != 0)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
-            var miKill = new MenuFlyoutItem { Text = "结束进程", FontFamily = font, Language = "zh-CN" };
+            var miKill = new MenuFlyoutItem
+            {
+                Text = LocalizationService.Tr("结束进程", "End Process"),
+                FontFamily = font,
+                Language = lang
+            };
             miKill.Click += (_, _) =>
             {
                 closeFlyout?.Invoke();
@@ -288,7 +355,7 @@ public sealed class TrayIconActionService : IDisposable
     private void StartFallbackTempRelease(SecondaryTrayItem item, string toastMessage)
     {
         SystemTrayManager.TemporarilyReleaseSingleIcon(item);
-        App.Current.ShowTrayToast("二级托盘提示", toastMessage);
+        App.Current.ShowTrayToast(LocalizationService.Tr("二级托盘提示", "Secondary Tray"), toastMessage);
 
         long now = Environment.TickCount64;
         var existing = _pendingRehides.FirstOrDefault(p =>
@@ -820,7 +887,11 @@ public sealed class TrayIconActionService : IDisposable
     {
         if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
         {
-            App.Current.ShowTrayToast("无法启动软件", $"未找到「{displayName}」的可执行文件路径，请手动启动一次。");
+            App.Current.ShowTrayToast(
+                LocalizationService.Tr("无法启动软件", "Cannot Launch Application"),
+                LocalizationService.IsEnglish
+                    ? $"Executable path for \"{displayName}\" was not found. Please launch it manually once."
+                    : $"未找到「{displayName}」的可执行文件路径，请手动启动一次。");
             return;
         }
         try
@@ -829,7 +900,11 @@ public sealed class TrayIconActionService : IDisposable
         }
         catch (Exception ex)
         {
-            App.Current.ShowTrayToast("启动失败", $"无法启动「{displayName}」：{ex.Message}");
+            App.Current.ShowTrayToast(
+                LocalizationService.Tr("启动失败", "Launch Failed"),
+                LocalizationService.IsEnglish
+                    ? $"Failed to launch \"{displayName}\": {ex.Message}"
+                    : $"无法启动「{displayName}」：{ex.Message}");
         }
     }
 

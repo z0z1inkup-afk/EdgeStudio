@@ -11,7 +11,8 @@ public sealed record PickedWindowInfo(
     string ClassName,
     string Title,
     int Width,
-    int Height);
+    int Height,
+    bool IsElevatedBlocked = false);
 
 /// <summary>
 /// 零侵入可视化十字准星取窗器：
@@ -79,9 +80,12 @@ public static class WindowPickerOverlay
     private sealed class PickerSession
     {
         public IntPtr CaptureHwnd;
+        public IntPtr BannerHwnd;
         public IntPtr HighlightHwnd;
-        public IntPtr CurrentTargetHwnd;
+        public IntPtr CurrentTargetHwnd = new(-1);
+        public IntPtr CurrentMonitor;
         public PickedWindowInfo? CurrentCandidate;
+        public bool HasPressedDown;
         public TaskCompletionSource<PickedWindowInfo?> Tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Completed;
     }
@@ -115,29 +119,35 @@ public static class WindowPickerOverlay
 
     public static async Task<PickedWindowInfo?> PickWindowAsync(IntPtr callerWindowToHide = default)
     {
-        if (s_activeSession != null)
+        var session = new PickerSession();
+        if (Interlocked.CompareExchange(ref s_activeSession, session, null) != null)
             return null;
 
-        EnsureRegistered();
         bool hidCaller = false;
-        if (callerWindowToHide != IntPtr.Zero && NativeMethods.IsWindowVisible(callerWindowToHide))
-        {
-            NativeMethods.ShowWindow(callerWindowToHide, SW_MINIMIZE);
-            hidCaller = true;
-            await Task.Delay(140);
-        }
-
-        var session = new PickerSession();
-        s_activeSession = session;
-
         try
         {
+            EnsureRegistered();
+            if (callerWindowToHide != IntPtr.Zero && NativeMethods.IsWindowVisible(callerWindowToHide))
+            {
+                NativeMethods.ShowWindow(callerWindowToHide, SW_MINIMIZE);
+                hidCaller = true;
+                await Task.Delay(140);
+            }
+
             IntPtr hInst = NativeMethods.GetModuleHandleW(null);
             uint baseEx = (uint)(NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_TOPMOST);
 
             session.CaptureHwnd = NativeMethods.CreateWindowExW(
                 baseEx,
                 CaptureClassName,
+                "EdgeStudioWindowPickerCap",
+                NativeMethods.WS_POPUP,
+                -32000, -32000, 1, 1,
+                IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
+
+            session.BannerHwnd = NativeMethods.CreateWindowExW(
+                baseEx | (uint)NativeMethods.WS_EX_TRANSPARENT | (uint)NativeMethods.WS_EX_NOACTIVATE,
+                HighlightClassName,
                 "EdgeStudioWindowPickerBanner",
                 NativeMethods.WS_POPUP,
                 0, 0, 1, 1,
@@ -151,13 +161,15 @@ public static class WindowPickerOverlay
                 0, 0, 1, 1,
                 IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
 
-            if (session.CaptureHwnd == IntPtr.Zero || session.HighlightHwnd == IntPtr.Zero)
+            if (session.CaptureHwnd == IntPtr.Zero || session.BannerHwnd == IntPtr.Zero || session.HighlightHwnd == IntPtr.Zero)
             {
                 FinishSession(session, null);
                 return null;
             }
 
-            RenderBannerWindow(session.CaptureHwnd, null);
+            NativeMethods.SetLayeredWindowAttributes(session.CaptureHwnd, 0, 0, NativeMethods.LWA_ALPHA);
+            RenderBannerWindow(session.BannerHwnd, null);
+            NativeMethods.ShowWindow(session.BannerHwnd, NativeMethods.SW_SHOWNOACTIVATE);
             NativeMethods.ShowWindow(session.CaptureHwnd, NativeMethods.SW_SHOW);
             NativeMethods.SetForegroundWindow(session.CaptureHwnd);
             SetCapture(session.CaptureHwnd);
@@ -169,8 +181,7 @@ public static class WindowPickerOverlay
         finally
         {
             CleanupWindows(session);
-            if (ReferenceEquals(s_activeSession, session))
-                s_activeSession = null;
+            Interlocked.CompareExchange(ref s_activeSession, null, session);
 
             if (hidCaller && callerWindowToHide != IntPtr.Zero && NativeMethods.IsWindow(callerWindowToHide))
             {
@@ -197,15 +208,15 @@ public static class WindowPickerOverlay
                     return IntPtr.Zero;
 
                 case NativeMethods.WM_LBUTTONDOWN:
+                    session.HasPressedDown = true;
+                    UpdateHoveredTarget(session);
+                    return IntPtr.Zero;
+
                 case NativeMethods.WM_LBUTTONUP:
                     UpdateHoveredTarget(session);
-                    if (session.CurrentCandidate != null)
+                    if (session.HasPressedDown || session.CurrentCandidate != null)
                     {
                         FinishSession(session, session.CurrentCandidate);
-                    }
-                    else if (msg == NativeMethods.WM_LBUTTONDOWN)
-                    {
-                        FinishSession(session, null);
                     }
                     return IntPtr.Zero;
 
@@ -248,6 +259,12 @@ public static class WindowPickerOverlay
                 NativeMethods.DestroyWindow(session.HighlightHwnd);
             session.HighlightHwnd = IntPtr.Zero;
         }
+        if (session.BannerHwnd != IntPtr.Zero)
+        {
+            if (NativeMethods.IsWindow(session.BannerHwnd))
+                NativeMethods.DestroyWindow(session.BannerHwnd);
+            session.BannerHwnd = IntPtr.Zero;
+        }
         if (session.CaptureHwnd != IntPtr.Zero)
         {
             if (NativeMethods.IsWindow(session.CaptureHwnd))
@@ -261,21 +278,23 @@ public static class WindowPickerOverlay
         if (session.Completed) return;
         if (!NativeMethods.GetCursorPos(out var pt)) return;
 
+        IntPtr curMon = NativeMethods.MonitorFromPoint(pt, NativeMethods.MONITOR_DEFAULTTONEAREST);
         IntPtr hit = WindowFromPoint(pt);
         IntPtr root = hit != IntPtr.Zero ? GetAncestor(hit, GA_ROOT) : IntPtr.Zero;
         if (root == IntPtr.Zero) root = hit;
 
         PickedWindowInfo? candidate = TryInspectCandidateWindow(root);
-        if (root == session.CurrentTargetHwnd)
+        if (root == session.CurrentTargetHwnd && curMon == session.CurrentMonitor)
             return;
 
         session.CurrentTargetHwnd = root;
+        session.CurrentMonitor = curMon;
         session.CurrentCandidate = candidate;
-        RenderBannerWindow(session.CaptureHwnd, candidate);
+        RenderBannerWindow(session.BannerHwnd, candidate);
 
         if (candidate != null && NativeMethods.GetWindowRect(candidate.Hwnd, out var rect) && rect.Width > 20 && rect.Height > 20)
         {
-            RenderHighlightBox(session.HighlightHwnd, rect);
+            RenderHighlightBox(session.HighlightHwnd, rect, candidate.IsElevatedBlocked);
             NativeMethods.ShowWindow(session.HighlightHwnd, NativeMethods.SW_SHOWNOACTIVATE);
         }
         else if (session.HighlightHwnd != IntPtr.Zero)
@@ -317,7 +336,8 @@ public static class WindowPickerOverlay
 
         string title = NativeMethods.GetWindowTitle(root);
         string friendly = NativeMethods.ResolveAppFriendlyName(procName, exePath, title);
-        return new PickedWindowInfo(root, pid, procName, exePath ?? "", friendly, cls, title, rect.Width, rect.Height);
+        bool elevatedBlocked = !App.IsRunningAsAdministrator && NativeMethods.IsTargetWindowElevatedBlocked(root);
+        return new PickedWindowInfo(root, pid, procName, exePath ?? "", friendly, cls, title, rect.Width, rect.Height, elevatedBlocked);
     }
 
     private static void RenderBannerWindow(IntPtr hwnd, PickedWindowInfo? cand)
@@ -329,19 +349,27 @@ public static class WindowPickerOverlay
         var work = areas?.WorkArea ?? new NativeMethods.RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
         float sc = Math.Max(1.0f, NativeMethods.GetMonitorDpi(mon) / 96f);
 
-        int w = (int)Math.Round(Math.Min(640 * sc, work.Width - 40 * sc));
+        int w = (int)Math.Round(Math.Min(650 * sc, work.Width - 40 * sc));
         int h = (int)Math.Round(54 * sc);
         int x = work.Left + (work.Width - w) / 2;
         int y = work.Top + (int)Math.Round(18 * sc);
 
+        bool warnAdmin = cand is { IsElevatedBlocked: true };
         string line1 = cand != null
             ? $"{cand.FriendlyName}  ·  {cand.ProcessName}.exe  [{cand.ClassName}]"
             : LocalizationService.Tr("移动十字准星指向任意目标软件窗口...", "Move crosshair over any target window...");
         string line2 = cand != null
-            ? LocalizationService.Tr(
-                $"标题：{(string.IsNullOrWhiteSpace(cand.Title) ? "(无标题)" : cand.Title)}  —  左键选中 · 右键或 Esc 取消",
-                $"Title: {(string.IsNullOrWhiteSpace(cand.Title) ? "(Untitled)" : cand.Title)}  —  Left-click to pick · Right-click / Esc to cancel")
+            ? (warnAdmin
+                ? LocalizationService.Tr(
+                    "⚠ 管理员权限窗口 — 左键选中后可一键提权接管 · 右键或 Esc 取消",
+                    "⚠ Administrator window — Left-click to pick & elevate · Right-click / Esc to cancel")
+                : LocalizationService.Tr(
+                    $"标题：{(string.IsNullOrWhiteSpace(cand.Title) ? "(无标题)" : cand.Title)}  —  左键选中 · 右键或 Esc 取消",
+                    $"Title: {(string.IsNullOrWhiteSpace(cand.Title) ? "(Untitled)" : cand.Title)}  —  Left-click to pick · Right-click / Esc to cancel"))
             : LocalizationService.Tr("左键点击选中目标窗口 · 右键或按 Esc 键取消", "Left-click to select window · Right-click or Esc to cancel");
+
+        (byte br, byte bgCol, byte bb) = warnAdmin ? ((byte)245, (byte)158, (byte)11) : ((byte)16, (byte)185, (byte)129);
+        (byte subR, byte subG, byte subB) = warnAdmin ? ((byte)253, (byte)230, (byte)138) : ((byte)167, (byte)243, (byte)208);
 
         DrawLayeredSurface(hwnd, x, y, w, h, g =>
         {
@@ -354,7 +382,7 @@ public static class WindowPickerOverlay
                     BookmarkGdiPlus.GdipFillPath(g, bg, path);
                     BookmarkGdiPlus.GdipDeleteBrush(bg);
                 }
-                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(230, 16, 185, 129), 1.6f * sc, 2, out IntPtr pen) == 0 && pen != IntPtr.Zero)
+                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(235, br, bgCol, bb), 1.6f * sc, 2, out IntPtr pen) == 0 && pen != IntPtr.Zero)
                 {
                     BookmarkGdiPlus.GdipDrawPath(g, pen, path);
                     BookmarkGdiPlus.GdipDeletePen(pen);
@@ -363,15 +391,16 @@ public static class WindowPickerOverlay
             }
 
             BookmarkGdiPlus.DrawSingleLineText(g, line1, 14f * sc, 5f * sc, w - 28f * sc, 23f * sc, 12.5f * sc, BookmarkGdiPlus.ToArgb(255, 248, 250, 252), centerAlign: true, bold: true, dpiScale: sc);
-            BookmarkGdiPlus.DrawSingleLineText(g, line2, 14f * sc, 27f * sc, w - 28f * sc, 21f * sc, 11f * sc, BookmarkGdiPlus.ToArgb(255, 167, 243, 208), centerAlign: true, bold: false, dpiScale: sc);
+            BookmarkGdiPlus.DrawSingleLineText(g, line2, 14f * sc, 27f * sc, w - 28f * sc, 21f * sc, 11f * sc, BookmarkGdiPlus.ToArgb(255, subR, subG, subB), centerAlign: true, bold: false, dpiScale: sc);
         });
     }
 
-    private static void RenderHighlightBox(IntPtr hwnd, NativeMethods.RECT targetRect)
+    private static void RenderHighlightBox(IntPtr hwnd, NativeMethods.RECT targetRect, bool isElevatedWarning = false)
     {
         if (hwnd == IntPtr.Zero) return;
         int w = Math.Max(20, targetRect.Width);
         int h = Math.Max(20, targetRect.Height);
+        (byte r, byte gCol, byte b) = isElevatedWarning ? ((byte)245, (byte)158, (byte)11) : ((byte)16, (byte)185, (byte)129);
 
         DrawLayeredSurface(hwnd, targetRect.Left, targetRect.Top, w, h, g =>
         {
@@ -379,12 +408,12 @@ public static class WindowPickerOverlay
             IntPtr path = BookmarkGdiPlus.CreateDockedRoundedPath(2f, 2f, w - 4f, h - 4f, 8f, 8f, 8f, 8f);
             if (path != IntPtr.Zero)
             {
-                if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(26, 16, 185, 129), out IntPtr fill) == 0 && fill != IntPtr.Zero)
+                if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(28, r, gCol, b), out IntPtr fill) == 0 && fill != IntPtr.Zero)
                 {
                     BookmarkGdiPlus.GdipFillPath(g, fill, path);
                     BookmarkGdiPlus.GdipDeleteBrush(fill);
                 }
-                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(245, 16, 185, 129), 3.0f, 2, out IntPtr pen) == 0 && pen != IntPtr.Zero)
+                if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(245, r, gCol, b), 3.0f, 2, out IntPtr pen) == 0 && pen != IntPtr.Zero)
                 {
                     BookmarkGdiPlus.GdipDrawPath(g, pen, path);
                     BookmarkGdiPlus.GdipDeletePen(pen);

@@ -22,7 +22,10 @@ internal sealed record BookmarkRenderRequest(
     long UnreadPulseStartTick = 0,
     BookmarkSlotState SlotState = BookmarkSlotState.Hidden,
     string ExePath = "",
-    bool IsWindowPinned = false);
+    bool IsWindowPinned = false,
+    int UnreadCount = 0,
+    string UnreadSummary = "",
+    bool IsMediaPlaying = false);
 
 internal enum BookmarkInteractionKind
 {
@@ -30,6 +33,8 @@ internal enum BookmarkInteractionKind
     MiddleClick,
     ContextPinCompare,
     ContextToggleTopmost,
+    ContextClearUnread,
+    ContextOpenNotificationHistory,
     ContextMoveToLeft,
     ContextMoveToRight,
     ContextMoveToTop,
@@ -170,6 +175,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
         public string ExePath = "";
         public BookmarkSlotState SlotState = BookmarkSlotState.Hidden;
         public bool IsWindowPinned;
+        public bool HasUnread;
         public IntPtr BookmarkHwnd;
         public IntPtr TooltipHwnd;
         public string LastTipText = "";
@@ -326,8 +332,17 @@ internal sealed class EdgeBookmarkManager : IDisposable
     private string _contextMenuRuleId = "";
     private int _contextMenuX, _contextMenuY, _contextMenuW, _contextMenuH;
     private long _contextMenuShownTick;
+    private IntPtr _xButtonCapturedHwnd;
+    private IntPtr _xButtonTargetHwnd;
+    private string _xButtonTargetRuleId = "";
 
     public bool IsContextMenuOpen => _contextMenuOpen;
+
+    public void DismissContextMenuIfOpen()
+    {
+        if (_contextMenuOpen)
+            CloseContextMenu();
+    }
 
     public EdgeBookmarkManager()
     {
@@ -363,7 +378,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
     public bool IsBookmarkWindow(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero) return false;
-        if (_contextMenuOpen) return true;
+        if (_contextMenuOpen && hwnd == _contextMenuHwnd) return true;
         return s_hwndToManager.ContainsKey(hwnd);
     }
 
@@ -880,6 +895,11 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
             case NativeMethods.WM_CAPTURECHANGED:
                 entry.IsPressedInside = false;
+                if (_xButtonCapturedHwnd == hWnd)
+                {
+                    _xButtonCapturedHwnd = IntPtr.Zero;
+                    EnqueueInteraction(new BookmarkInteractionEvent(BookmarkInteractionKind.XButtonPeekUp, TargetHwnd: entry.TargetHwnd, RuleId: entry.RuleId));
+                }
                 if (entry.IsDragging)
                 {
                     entry.IsDragging = false;
@@ -914,15 +934,25 @@ internal sealed class EdgeBookmarkManager : IDisposable
                     entry.IsPinnedCompare,
                     entry.IsWindowPinned,
                     entry.Edge,
-                    singleGroupCount);
+                    singleGroupCount,
+                    entry.HasUnread);
                 return IntPtr.Zero;
 
             case NativeMethods.WM_XBUTTONDOWN:
-                EnqueueInteraction(new BookmarkInteractionEvent(BookmarkInteractionKind.XButtonPeekDown, TargetHwnd: entry.TargetHwnd));
+                _xButtonCapturedHwnd = hWnd;
+                _xButtonTargetHwnd = entry.TargetHwnd;
+                _xButtonTargetRuleId = entry.RuleId;
+                NativeMethods.SetCapture(hWnd);
+                EnqueueInteraction(new BookmarkInteractionEvent(BookmarkInteractionKind.XButtonPeekDown, TargetHwnd: entry.TargetHwnd, RuleId: entry.RuleId));
                 return new IntPtr(1);
 
             case NativeMethods.WM_XBUTTONUP:
-                EnqueueInteraction(new BookmarkInteractionEvent(BookmarkInteractionKind.XButtonPeekUp, TargetHwnd: entry.TargetHwnd));
+                if (_xButtonCapturedHwnd == hWnd)
+                {
+                    _xButtonCapturedHwnd = IntPtr.Zero;
+                    NativeMethods.ReleaseCapture();
+                }
+                EnqueueInteraction(new BookmarkInteractionEvent(BookmarkInteractionKind.XButtonPeekUp, TargetHwnd: entry.TargetHwnd, RuleId: entry.RuleId));
                 return new IntPtr(1);
         }
 
@@ -1184,6 +1214,14 @@ internal sealed class EdgeBookmarkManager : IDisposable
             case NativeMethods.WM_CAPTURECHANGED:
                 dock.IsPressedInside = false;
                 dock.IsShiftReorderMode = false;
+                if (_xButtonCapturedHwnd == hWnd)
+                {
+                    _xButtonCapturedHwnd = IntPtr.Zero;
+                    EnqueueInteraction(new BookmarkInteractionEvent(
+                        BookmarkInteractionKind.XButtonPeekUp,
+                        TargetHwnd: _xButtonTargetHwnd,
+                        RuleId: _xButtonTargetRuleId));
+                }
                 if (dock.IsDraggingPosition || dock.IsDraggingSlot)
                 {
                     dock.IsDraggingPosition = false;
@@ -1229,7 +1267,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
                         slotReq.IsPinnedCompare,
                         slotReq.IsWindowPinned,
                         dock.Key.Edge,
-                        dock.CurrentSlots.Count);
+                        dock.CurrentSlots.Count,
+                        slotReq.UnreadCount > 0 || slotReq.HasUnreadPulse);
                 }
                 return IntPtr.Zero;
 
@@ -1249,11 +1288,36 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 return IntPtr.Zero;
 
             case NativeMethods.WM_XBUTTONDOWN:
+                if (dock.HoveredSlotIndex >= 0 && dock.HoveredSlotIndex < dock.CurrentSlots.Count)
+                {
+                    var xSlot = dock.CurrentSlots[dock.HoveredSlotIndex];
+                    _xButtonCapturedHwnd = hWnd;
+                    _xButtonTargetHwnd = xSlot.TargetHwnd;
+                    _xButtonTargetRuleId = xSlot.RuleId;
+                    NativeMethods.SetCapture(hWnd);
+                    EnqueueInteraction(new BookmarkInteractionEvent(
+                        BookmarkInteractionKind.XButtonPeekDown,
+                        TargetHwnd: xSlot.TargetHwnd,
+                        RuleId: xSlot.RuleId));
+                    return new IntPtr(1);
+                }
+                break;
+
             case NativeMethods.WM_XBUTTONUP:
+                if (_xButtonCapturedHwnd == hWnd)
+                {
+                    _xButtonCapturedHwnd = IntPtr.Zero;
+                    NativeMethods.ReleaseCapture();
+                    EnqueueInteraction(new BookmarkInteractionEvent(
+                        BookmarkInteractionKind.XButtonPeekUp,
+                        TargetHwnd: _xButtonTargetHwnd,
+                        RuleId: _xButtonTargetRuleId));
+                    return new IntPtr(1);
+                }
                 if (dock.HoveredSlotIndex >= 0 && dock.HoveredSlotIndex < dock.CurrentSlots.Count)
                 {
                     EnqueueInteraction(new BookmarkInteractionEvent(
-                        msg == NativeMethods.WM_XBUTTONDOWN ? BookmarkInteractionKind.XButtonPeekDown : BookmarkInteractionKind.XButtonPeekUp,
+                        BookmarkInteractionKind.XButtonPeekUp,
                         TargetHwnd: dock.CurrentSlots[dock.HoveredSlotIndex].TargetHwnd,
                         RuleId: dock.CurrentSlots[dock.HoveredSlotIndex].RuleId));
                     return new IntPtr(1);
@@ -1300,7 +1364,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
         bool isPinnedCompare,
         bool isWindowTopmost,
         DockEdge currentEdge = DockEdge.None,
-        int groupSlotCount = 1)
+        int groupSlotCount = 1,
+        bool hasUnread = false)
     {
         CloseContextMenu();
 
@@ -1309,26 +1374,42 @@ internal sealed class EdgeBookmarkManager : IDisposable
         uint dpi = mon != IntPtr.Zero ? NativeMethods.GetMonitorDpi(mon) : 96;
         double scale = Math.Max(1.0, dpi / 96.0);
 
-        var items = new List<BookmarkContextMenuItem>
+        var items = new List<BookmarkContextMenuItem>();
+
+        if (hasUnread)
         {
-            new()
+            items.Add(new BookmarkContextMenuItem
             {
-                Action = BookmarkInteractionKind.ContextPinCompare,
-                Label = isPinnedCompare
-                    ? LocalizationService.Tr("取消临时钉住 (中键)", "Unpin Compare (Middle-Click)")
-                    : LocalizationService.Tr("临时钉住对照 (中键)", "Pin for Compare (Middle-Click)"),
-                Icon = ContextMenuIconKind.Pin,
-                IsChecked = isPinnedCompare
-            },
-            new()
+                Action = BookmarkInteractionKind.ContextClearUnread,
+                Label = LocalizationService.Tr("清除未读消息角标", "Clear Unread Badge"),
+                Icon = ContextMenuIconKind.Bell
+            });
+            items.Add(new BookmarkContextMenuItem
             {
-                Action = BookmarkInteractionKind.ContextToggleTopmost,
-                Label = LocalizationService.Tr("切换窗口置顶", "Toggle Always-on-Top"),
-                Icon = ContextMenuIconKind.Topmost,
-                IsChecked = isWindowTopmost,
-                IsDisabled = slotState == BookmarkSlotState.TrayResident && !NativeMethods.IsWindow(targetHwnd)
-            }
-        };
+                Action = BookmarkInteractionKind.ContextOpenNotificationHistory,
+                Label = LocalizationService.Tr("查看最近通知记录...", "Recent Notification History..."),
+                Icon = ContextMenuIconKind.Bell
+            });
+        }
+
+        items.Add(new BookmarkContextMenuItem
+        {
+            Action = BookmarkInteractionKind.ContextPinCompare,
+            Label = isPinnedCompare
+                ? LocalizationService.Tr("取消临时钉住 (中键)", "Unpin Compare (Middle-Click)")
+                : LocalizationService.Tr("临时钉住对照 (中键)", "Pin for Compare (Middle-Click)"),
+            Icon = ContextMenuIconKind.Pin,
+            IsChecked = isPinnedCompare,
+            SeparatorBefore = hasUnread
+        });
+        items.Add(new BookmarkContextMenuItem
+        {
+            Action = BookmarkInteractionKind.ContextToggleTopmost,
+            Label = LocalizationService.Tr("切换窗口置顶", "Toggle Always-on-Top"),
+            Icon = ContextMenuIconKind.Topmost,
+            IsChecked = isWindowTopmost,
+            IsDisabled = slotState == BookmarkSlotState.TrayResident && !NativeMethods.IsWindow(targetHwnd)
+        });
 
         // 显式跨边转移菜单项（附 Ctrl+拖拽 快捷键提示，降低隐形手势学习门槛）
         (DockEdge Edge, BookmarkInteractionKind Kind, string Zh, string En)[] edgeOptions =
@@ -2081,7 +2162,10 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 IsPinnedCompare = item.IsPinnedCompare,
                 SlotState = item.SlotState,
                 HasUnreadPulse = item.HasUnreadPulse,
-                UnreadPulseIntensity = unreadInt
+                UnreadPulseIntensity = unreadInt,
+                UnreadCount = item.UnreadCount,
+                UnreadSummary = item.UnreadSummary,
+                IsMediaPlaying = item.IsMediaPlaying
             });
         }
         ctx.Visual = ctx.Slots.FirstOrDefault(s => s.Visual != null)?.Visual;
@@ -2117,11 +2201,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
         }
         else
         {
-            double? freePct = null;
-            if (bookmarkSettings.MiniDockEdgeOffsets.TryGetValue(edge.ToString(), out double savedDockPct))
-                freePct = savedDockPct;
-            else
-                freePct = sortedItems.FirstOrDefault(r => r.EdgeOffsetPercent.HasValue)?.EdgeOffsetPercent;
+            double? freePct = bookmarkSettings.TryGetMiniDockOffset(work, edge) ??
+                              sortedItems.FirstOrDefault(r => r.EdgeOffsetPercent.HasValue)?.EdgeOffsetPercent;
 
             if (freePct.HasValue)
             {
@@ -2297,7 +2378,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
         int targetW = dock.IsDraggingPosition ? dock.DragPreviewW : pw;
         int targetH = dock.IsDraggingPosition ? dock.DragPreviewH : ph;
-        string slotKey = string.Join(';', ctx.Slots.Select(s => $"{s.TargetHwnd}:{s.RuleId}:{s.Title}:{s.SlotState}:{s.IsActiveLocked}:{s.IsPinnedCompare}:{s.HasUnreadPulse}:{Math.Round(s.UnreadPulseIntensity, 2)}:{(s.Visual != null ? 1 : 0)}"));
+        string slotKey = string.Join(';', ctx.Slots.Select(s => $"{s.TargetHwnd}:{s.RuleId}:{s.Title}:{s.SlotState}:{s.IsActiveLocked}:{s.IsPinnedCompare}:{s.HasUnreadPulse}:{s.UnreadCount}:{s.IsMediaPlaying}:{Math.Round(s.UnreadPulseIntensity, 2)}:{(s.Visual != null ? 1 : 0)}"));
         string renderKey = $"{effectiveEdge}|{targetW}x{targetH}|{Math.Round(scale, 2)}|{isDark}|{themeAccent}|{baseStyle.ColorAccentMode}|{baseStyle.ShowIcon}|{baseStyle.ShowName}|{baseStyle.Alignment}|{ctx.OpacityPercent}|{Math.Round(dock.HoverProgress, 2)}|{dock.HoveredSlotIndex}|{dock.PrevHoveredSlotIndex}|{Math.Round(dock.SlotHoverBlend, 2)}|{dock.DragInsertIndex}|{dock.IsDraggingPosition}|{ctx.Visual != null}|{GdiFontProvider.IsPrivateFontActive}|{slotKey}";
 
         if (dock.LastRenderKey != renderKey)
@@ -2392,8 +2473,14 @@ internal sealed class EdgeBookmarkManager : IDisposable
             return;
         }
 
-        string bubbleLabel = BookmarkGdiPlus.FormatSlotTooltip(slot.Title, slot.SlotState, slot.IsPinnedCompare);
-        int bw = (int)Math.Round(Math.Clamp(bubbleLabel.Length * 13 + 28, 86, 260) * scale);
+        string bubbleLabel = BookmarkGdiPlus.FormatSlotTooltip(
+            slot.Title,
+            slot.SlotState,
+            slot.IsPinnedCompare,
+            slot.UnreadSummary,
+            slot.IsMediaPlaying);
+        int maxBubbleDip = string.IsNullOrWhiteSpace(slot.UnreadSummary) ? 260 : 350;
+        int bw = (int)Math.Round(Math.Clamp(bubbleLabel.Length * 11 + 30, 86, maxBubbleDip) * scale);
         int bh = (int)Math.Round(30 * scale);
         int gap = (int)Math.Round(6 * scale);
         var (_, slotExtDip) = MiniDockRenderer.ResolveSlotMetrics(dock.LastStyle, ctx.DockEdge);
@@ -2481,11 +2568,11 @@ internal sealed class EdgeBookmarkManager : IDisposable
         int rx = (int)MathF.Round(dock.BubbleDisplayX);
         int ry = (int)MathF.Round(dock.BubbleDisplayY);
 
-        string bKey = $"{slot.Title}|{slot.SlotState}|{slot.IsPinnedCompare}|{isDark}|{bw}x{bh}|{GdiFontProvider.IsPrivateFontActive}";
+        string bKey = $"{LocalizationService.CurrentLanguage}|{slot.Title}|{slot.SlotState}|{slot.IsPinnedCompare}|{slot.UnreadSummary}|{slot.IsMediaPlaying}|{isDark}|{bw}x{bh}|{GdiFontProvider.IsPrivateFontActive}";
         if (dock.LastBubbleKey != bKey)
         {
             RenderLayeredBitmap(dock.BubbleHwnd, dock.BubbleDib, rx, ry, bw, bh, g =>
-                MiniDockRenderer.RenderSlotTitleBubble(g, bw, bh, scale, slot.Title, isDark, slot.AccentRgb, slot.IsPinnedCompare, slot.SlotState),
+                MiniDockRenderer.RenderSlotTitleBubble(g, bw, bh, scale, slot.Title, isDark, slot.AccentRgb, slot.IsPinnedCompare, slot.SlotState, slot.UnreadSummary, slot.IsMediaPlaying),
                 dock.BubbleAlpha);
             dock.BubbleX = rx;
             dock.BubbleY = ry;
@@ -2615,6 +2702,9 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 SlotState = req.SlotState,
                 HasUnreadPulse = req.HasUnreadPulse,
                 UnreadPulseIntensity = unreadInt,
+                UnreadCount = req.UnreadCount,
+                UnreadSummary = req.UnreadSummary,
+                IsMediaPlaying = req.IsMediaPlaying,
                 OpacityPercent = opacityPct,
                 IsDraggingPosition = existing != null && (existing.IsDragging || existing.IsShiftReordering)
             };
@@ -2807,6 +2897,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
         entry.ExePath = req.ExePath;
         entry.SlotState = req.SlotState;
         entry.IsWindowPinned = req.IsWindowPinned;
+        entry.HasUnread = req.UnreadCount > 0 || req.HasUnreadPulse;
         entry.LastStyle = req.Style;
         entry.Edge = entry.IsDragging ? entry.PreviewEdge : req.Edge;
         entry.MonitorHandle = req.MonitorHandle;
@@ -2907,7 +2998,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
             req.Style.ColorMode, req.Style.ColorScope, req.Style.CustomColorHex, ctx.ThemeAccent,
             targetW, targetH, Math.Round(ctx.Scale, 2), ctx.IsDarkTheme,
             ctx.OpacityPercent, Math.Round(expandProgress, 2), Math.Round(hoverGlow, 2),
-            req.SlotState, req.IsPinnedCompare, req.HasUnreadPulse, Math.Round(ctx.UnreadPulseIntensity, 2),
+            req.SlotState, req.IsPinnedCompare, req.HasUnreadPulse, req.UnreadCount, req.IsMediaPlaying, Math.Round(ctx.UnreadPulseIntensity, 2),
             ctx.IsDraggingPosition, ctx.Visual != null, GdiFontProvider.IsPrivateFontActive);
 
         bool needRedraw = entry.LastRenderKey != renderKey;
@@ -2932,7 +3023,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
 
         string tipText = ShouldSuppressMediaTooltip(req.TargetHwnd, req.ProcessName, req.SlotState, req.IsPinnedCompare)
             ? string.Empty
-            : BookmarkGdiPlus.FormatSlotTooltip(req.AppName, req.SlotState, req.IsPinnedCompare);
+            : BookmarkGdiPlus.FormatSlotTooltip(req.AppName, req.SlotState, req.IsPinnedCompare, req.UnreadSummary, req.IsMediaPlaying);
         if (needMove || entry.LastTipText != tipText)
         {
             UpdateTooltip(entry, tipText, width, height);

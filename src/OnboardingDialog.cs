@@ -457,7 +457,7 @@ public static class OnboardingDialog
 
         if (enforceCountdown)
         {
-            dlg.PrimaryButtonText = $"请仔细阅读声明 ({remaining}s)";
+            dlg.PrimaryButtonText = LocalizationService.Tr($"请仔细阅读声明 ({remaining}s)", $"Please Read Notice ({remaining}s)");
             dlg.IsPrimaryButtonEnabled = false;
             dlg.CloseButtonText = string.Empty;
 
@@ -469,14 +469,14 @@ public static class OnboardingDialog
                 remaining--;
                 if (remaining > 0)
                 {
-                    dlg.PrimaryButtonText = $"请仔细阅读声明 ({remaining}s)";
+                    dlg.PrimaryButtonText = LocalizationService.Tr($"请仔细阅读声明 ({remaining}s)", $"Please Read Notice ({remaining}s)");
                 }
                 else
                 {
                     countdownTimer.Stop();
                     canClose = true;
-                    dlg.PrimaryButtonText = "已知晓，之后不再显示";
-                    dlg.CloseButtonText = "仅本次关闭";
+                    dlg.PrimaryButtonText = LocalizationService.Tr("已知晓，之后不再显示", "Got It, Don't Show Again");
+                    dlg.CloseButtonText = LocalizationService.Tr("仅本次关闭", "Close for Now");
                     dlg.IsPrimaryButtonEnabled = true;
                     ThemeManager.RefreshDialogButtonsTheme(dlg);
                 }
@@ -494,10 +494,11 @@ public static class OnboardingDialog
         }
         else
         {
-            dlg.PrimaryButtonText = "已知晓，关闭教程";
+            dlg.PrimaryButtonText = LocalizationService.Tr("已知晓，关闭教程", "Close Guide");
             dlg.IsPrimaryButtonEnabled = true;
         }
 
+        LocalizationService.ApplyToDialog(dlg);
         var result = await dlg.ShowAsync();
         return result == ContentDialogResult.Primary;
     }
