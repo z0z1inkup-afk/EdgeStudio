@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using System.Threading;
 
 namespace SteamEdgeHide
 {
@@ -134,12 +135,17 @@ namespace SteamEdgeHide
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool MoveFileExW(string lpExistingFileName, string lpNewFileName, uint dwFlags);
 
+        private static readonly object s_stateLock = new object();
         private static readonly object s_fileLock = new object();
+        private static readonly DataContractJsonSerializer s_serializer = new DataContractJsonSerializer(typeof(RuntimeStateSnapshot));
+        private static readonly int s_currentPid = Process.GetCurrentProcess().Id;
         private static string s_customStateFilePath = string.Empty;
         private static List<HiddenWindowRecord> s_windows = new List<HiddenWindowRecord>();
         private static List<HiddenTrayIconRecord> s_trayIcons = new List<HiddenTrayIconRecord>();
         private static List<long> s_systemTaskbars = new List<long>();
         private static string s_lastPayloadSignature = string.Empty;
+        private static long s_flushVersion = 0;
+        private static int s_flushScheduled = 0;
 
         public static string StateFilePath
         {
@@ -232,36 +238,96 @@ namespace SteamEdgeHide
 
         public static void SetCustomStateFilePath(string path)
         {
-            lock (s_fileLock)
+            lock (s_stateLock)
             {
-                if (!string.IsNullOrEmpty(path))
+                lock (s_fileLock)
                 {
-                    s_customStateFilePath = Path.GetFullPath(path);
+                    if (!string.IsNullOrEmpty(path))
+                    {
+                        s_customStateFilePath = Path.GetFullPath(path);
+                    }
+                    else
+                    {
+                        s_customStateFilePath = string.Empty;
+                    }
+                    s_lastPayloadSignature = string.Empty;
                 }
-                else
-                {
-                    s_customStateFilePath = string.Empty;
-                }
-                s_lastPayloadSignature = string.Empty;
             }
         }
 
         public static void UpdateWindows(List<HiddenWindowRecord> windows, List<long> hiddenSystemTaskbars)
         {
-            lock (s_fileLock)
+            lock (s_stateLock)
             {
                 s_windows = windows != null ? new List<HiddenWindowRecord>(windows) : new List<HiddenWindowRecord>();
                 s_systemTaskbars = hiddenSystemTaskbars != null ? new List<long>(hiddenSystemTaskbars) : new List<long>();
-                FlushLocked();
+                s_flushVersion++;
             }
+            ScheduleBackgroundFlush();
         }
 
         public static void UpdateTrayIcons(List<HiddenTrayIconRecord> icons)
         {
-            lock (s_fileLock)
+            lock (s_stateLock)
             {
                 s_trayIcons = icons != null ? new List<HiddenTrayIconRecord>(icons) : new List<HiddenTrayIconRecord>();
-                FlushLocked();
+                s_flushVersion++;
+            }
+            ScheduleBackgroundFlush();
+        }
+
+        private static void ScheduleBackgroundFlush()
+        {
+            if (Interlocked.CompareExchange(ref s_flushScheduled, 1, 0) == 0)
+            {
+                ThreadPool.QueueUserWorkItem(delegate { DrainBackgroundFlush(); });
+            }
+        }
+
+        private static void DrainBackgroundFlush()
+        {
+            while (true)
+            {
+                long ver;
+                string target;
+                List<HiddenWindowRecord> windowsCopy;
+                List<HiddenTrayIconRecord> traysCopy;
+                List<long> taskbarsCopy;
+
+                lock (s_stateLock)
+                {
+                    ver = s_flushVersion;
+                    target = StateFilePath;
+                    windowsCopy = new List<HiddenWindowRecord>(s_windows);
+                    traysCopy = new List<HiddenTrayIconRecord>(s_trayIcons);
+                    taskbarsCopy = new List<long>(s_systemTaskbars);
+                }
+
+                lock (s_fileLock)
+                {
+                    FlushSnapshotLocked(target, windowsCopy, traysCopy, taskbarsCopy);
+                }
+
+                long latestVer;
+                lock (s_stateLock)
+                {
+                    latestVer = s_flushVersion;
+                }
+                if (latestVer != ver)
+                {
+                    continue;
+                }
+
+                Interlocked.Exchange(ref s_flushScheduled, 0);
+
+                lock (s_stateLock)
+                {
+                    if (s_flushVersion != ver && Interlocked.CompareExchange(ref s_flushScheduled, 1, 0) == 0)
+                    {
+                        continue;
+                    }
+                }
+                break;
             }
         }
 
@@ -337,13 +403,16 @@ namespace SteamEdgeHide
 
         public static void Clear(string path)
         {
-            lock (s_fileLock)
+            lock (s_stateLock)
             {
                 s_windows.Clear();
                 s_trayIcons.Clear();
                 s_systemTaskbars.Clear();
+                s_flushVersion++;
+            }
+            lock (s_fileLock)
+            {
                 s_lastPayloadSignature = string.Empty;
-
                 string target = string.IsNullOrEmpty(path) ? StateFilePath : path;
                 TryDeleteFile(target);
                 TryDeleteFile(target + ".tmp");
@@ -424,10 +493,13 @@ namespace SteamEdgeHide
             }
         }
 
-        private static void FlushLocked()
+        private static void FlushSnapshotLocked(
+            string target,
+            List<HiddenWindowRecord> windows,
+            List<HiddenTrayIconRecord> trays,
+            List<long> taskbars)
         {
-            string target = StateFilePath;
-            if (s_windows.Count == 0 && s_trayIcons.Count == 0 && s_systemTaskbars.Count == 0)
+            if (windows.Count == 0 && trays.Count == 0 && taskbars.Count == 0)
             {
                 if (!string.IsNullOrEmpty(s_lastPayloadSignature) || File.Exists(target))
                 {
@@ -442,11 +514,11 @@ namespace SteamEdgeHide
             {
                 var bodyOnly = new RuntimeStateSnapshot
                 {
-                    HostPid = Process.GetCurrentProcess().Id,
+                    HostPid = s_currentPid,
                     UpdatedAtUtc = string.Empty,
-                    HiddenWindows = new List<HiddenWindowRecord>(s_windows),
-                    HiddenTrayIcons = new List<HiddenTrayIconRecord>(s_trayIcons),
-                    HiddenSystemTaskbars = new List<long>(s_systemTaskbars)
+                    HiddenWindows = windows,
+                    HiddenTrayIcons = trays,
+                    HiddenSystemTaskbars = taskbars
                 };
 
                 string signature = SerializeToJsonString(bodyOnly);
@@ -480,10 +552,9 @@ namespace SteamEdgeHide
 
         private static string SerializeToJsonString(RuntimeStateSnapshot snap)
         {
-            var serializer = new DataContractJsonSerializer(typeof(RuntimeStateSnapshot));
             using (var ms = new MemoryStream())
             {
-                serializer.WriteObject(ms, snap);
+                s_serializer.WriteObject(ms, snap);
                 return Encoding.UTF8.GetString(ms.ToArray());
             }
         }

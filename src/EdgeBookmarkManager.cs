@@ -320,6 +320,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
     private readonly object _interactLock = new();
     private IntPtr _activeMediaFlyoutTargetHwnd;
     public Func<string, bool>? ShouldSuppressHiddenMediaBubble { get; set; }
+    public event Action? PointerActivityRequested;
     private bool _contextMenuOpen;
     private bool _lastIsDark;
     private bool _lastIsBookmarkTopmost = true;
@@ -425,6 +426,21 @@ internal sealed class EdgeBookmarkManager : IDisposable
             dock.LastRenderKey = "";
             dock.LastBubbleKey = "";
         }
+    }
+
+    public bool HasAnyHoveredBookmark()
+    {
+        foreach (var entry in _entries.Values)
+        {
+            if (entry.IsShown && entry.IsHovered)
+                return true;
+        }
+        foreach (var dock in _miniDocks.Values)
+        {
+            if (dock.IsShown && dock.IsHovered)
+                return true;
+        }
+        return false;
     }
 
     public bool HasActiveAnimation(long nowTick)
@@ -659,6 +675,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
                     entry.HoverSinceTick = Environment.TickCount64;
                     entry.LastMouseLeaveTick = 0;
                     entry.LastRenderKey = "";
+                    PointerActivityRequested?.Invoke();
                 }
 
                 if (entry.IsDragging)
@@ -749,6 +766,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
                     entry.HoverSinceTick = 0;
                     entry.LastMouseLeaveTick = Environment.TickCount64;
                     entry.LastRenderKey = "";
+                    PointerActivityRequested?.Invoke();
                 }
                 return IntPtr.Zero;
 
@@ -996,6 +1014,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
                     dock.HoveredSlotIndex = slotIdx;
                     dock.LastMouseLeaveTick = 0;
                     dock.LastRenderKey = "";
+                    PointerActivityRequested?.Invoke();
                 }
 
                 if (dock.IsDraggingPosition)
@@ -1075,6 +1094,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
                     dock.SuppressHoverTargetHwnd = IntPtr.Zero;
                     dock.LastMouseLeaveTick = Environment.TickCount64;
                     dock.LastRenderKey = "";
+                    HideMiniDockBubble(dock);
+                    PointerActivityRequested?.Invoke();
                 }
                 return IntPtr.Zero;
 
@@ -1679,11 +1700,14 @@ internal sealed class EdgeBookmarkManager : IDisposable
         }
     }
 
-    public void SuspendHoverTrigger(IntPtr targetHwnd, long untilTick)
+    public void SuspendHoverTrigger(IntPtr targetHwnd, long untilTick, bool suppressUntilLeave = false)
     {
         if (targetHwnd == IntPtr.Zero) return;
         _hoverSuspendedUntil[targetHwnd] = untilTick;
-        MarkSuppressHoverUntilLeave(targetHwnd);
+        if (suppressUntilLeave)
+        {
+            MarkSuppressHoverUntilLeave(targetHwnd);
+        }
     }
 
     public void ClearHoverSuspension(IntPtr targetHwnd)
@@ -1863,7 +1887,8 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 dock.HoverSinceTick = nowTick;
                 if (dock.SuppressHoverTargetHwnd != slotHwnd)
                     dock.SuppressHoverTargetHwnd = IntPtr.Zero;
-                continue;
+                if (hoverDelayMs > 0)
+                    continue;
             }
 
             if (isMouseDown || dock.SuppressHoverTargetHwnd == slotHwnd || !activeSet.Contains(slotHwnd) ||
@@ -2260,7 +2285,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
                 dock.HoverStartProgress = dock.HoverProgress;
                 dock.HoverTargetProgress = targetHover;
                 dock.HoverAnimStartTick = nowTick;
-                dock.HoverAnimDurationMs = dock.IsHovered ? 110 : 140;
+                dock.HoverAnimDurationMs = dock.IsHovered ? 75 : 85;
             }
 
             bool hoverMoving = false;
@@ -2291,7 +2316,7 @@ internal sealed class EdgeBookmarkManager : IDisposable
             bool slotMoving = false;
             if (dock.SlotHoverBlend < 0.995f)
             {
-                float st = Math.Clamp((float)(nowTick - dock.SlotAnimStartTick) / 95f, 0f, 1f);
+                float st = Math.Clamp((float)(nowTick - dock.SlotAnimStartTick) / 60f, 0f, 1f);
                 dock.SlotHoverBlend = 1f - MathF.Pow(1f - st, 3f);
                 if (st >= 1f)
                 {

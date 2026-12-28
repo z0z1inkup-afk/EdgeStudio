@@ -73,6 +73,8 @@ public partial class App : Application
     private bool _lastLyricMiniPlayerVisible;
     private bool _lastLyricDesktopLyricsEnabled;
     private long _lastIdleTrimTick;
+    private long _lastResidentMonitorScanTick;
+    private (bool Enabled, int TotalExpected, int RunningCount, List<string> MissingDisplayNames) _cachedResidentSummary;
     public bool IsModalDialogOpen { get; set; }
 
     public AppConfig Config => _config;
@@ -180,7 +182,7 @@ public partial class App : Application
             _secondaryTrayFlyout?.HideFlyout();
             ShowTrayFlyoutAt(x, y);
         });
-        SystemTrayManager.HiddenStateChanged += () => _dispatcher.TryEnqueue(RefreshTrayStatusAndBadge);
+        SystemTrayManager.HiddenStateChanged += () => _dispatcher.TryEnqueue(() => RefreshTrayStatusAndBadge(force: true));
 
         _trayIcon.SetVisible(true);
         RefreshTrayStatusAndBadge();
@@ -1184,10 +1186,26 @@ public partial class App : Application
                 : $"「{appLabel}」已联动加入边缘贴边隐藏。");
     }
 
-    public void RefreshTrayStatusAndBadge()
+    public void RefreshTrayStatusAndBadge(bool force = false)
     {
         if (_trayIcon == null) return;
-        var resident = SystemTrayManager.GetResidentMonitorSummary(_config.TrayDeepHide);
+        var traySettings = _config.TrayDeepHide;
+        if (!traySettings.Enabled || !traySettings.EnableResidentMonitor || traySettings.ProcessNames.Count == 0)
+        {
+            _lastResidentMonitorScanTick = 0;
+            _trayIcon.SetBadgeState(TrayBadgeState.None);
+            _trayIcon.UpdateTooltip(_controller.GetStatusDescription());
+            return;
+        }
+
+        long nowTick = Environment.TickCount64;
+        if (force || _lastResidentMonitorScanTick == 0 || nowTick - _lastResidentMonitorScanTick >= 1500)
+        {
+            _cachedResidentSummary = SystemTrayManager.GetResidentMonitorSummary(traySettings);
+            _lastResidentMonitorScanTick = nowTick;
+        }
+
+        var resident = _cachedResidentSummary;
         if (!resident.Enabled)
         {
             _trayIcon.SetBadgeState(TrayBadgeState.None);

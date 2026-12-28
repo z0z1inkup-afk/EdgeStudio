@@ -4,6 +4,24 @@
 
 ---
 
+## [v3.9.1] - 2026-12-28
+
+### ⚡ 切窗流畅性全链路性能优化
+- **运行态快照异步合并落盘**（`src/RuntimeStateStore.cs`）：将 `UpdateWindows` / `UpdateTrayIcons` 改为内存更新 + 版本号递增 + 单个线程池 Worker 后台合并写入磁盘（消除切窗热路径上 UI 线程 `MOVEFILE_WRITE_THROUGH` 同步刷盘阻塞，复用静态 `DataContractJsonSerializer` 与 `s_currentPid`；退出 `Clear` 仍保持同步删盘）。
+- **高刷无阻塞滑窗动画与预定位**（`src/EdgeHideController.cs`）：过渡帧步进周期从 `14ms` 提频至 **`8ms`**，过渡帧启用 `SWP_ASYNCWINDOWPOS | SWP_NOZORDER` 防止慢速 Chromium/Qt 客户端拖帧，并在同坐标时跳过冗余 `SetWindowPos`；透明隐藏与 `SW_HIDE` 窗口展开前先移至目标位置再恢复不透明度/可见性，消除旧位闪现与重复置顶调用。
+- **动画期屏蔽全桌面枚举 & 事件合并**（`src/EdgeHideController.cs`、`src/App.xaml.cs`）：活动滑窗动画期间跳过常规 `MaintainAuxiliaryPopups`（`EnumWindows`）、`ScanMatchingWindows` 与 `DiscoverSilentPendingProcesses`；`CompleteHideWithSwHide` 改为异步 `RequestImmediateAuxiliaryPopupMaintenance()`；`HoverClassic` 同边切窗合并为单次 `StateChanged`；`RefreshTrayStatusAndBadge` 增加 `1500ms` 常驻进程扫描缓存节流（`HiddenStateChanged` 传 `force: true` 即时刷新）。
+
+### 🎯 书签悬停条同步与快速切换低延迟优化
+- **移出即时消隐与主定时器唤醒**（`src/EdgeBookmarkManager.cs`、`src/EdgeHideController.cs`）：`WM_MOUSELEAVE` 立即隐藏 MiniDock 气泡条并通过 `PointerActivityRequested` 把主定时器拉至 `14ms`；书签悬停或待自动隐藏倒计时期间不退避至 `220ms`；`SlidingToHidden` 期间书签高亮条同步熄灭。
+- **解除误锁与加速切槽**（`src/EdgeBookmarkManager.cs`、`src/EdgeHideController.cs`）：修复 `SuspendHoverTrigger` 误调 `MarkSuppressHoverUntilLeave` 锁死回划槽位（仅保留左键点击已展开槽位收起时显式屏蔽）；`HideCooldownMs` 由 `200ms` 收紧至 **`80ms`**；MiniDock 悬停淡入/淡出收紧至 `75ms / 85ms`，槽位高亮切换收紧至 `60ms`；`hoverDelayMs == 0` 切槽不再空转一帧；`HoverClassic` 触发新槽位时立即收起同边兄弟窗口，并支持中断滑回（`>= 50ms`）反向唤出。
+
+### 🐛 交互与渲染缺陷修复
+- **修复 `HoverClassic` 置顶死锁**（`src/EdgeHideController.cs`）：放开 `HoverClassic` 下 `ActiveLocked` / `ManualPinHold` 窗口的失焦自动藏回（保留同进程弹窗/看图窗豁免），并在 `OnTick` 中对非焦点非图钉置顶的 `ActiveLocked` 窗口自动解锁，根治窗口卡死在最前端且划走不消失。
+- **修复拖拽脱离边缘失效与残留强制置顶**（`src/EdgeHideController.cs`）：将四边共用阈值的 `IsFarFromAllEdges` 升级为单边阈值 `DetectSnapEdgeForSession` 与单边远离判据 `IsFarFromEdge`，补充稳态脱钩兜底，并统一经 `UnsnapSessionToUnmanaged` 撤销 `HWND_TOPMOST`、移出书签组并清除 `LastEdge` 记忆。
+- **自绘无边框窗口偏移 `WindowRgn` 自愈**（`src/NativeMethods.cs`、`src/EdgeHideController.cs`）：新增 `HealOffsetWindowRgnIfNeeded`，在窗口落地、可见巡检与还原时检测宽高匹配但起点偏离 `(0, 0)` 的自定义窗口裁剪区域（如网易云音乐 `OrpheusBrowserHost` 贴边滑出后左偏 `33px` 导致右侧透明裁切），通过 `OffsetRgn` + `SetWindowRgn` 无损平移回 `(0, 0)`，完整保留原圆角。
+
+---
+
 ## [v3.9.0] - 2026-12-27
 
 ### 🔗 五大跨模块功能深度联动（Cross-Feature Synergies）

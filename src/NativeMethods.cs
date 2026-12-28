@@ -741,6 +741,26 @@ internal static class NativeMethods
     [DllImport("gdi32.dll")]
     public static extern bool DeleteObject(IntPtr ho);
 
+    public const int RGN_ERROR = 0;
+    public const int NULLREGION = 1;
+    public const int SIMPLEREGION = 2;
+    public const int COMPLEXREGION = 3;
+
+    [DllImport("user32.dll")]
+    public static extern int GetWindowRgnBox(IntPtr hWnd, out RECT lprc);
+
+    [DllImport("user32.dll")]
+    public static extern int GetWindowRgn(IntPtr hWnd, IntPtr hRgn);
+
+    [DllImport("user32.dll")]
+    public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateRectRgn(int x1, int y1, int x2, int y2);
+
+    [DllImport("gdi32.dll")]
+    public static extern int OffsetRgn(IntPtr hrgn, int x, int y);
+
     [DllImport("gdi32.dll")]
     public static extern IntPtr CreateDIBSection(
         IntPtr hdc,
