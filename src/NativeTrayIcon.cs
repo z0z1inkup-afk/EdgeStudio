@@ -430,32 +430,34 @@ public sealed class NativeTrayIcon : IDisposable
         IntPtr hbmMask = IntPtr.Zero;
         try
         {
-            // 整数像素对齐几何参数（以 16x16 为基准，高 DPI 等比扩展）
-            float pad = MathF.Max(1f, MathF.Round(size / 16f));
-            float box = size - pad * 2f;
-            float cornerR = Math.Clamp(MathF.Round(box * 0.22f * 2f) * 0.5f, 2.5f, 7f);
+            // 与全新桌面图标统一：深空液态玻璃超椭圆（无外圈硬灰描边）+ 左侧冰蓝磁吸轨道 + 右侧磨砂浮窗框 + 右上置顶星点
+            float center = size * 0.5f;
+            float baseHalf = size * (size <= 20 ? 0.46f : 0.45f);
 
-            // 右侧白色贴边竖条（Dock Rail），严格对齐整数像素边界
-            float railW = MathF.Max(2f, MathF.Round(size * 2.0f / 16f));
-            float railRightInset = MathF.Max(2f, MathF.Round(size * 2.0f / 16f));
-            float railX = MathF.Round(size - pad - railRightInset - railW);
-            float railTopInset = MathF.Max(3f, MathF.Round(box * 0.215f));
-            float railY = pad + railTopInset;
-            float railH = box - railTopInset * 2f;
-            float railR = MathF.Min(railW * 0.35f, 1.5f);
+            // 左侧垂直冰蓝渐变磁吸轨道
+            float railCx = size * 0.252f;
+            float railCy = center;
+            float railHw = MathF.Max(1.05f, size * 0.062f);
+            float railHh = size * 0.255f;
 
-            // 左侧白色左向箭头 '<'（Chevron），使用精确点到线段距离 SDF
-            float cy = size * 0.5f;
-            float tipX = pad + box * 0.22f;
-            float endX = tipX + box * 0.25f;
-            float halfH = box * 0.24f;
-            float strokeHalf = MathF.Max(0.82f, size * 0.85f / 16f);
+            // 右侧圆角磨砂玻璃窗口框
+            float cardCx = size * 0.596f;
+            float cardCy = size * 0.520f;
+            float cardHw = size * 0.218f;
+            float cardHh = size * 0.210f;
+            float cardR = Math.Clamp(size * 0.078f, 1.4f, 4.8f);
+            float cardStroke = MathF.Max(0.95f, size * 0.045f);
+
+            // 右上角冰白置顶星点
+            float pinCx = size * 0.752f;
+            float pinCy = size * 0.305f;
+            float pinR = MathF.Max(1.15f, size * 0.066f);
 
             // 右下角状态徽标（深色抠空隔离，避免浅灰白环糊化右下角）
             float dotR = MathF.Max(2.25f, size * 2.35f / 16f);
             float cutoutR = dotR + MathF.Max(0.85f, size * 0.9f / 16f);
-            float dotCx = size - pad - dotR * 0.85f;
-            float dotCy = size - pad - dotR * 0.85f;
+            float dotCx = size - size * 0.08f - dotR * 0.85f;
+            float dotCy = size - size * 0.08f - dotR * 0.85f;
             byte dotRCol = badge == TrayBadgeState.AllReadyGreen ? (byte)16 : (byte)245;
             byte dotGCol = badge == TrayBadgeState.AllReadyGreen ? (byte)185 : (byte)158;
             byte dotBCol = badge == TrayBadgeState.AllReadyGreen ? (byte)129 : (byte)11;
@@ -477,25 +479,88 @@ public sealed class NativeTrayIcon : IDisposable
                         {
                             float px = x + (sx + 0.5f) / ss;
 
-                            bool inBase = RoundedRectSdf(px, py, pad, pad, box, box, cornerR) <= 0f;
+                            float baseSdf = SquircleSdf(px, py, center, center, baseHalf, 4.6f);
+                            bool inBase = baseSdf <= 0f;
                             float sA = 0f, sR = 0f, sG = 0f, sB = 0f;
 
                             if (inBase)
                             {
-                                // 深邃底板 #121216
+                                // 深曜石蓝黑垂直渐变 #1A2540 -> #0A101E
+                                float vt = Math.Clamp((py - (center - baseHalf)) / (baseHalf * 2f), 0f, 1f);
                                 sA = 1f;
-                                sR = 18f / 255f;
-                                sG = 18f / 255f;
-                                sB = 22f / 255f;
+                                sR = (26f + (10f - 26f) * vt) / 255f;
+                                sG = (37f + (16f - 37f) * vt) / 255f;
+                                sB = (64f + (30f - 64f) * vt) / 255f;
 
-                                bool inRail = RoundedRectSdf(px, py, railX, railY, railW, railH, railR) <= 0f;
-                                bool inChev = DistanceToSegment(px, py, tipX, cy, endX, cy - halfH) <= strokeHalf ||
-                                              DistanceToSegment(px, py, tipX, cy, endX, cy + halfH) <= strokeHalf;
-                                if (inRail || inChev)
+                                // 顶部内部柔和冷白高光（底部归零，无外圈硬边）
+                                float innerEdge = -baseSdf;
+                                float topRimBand = MathF.Max(0.8f, size * 0.045f);
+                                if (innerEdge < topRimBand && vt < 0.45f)
                                 {
-                                    sR = 1f;
-                                    sG = 1f;
-                                    sB = 1f;
+                                    float rimFade = (1f - vt / 0.45f) * (1f - innerEdge / topRimBand) * 0.22f;
+                                    sR += (0.90f - sR) * rimFade;
+                                    sG += (0.96f - sG) * rimFade;
+                                    sB += (1.00f - sB) * rimFade;
+                                }
+
+                                // 左侧磁吸轨道背后柔和冰蓝环境晕光
+                                float gdx = (px - railCx) / (size * 0.30f);
+                                float gdy = (py - railCy) / (size * 0.40f);
+                                float glow = MathF.Exp(-(gdx * gdx + gdy * gdy) * 1.9f) * 0.30f;
+                                sR += (56f / 255f - sR) * glow;
+                                sG += (189f / 255f - sG) * glow;
+                                sB += (248f / 255f - sB) * glow;
+
+                                // 右侧圆角磨砂玻璃窗口框（半透冷蓝内填充 + 亮冰白/冰青内描边）
+                                float cardSdf = RoundedRectSdf(px, py, cardCx - cardHw, cardCy - cardHh, cardHw * 2f, cardHh * 2f, cardR);
+                                if (cardSdf <= 0f)
+                                {
+                                    float fillA = 0.20f;
+                                    sR += (0.68f - sR) * fillA;
+                                    sG += (0.85f - sG) * fillA;
+                                    sB += (1.00f - sB) * fillA;
+
+                                    if (-cardSdf <= cardStroke)
+                                    {
+                                        float ct = Math.Clamp(((px - (cardCx - cardHw)) + (py - (cardCy - cardHh))) / ((cardHw + cardHh) * 2f), 0f, 1f);
+                                        float br = 0.96f + (0.49f - 0.96f) * ct;
+                                        float bg = 0.98f + (0.83f - 0.98f) * ct;
+                                        float bb = 1.00f + (0.99f - 1.00f) * ct;
+                                        float ba = 0.94f + (0.72f - 0.94f) * ct;
+                                        sR += (br - sR) * ba;
+                                        sG += (bg - sG) * ba;
+                                        sB += (bb - sB) * ba;
+                                    }
+                                }
+
+                                // 左侧冰蓝渐变磁吸轨道（#7DD3FC -> #38BDF8 -> #6366F1）
+                                if (RoundedRectSdf(px, py, railCx - railHw, railCy - railHh, railHw * 2f, railHh * 2f, railHw) <= 0f)
+                                {
+                                    float rt = Math.Clamp((py - (railCy - railHh)) / (railHh * 2f), 0f, 1f);
+                                    if (rt < 0.5f)
+                                    {
+                                        float t2 = rt * 2f;
+                                        sR = (125f + (56f - 125f) * t2) / 255f;
+                                        sG = (211f + (189f - 211f) * t2) / 255f;
+                                        sB = (252f + (248f - 252f) * t2) / 255f;
+                                    }
+                                    else
+                                    {
+                                        float t2 = (rt - 0.5f) * 2f;
+                                        sR = (56f + (99f - 56f) * t2) / 255f;
+                                        sG = (189f + (102f - 189f) * t2) / 255f;
+                                        sB = (248f + (241f - 248f) * t2) / 255f;
+                                    }
+                                }
+
+                                // 右上角置顶星点
+                                float pdx = px - pinCx;
+                                float pdy = py - pinCy;
+                                if (pdx * pdx + pdy * pdy <= pinR * pinR)
+                                {
+                                    sR = 0.96f;
+                                    sG = 0.99f;
+                                    sB = 1.00f;
                                 }
                             }
 
@@ -514,9 +579,9 @@ public sealed class NativeTrayIcon : IDisposable
                                 else if (distDot <= cutoutR && inBase)
                                 {
                                     sA = 1f;
-                                    sR = 18f / 255f;
+                                    sR = 12f / 255f;
                                     sG = 18f / 255f;
-                                    sB = 22f / 255f;
+                                    sB = 34f / 255f;
                                 }
                             }
 
@@ -565,6 +630,15 @@ public sealed class NativeTrayIcon : IDisposable
         }
     }
 
+    private static float SquircleSdf(float px, float py, float cx, float cy, float half, float power)
+    {
+        float nx = MathF.Abs(px - cx) / half;
+        float ny = MathF.Abs(py - cy) / half;
+        if (nx == 0f && ny == 0f) return -half;
+        float s = MathF.Pow(MathF.Pow(nx, power) + MathF.Pow(ny, power), 1f / power);
+        return (s - 1f) * half;
+    }
+
     private static float RoundedRectSdf(float px, float py, float rx, float ry, float rw, float rh, float radius)
     {
         float cx = rx + rw * 0.5f;
@@ -574,29 +648,6 @@ public sealed class NativeTrayIcon : IDisposable
         float dx = MathF.Max(MathF.Abs(px - cx) - hx, 0f);
         float dy = MathF.Max(MathF.Abs(py - cy) - hy, 0f);
         return MathF.Sqrt(dx * dx + dy * dy) - radius;
-    }
-
-    private static float DistanceToSegment(float px, float py, float ax, float ay, float bx, float by)
-    {
-        float vx = bx - ax;
-        float vy = by - ay;
-        float wx = px - ax;
-        float wy = py - ay;
-        float c1 = vx * wx + vy * wy;
-        if (c1 <= 0f) return MathF.Sqrt(wx * wx + wy * wy);
-        float c2 = vx * vx + vy * vy;
-        if (c2 <= c1)
-        {
-            float dx = px - bx;
-            float dy = py - by;
-            return MathF.Sqrt(dx * dx + dy * dy);
-        }
-        float t = c1 / c2;
-        float projX = ax + t * vx;
-        float projY = ay + t * vy;
-        float rx = px - projX;
-        float ry = py - projY;
-        return MathF.Sqrt(rx * rx + ry * ry);
     }
 
     public void Dispose()

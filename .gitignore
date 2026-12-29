@@ -2,6 +2,7 @@
 /app/
 /release/
 /EdgeStudio.exe
+/EdgeStudio.VisualElementsManifest.xml
 /SteamEdgeHide.exe
 src/bin/
 src/obj/

@@ -991,9 +991,25 @@ try {
     }
 
     Copy-Item -LiteralPath $srcLauncher -Destination $launcher -Force
+    $srcManifest = Join-Path $SourceDir "EdgeStudio.VisualElementsManifest.xml"
+    $dstManifest = Join-Path $InstallDir "EdgeStudio.VisualElementsManifest.xml"
+    if (Test-Path -LiteralPath $srcManifest) {
+        Copy-Item -LiteralPath $srcManifest -Destination $dstManifest -Force -ErrorAction SilentlyContinue
+    }
     if (Test-Path -LiteralPath $srcReadme) {
         Copy-Item -LiteralPath $srcReadme -Destination $dstReadme -Force -ErrorAction SilentlyContinue
     }
+
+    # 轻触用户开始菜单中指向 EdgeStudio 的快捷方式时间戳，触发 Windows 刷新磁贴缓存
+    try {
+        $startMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+        if (Test-Path -LiteralPath $startMenuDir) {
+            Get-ChildItem -LiteralPath $startMenuDir -Filter "*EdgeStudio*.lnk" -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+                $_.LastWriteTime = Get-Date
+            }
+        }
+    }
+    catch {}
 
     # 清理备份与临时目录
     if (Test-Path -LiteralPath $appBak) { Remove-Item -LiteralPath $appBak -Recurse -Force -ErrorAction SilentlyContinue }

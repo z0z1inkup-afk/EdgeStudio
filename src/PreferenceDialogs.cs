@@ -1,6 +1,8 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using SteamEdgeHide.UIEffects;
 using Windows.UI;
@@ -52,10 +54,13 @@ public static class PreferenceDialogs
         SettingsUiKit.ConfigureDialog(dlg, targetWidth: 560, minWidth: 480, maxWidth: 600, maxHeight: 520, xamlRoot: xamlRoot);
 
         double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 520, 380);
+        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 184, minHeight: 180, maxHeight: 356, maxDialogHeight: 520);
         var root = new StackPanel { Width = contentW, Spacing = 12 };
         root.Children.Add(SettingsUiKit.CreateDialogHeader(
             "开机自动启动方式",
             "普通权限推荐标准注册表自启；若需开机无感接管管理员权限软件，可启用任务计划最高权限自启"));
+
+        var bodyStack = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 2, 8) };
 
         bool currentEnabled = App.Current.IsAutoStartEnabled();
         bool currentElevated = App.Current.IsElevatedTaskAutoStartActive(forceRefresh: true) || config.UseElevatedAutoStart;
@@ -64,7 +69,7 @@ public static class PreferenceDialogs
             "登录 Windows 后自动静默启动",
             "在后台静默就绪（--silent），不弹出主界面干扰工作",
             currentEnabled);
-        root.Children.Add(SettingsUiKit.CreateCard(null, enableRow, new Thickness(14, 10, 14, 10)));
+        bodyStack.Children.Add(SettingsUiKit.CreateCard(null, enableRow, new Thickness(14, 10, 14, 10)));
 
         int selectedMode = currentElevated ? 1 : 0;
         var modeRadio = SettingsUiKit.CreateOptionCardRadioGroup(
@@ -83,7 +88,7 @@ public static class PreferenceDialogs
             modeCard.Opacity = tglEnable.IsOn ? 1.0 : 0.55;
             modeCard.IsHitTestVisible = tglEnable.IsOn;
         };
-        root.Children.Add(modeCard);
+        bodyStack.Children.Add(modeCard);
 
         var errText = new TextBlock
         {
@@ -93,7 +98,16 @@ public static class PreferenceDialogs
             TextWrapping = TextWrapping.Wrap,
             Foreground = ThemeManager.GetBrush("DangerTextBrush", Color.FromArgb(255, 220, 38, 38))
         };
-        root.Children.Add(errText);
+        bodyStack.Children.Add(errText);
+
+        root.Children.Add(new ScrollViewer
+        {
+            MaxHeight = scrollMaxH,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 12, 0),
+            Content = bodyStack
+        });
 
         bool applied = false;
         dlg.PrimaryButtonClick += (_, args) =>
@@ -103,7 +117,7 @@ public static class PreferenceDialogs
             if (!App.Current.ConfigureAutoStartMode(wantEnable, wantElevated, out string? err))
             {
                 args.Cancel = true;
-                errText.Text = err ?? "配置开机自启失败。";
+                errText.Text = err ?? LocalizationService.Tr("配置开机自启失败。", "Failed to configure startup mode.");
                 errText.Visibility = Visibility.Visible;
                 return;
             }
@@ -124,13 +138,13 @@ public static class PreferenceDialogs
         SettingsUiKit.ConfigureDialog(dlg, targetWidth: 600, minWidth: 520, maxWidth: 640, maxHeight: 640, xamlRoot: xamlRoot);
 
         double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 560, 420);
-        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 180, minHeight: 240, maxHeight: 470);
+        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 196, minHeight: 200, maxHeight: 444, maxDialogHeight: 640);
         var root = new StackPanel { Width = contentW, Spacing = 12 };
         root.Children.Add(SettingsUiKit.CreateDialogHeader(
             "桌面空白处双击设置",
             "双击桌面空白壁纸时触发快捷操作，自动避让桌面图标"));
 
-        var bodyStack = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 2, 4) };
+        var bodyStack = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 2, 10) };
 
         int initModeIdx = config.DesktopDoubleClick.Mode switch
         {
@@ -163,8 +177,8 @@ public static class PreferenceDialogs
         bodyStack.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(SettingsUiKit.CardCornerRadius),
-            Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
-            BorderBrush = s_hairline,
+            Background = ThemeManager.GetBrush("ElevatedCardSurfaceBrush", Color.FromArgb(255, 255, 255, 255)),
+            BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(14, 11, 14, 11),
             Child = new TextBlock
@@ -272,13 +286,13 @@ public static class PreferenceDialogs
         SettingsUiKit.ConfigureDialog(dlg, targetWidth: 740, minWidth: 660, maxWidth: 800, maxHeight: 700, xamlRoot: xamlRoot);
 
         double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 700, 500);
-        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 170, minHeight: 280, maxHeight: 540);
+        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 190, minHeight: 220, maxHeight: 510, maxDialogHeight: 700);
         var root = new StackPanel { Width = contentW, Spacing = 12 };
         root.Children.Add(SettingsUiKit.CreateDialogHeader(
             "置顶窗口高亮描边",
             "自定义置顶窗口鼠标穿透外框的色彩、粗细与圆角"));
 
-        var bodyGrid = new Grid { ColumnSpacing = 18 };
+        var bodyGrid = new Grid { ColumnSpacing = 18, Padding = new Thickness(0, 0, 0, 8) };
         bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(256) });
 
@@ -555,7 +569,7 @@ public static class PreferenceDialogs
         var wallpaperBox = new Border
         {
             CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
-            BorderBrush = s_hairline,
+            BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
             BorderThickness = new Thickness(1),
             Child = previewMockWindow
         };
@@ -591,15 +605,7 @@ public static class PreferenceDialogs
         for (int r = 0; r < 2; r++)
             presetsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        (string Name, string Hex)[] presets =
-        [
-            ("琥珀", "#F59E0B"),
-            ("钴蓝", "#3B82F6"),
-            ("翡翠", "#10B981"),
-            ("珊瑚", "#EF4444"),
-            ("极紫", "#8B5CF6"),
-            ("曜石", "#09090B")
-        ];
+        var presets = SettingsUiKit.AccentColorPresets;
 
         var swatchButtons = new List<(string Hex, Button Btn)>();
         void UpdatePickerVisuals()
@@ -736,7 +742,7 @@ public static class PreferenceDialogs
 
         for (int i = 0; i < presets.Length; i++)
         {
-            var (name, hex) = presets[i];
+            var (nameZh, nameEn, hex) = presets[i];
             var (r, g, b) = PinBorderSettings.ParseRgb(hex);
             var swatchBtn = new Button
             {
@@ -750,6 +756,9 @@ public static class PreferenceDialogs
             swatchBtn.Height = 30;
             swatchBtn.Padding = new Thickness(6, 0, 6, 0);
             swatchBtn.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
+            AutomationProperties.SetName(swatchBtn, $"{LocalizationService.Tr(nameZh, nameEn)} {hex}");
+            ToolTipService.SetToolTip(swatchBtn, hex);
+            ToolTipService.SetPlacement(swatchBtn, PlacementMode.Bottom);
             InteractionMotionHelper.AttachTactilePressFeedback(swatchBtn, hoverScale: 1.0f, pressScale: 0.96f);
 
             var swRow = new StackPanel
@@ -769,7 +778,7 @@ public static class PreferenceDialogs
             });
             swRow.Children.Add(new TextBlock
             {
-                Text = name,
+                Text = LocalizationService.Tr(nameZh, nameEn),
                 FontFamily = SettingsUiKit.FontRegular,
                 Language = "zh-CN",
                 FontSize = 11.5,
@@ -829,7 +838,7 @@ public static class PreferenceDialogs
             MaxHeight = scrollMaxH,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(0, 0, 2, 0),
+            Padding = new Thickness(0, 0, 12, 0),
             Content = bodyGrid
         });
 
@@ -930,25 +939,42 @@ public static class PreferenceDialogs
         Action<NotificationHubSettings>? onTestNotification)
     {
         var dlg = CreateStyledDialog(xamlRoot);
-        double scrollMaxHeight = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 182, minHeight: 240, maxHeight: 490);
-        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 680, minWidth: 600, maxWidth: 740, maxHeight: 680, xamlRoot: xamlRoot);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 696, minWidth: 600, maxWidth: 750, maxHeight: 720, xamlRoot: xamlRoot);
+        double scrollMaxHeight = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 244, minHeight: 220, maxHeight: 476, maxDialogHeight: 720);
 
         var outerGrid = new Grid
         {
-            Width = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 640, 460),
+            Width = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 656, 460),
             RowSpacing = 10,
             Language = "zh-CN"
         };
         outerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         outerGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        var bodyStack = new StackPanel
+        var tabMonitorBody = new StackPanel
         {
-            Spacing = 10,
-            Padding = new Thickness(0, 2, 4, 6),
+            Spacing = 8,
+            Padding = new Thickness(0, 2, 4, 12),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Language = "zh-CN"
         };
+        var tabAppearanceBody = new StackPanel
+        {
+            Spacing = 10,
+            Padding = new Thickness(0, 2, 4, 12),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Language = "zh-CN"
+        };
+
+        var tabBar = new SegmentedControlHost(
+            [
+                new SegmentedOption("监听与过滤"),
+                new SegmentedOption("外观与位置")
+            ],
+            initialIndex: 0,
+            compact: true,
+            fixedWidth: 256);
+        tabBar.Root.HorizontalAlignment = HorizontalAlignment.Left;
 
         var btnHistory = new Button
         {
@@ -960,7 +986,9 @@ public static class PreferenceDialogs
         btnHistory.Padding = new Thickness(10, 0, 10, 0);
         btnHistory.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
         btnHistory.FontSize = 12;
+        AutomationProperties.SetName(btnHistory, LocalizationService.Tr("最近记录", "Recent History"));
         ToolTipService.SetToolTip(btnHistory, "查看本次运行收到的最近通知记录，支持一键回跳会话");
+        ToolTipService.SetPlacement(btnHistory, PlacementMode.Bottom);
         InteractionMotionHelper.AttachTactilePressFeedback(btnHistory, hoverScale: 1.0f, pressScale: 0.96f);
 
         var btnTest = new Button
@@ -973,7 +1001,9 @@ public static class PreferenceDialogs
         btnTest.Padding = new Thickness(12, 0, 12, 0);
         btnTest.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
         btnTest.FontSize = 12;
+        AutomationProperties.SetName(btnTest, LocalizationService.Tr("发送测试通知", "Send Test Toast"));
         ToolTipService.SetToolTip(btnTest, "按当前页面调节好的大小、样式和位置立即弹出一条预览卡片");
+        ToolTipService.SetPlacement(btnTest, PlacementMode.Bottom);
         InteractionMotionHelper.AttachTactilePressFeedback(btnTest, hoverScale: 1.0f, pressScale: 0.96f);
 
         var headerRightActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -990,7 +1020,8 @@ public static class PreferenceDialogs
         var header = SettingsUiKit.CreateDialogHeader(
             "桌面消息通知区",
             "在指定显示器角落实时提醒微信 / QQ / 办公 IM 新消息，点击卡片自动直达会话",
-            rightControl: headerRightActions);
+            rightControl: headerRightActions,
+            bottomControl: tabBar.Root);
         Grid.SetRow(header, 0);
         outerGrid.Children.Add(header);
 
@@ -1025,13 +1056,13 @@ public static class PreferenceDialogs
             diagText.Text = LocalizationService.Tr("实时监听诊断：", "Live Watcher Health: ") +
                             string.Join("  ·  ", diagItems.Select(d => $"{d.AppLabel}：{d.StatusText}"));
         }
-        bodyStack.Children.Add(new Border
+        tabMonitorBody.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(10),
-            Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
-            BorderBrush = s_hairline,
+            Background = ThemeManager.GetBrush("ElevatedCardSurfaceBrush", Color.FromArgb(255, 255, 255, 255)),
+            BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 8, 12, 8),
+            Padding = new Thickness(12, 7, 12, 7),
             Child = diagText
         });
 
@@ -1112,8 +1143,8 @@ public static class PreferenceDialogs
                 var itemRow = new Border
                 {
                     CornerRadius = new CornerRadius(8),
-                    Background = s_white,
-                    BorderBrush = s_hairline,
+                    Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
+                    BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(10, 5, 8, 5)
                 };
@@ -1132,7 +1163,7 @@ public static class PreferenceDialogs
                 };
                 var btnUnmute = new Button
                 {
-                    Content = "取消屏蔽",
+                    Content = LocalizationService.Tr("取消屏蔽", "Unmute"),
                     Height = 24,
                     Padding = new Thickness(8, 0, 8, 0),
                     CornerRadius = new CornerRadius(6),
@@ -1228,7 +1259,7 @@ public static class PreferenceDialogs
             Content = extGrid
         };
 
-        var sourceGrid = new Grid { ColumnSpacing = 18, RowSpacing = 12 };
+        var sourceGrid = new Grid { ColumnSpacing = 18, RowSpacing = 10 };
         sourceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         sourceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         for (int r = 0; r < 7; r++)
@@ -1258,7 +1289,7 @@ public static class PreferenceDialogs
         sourceGrid.Children.Add(extExpander);
 
         var sourceCard = SettingsUiKit.CreateCard("监听来源与隐私", sourceGrid, new Thickness(14, 12, 14, 12));
-        bodyStack.Children.Add(sourceCard);
+        tabMonitorBody.Children.Add(sourceCard);
 
         static Border CreateRowDivider() => new()
         {
@@ -1266,7 +1297,7 @@ public static class PreferenceDialogs
             Background = ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 223, 229, 238))
         };
 
-        // 卡片 2：卡片外观与材质（右侧控件统一 268px 宽与 34px 高，行间增设细分隔与呼吸留白）
+        // 卡片 2：卡片外观与材质（右侧控件统一 296px 宽与 34px 高，行间增设细分隔与呼吸留白）
         var styleBody = new StackPanel { Spacing = 14 };
 
         NotificationCardSizePreset selectedSize = nh.CardSize;
@@ -1287,7 +1318,7 @@ public static class PreferenceDialogs
             ],
             initialIndex: initSizeIdx,
             compact: true,
-            fixedWidth: 268);
+            fixedWidth: 296);
         segSize.SelectionChanged += idx =>
         {
             if (idx >= 0 && idx < sizeOrder.Length)
@@ -1344,7 +1375,7 @@ public static class PreferenceDialogs
             ],
             initialIndex: initStyleIdx,
             compact: true,
-            fixedWidth: 268);
+            fixedWidth: 296);
         segStyle.SelectionChanged += idx =>
         {
             if (idx >= 0 && idx < styleOrder.Length)
@@ -1388,7 +1419,7 @@ public static class PreferenceDialogs
         styleBody.Children.Add(opacityRow);
 
         var appearanceCard = SettingsUiKit.CreateCard("卡片外观与材质", styleBody, new Thickness(14, 12, 14, 12));
-        bodyStack.Children.Add(appearanceCard);
+        tabAppearanceBody.Children.Add(appearanceCard);
 
         // 卡片 3：显示位置与行为（支持多显示器定位）
         var posBody = new StackPanel { Spacing = 14 };
@@ -1396,20 +1427,22 @@ public static class PreferenceDialogs
         var monitors = NativeMethods.GetAllMonitorsInfo();
         var cmbMonitor = new ComboBox
         {
-            Width = 268,
+            Width = 296,
             Height = 34,
             CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
             VerticalAlignment = VerticalAlignment.Center
         };
+        AutomationProperties.SetName(cmbMonitor, LocalizationService.Tr("弹出目标显示器", "Target Monitor"));
         cmbMonitor.Items.Add(new ComboBoxItem { Content = "主显示器（默认）" });
         cmbMonitor.Items.Add(new ComboBoxItem { Content = "跟随当前鼠标所在显示器" });
         for (int mIdx = 0; mIdx < monitors.Count; mIdx++)
         {
             var m = monitors[mIdx];
-            string tag = m.IsPrimary ? "主屏" : "副屏";
             cmbMonitor.Items.Add(new ComboBoxItem
             {
-                Content = $"指定屏幕 {mIdx + 1}（{tag} · {m.MonitorArea.Width}×{m.MonitorArea.Height}）"
+                Content = LocalizationService.Tr(
+                    $"指定屏幕 {mIdx + 1}（{(m.IsPrimary ? "主屏" : "副屏")} · {m.MonitorArea.Width}×{m.MonitorArea.Height}）",
+                    $"Monitor {mIdx + 1} ({(m.IsPrimary ? "Primary" : "Secondary")} · {m.MonitorArea.Width}×{m.MonitorArea.Height})")
             });
         }
         cmbMonitor.SelectedIndex = nh.MonitorMode switch
@@ -1470,7 +1503,7 @@ public static class PreferenceDialogs
             ],
             initialIndex: initCornerIdx,
             compact: true,
-            fixedWidth: 268);
+            fixedWidth: 296);
         segCorner.SelectionChanged += idx =>
         {
             if (idx >= 0 && idx < cornerOrder.Length)
@@ -1538,18 +1571,55 @@ public static class PreferenceDialogs
         posBody.Children.Add(slidersGrid);
 
         var posCard = SettingsUiKit.CreateCard("显示位置与行为", posBody, new Thickness(14, 12, 14, 12));
-        bodyStack.Children.Add(posCard);
+        tabAppearanceBody.Children.Add(posCard);
 
-        var scroll = new ScrollViewer
+        var tabMonitorScroll = new ScrollViewer
         {
             MaxHeight = scrollMaxHeight,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Padding = new Thickness(0, 0, 16, 0),
-            Content = bodyStack
+            Visibility = Visibility.Visible,
+            Content = tabMonitorBody
         };
-        Grid.SetRow(scroll, 1);
-        outerGrid.Children.Add(scroll);
+        var tabAppearanceScroll = new ScrollViewer
+        {
+            MaxHeight = scrollMaxHeight,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 16, 0),
+            Visibility = Visibility.Collapsed,
+            Content = tabAppearanceBody
+        };
+
+        extExpander.Expanding += (_, _) =>
+        {
+            tabMonitorScroll.DispatcherQueue.TryEnqueue(() =>
+            {
+                try
+                {
+                    tabMonitorScroll.UpdateLayout();
+                    tabMonitorScroll.ChangeView(null, tabMonitorScroll.ScrollableHeight, null, disableAnimation: false);
+                }
+                catch { }
+            });
+        };
+
+        var bodyHost = new Grid();
+        bodyHost.Children.Add(tabMonitorScroll);
+        bodyHost.Children.Add(tabAppearanceScroll);
+        Grid.SetRow(bodyHost, 1);
+        outerGrid.Children.Add(bodyHost);
+
+        tabBar.SelectionChanged += idx =>
+        {
+            var activeScroll = idx == 0 ? tabMonitorScroll : tabAppearanceScroll;
+            tabMonitorScroll.Visibility = idx == 0 ? Visibility.Visible : Visibility.Collapsed;
+            tabAppearanceScroll.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
+            InteractionMotionHelper.AnimateSectionReveal(activeScroll);
+            if (LocalizationService.IsEnglish)
+                LocalizationService.ApplyToVisualTree(activeScroll);
+        };
 
         NotificationHubSettings CollectDraft()
         {

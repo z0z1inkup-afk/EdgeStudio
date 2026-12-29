@@ -73,13 +73,16 @@ try {
         $binPath = Join-Path $appDir $unusedBin
         if (Test-Path -LiteralPath $binPath) { Remove-Item -LiteralPath $binPath -Force -ErrorAction SilentlyContinue }
     }
-    Get-ChildItem -LiteralPath $appDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.pdb', '.xml' } | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $appDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '.pdb' -or ($_.Extension -eq '.xml' -and $_.Name -notlike '*.VisualElementsManifest.xml') } | Remove-Item -Force -ErrorAction SilentlyContinue
 
     $outLauncher = Join-Path $targetRoot "EdgeStudio.exe"
     Write-Host "[3/4] Compiling root launcher $outLauncher..."
     $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     & $csc /nologo /target:winexe /optimize+ /r:System.Runtime.Serialization.dll /win32icon:"$(Join-Path $srcDir 'app.ico')" /out:"$outLauncher" (Join-Path $srcDir "Launcher\Launcher.cs") (Join-Path $srcDir "RuntimeStateStore.cs") (Join-Path $srcDir "WindowRestoreHelper.cs") $tmpAsmInfo
     if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed" }
+
+    Copy-Item -LiteralPath (Join-Path $srcDir "EdgeStudio.VisualElementsManifest.root.xml") -Destination (Join-Path $targetRoot "EdgeStudio.VisualElementsManifest.xml") -Force
+    Copy-Item -LiteralPath (Join-Path $srcDir "EdgeStudio.VisualElementsManifest.app.xml") -Destination (Join-Path $appDir "EdgeStudio.VisualElementsManifest.xml") -Force
 
     Write-Host "[4/4] Cleaning intermediate bin/ and obj/ caches..."
     Remove-Item (Join-Path $srcDir "bin"), (Join-Path $srcDir "obj") -Recurse -Force -ErrorAction SilentlyContinue

@@ -25,7 +25,7 @@ public sealed partial class HotkeyDialog : ContentDialog
         Loading += (_, _) =>
         {
             DialogRootPanel.Width = SettingsUiKit.ComputeResponsiveContentWidth(XamlRoot, 640, 440);
-            BodyScrollViewer.MaxHeight = SettingsUiKit.ComputeResponsiveScrollMaxHeight(XamlRoot, chromeOverhead: 184, minHeight: 220, maxHeight: 460);
+            BodyScrollViewer.MaxHeight = SettingsUiKit.ComputeResponsiveScrollMaxHeight(XamlRoot, chromeOverhead: 216, minHeight: 180, maxHeight: 450, maxDialogHeight: 650);
         };
         ThemeManager.ApplyToDialog(this, config.Personalization);
         _config = config;
@@ -339,7 +339,9 @@ public sealed partial class HotkeyDialog : ContentDialog
             {
                 _syncingFsUi = false;
             }
-            UpdateFullscreenPreviewAndHint("最多只能选择 2 个修饰键，请先取消其中一个");
+            UpdateFullscreenPreviewAndHint(LocalizationService.Tr(
+                "最多只能选择 2 个修饰键，请先取消其中一个",
+                "Select at most 2 modifier keys; deselect one first."));
             return;
         }
 
@@ -370,11 +372,15 @@ public sealed partial class HotkeyDialog : ContentDialog
         {
             if (HotkeyManager.CountModifiers(_fsSlotModBits) != 2)
             {
-                allErrors.Add("「全屏穿透唤出槽位 (1~0)」必须选择且仅选择 2 个不同的修饰键");
+                allErrors.Add(LocalizationService.Tr(
+                    "「全屏穿透唤出槽位 (1~0)」必须选择且仅选择 2 个不同的修饰键",
+                    "Fullscreen Slot Override (1~0) requires exactly 2 distinct modifier keys."));
             }
             else if (_slotEnabled && HotkeyManager.ParseModifiersExact(_slotModifiers) == _fsSlotModBits)
             {
-                allErrors.Add($"「全屏穿透唤出槽位」与「快捷选取槽位软件」不能使用相同的修饰键 ({fsModsStr})");
+                allErrors.Add(LocalizationService.Tr(
+                    $"「全屏穿透唤出槽位」与「快捷选取槽位软件」不能使用相同的修饰键 ({fsModsStr})",
+                    $"Fullscreen Slot Override cannot share modifiers with Quick Slot Switch ({fsModsStr})."));
             }
             else
             {
@@ -394,7 +400,9 @@ public sealed partial class HotkeyDialog : ContentDialog
                         continue;
                     if (gSpec.Modifiers == _fsSlotModBits && gSpec.VirtualKey is >= '0' and <= '9')
                     {
-                        allErrors.Add($"「全屏穿透唤出槽位 ({fsModsStr} + 1~0)」与全局快捷键「{gSpec}」冲突");
+                        allErrors.Add(LocalizationService.Tr(
+                            $"「全屏穿透唤出槽位 ({fsModsStr} + 1~0)」与全局快捷键「{gSpec}」冲突",
+                            $"Fullscreen Slot Override ({fsModsStr} + 1~0) conflicts with global hotkey '{gSpec}'."));
                         break;
                     }
                 }

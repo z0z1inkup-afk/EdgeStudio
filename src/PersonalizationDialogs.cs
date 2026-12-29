@@ -1,6 +1,8 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SteamEdgeHide.UIEffects;
@@ -23,7 +25,7 @@ public static class PersonalizationDialogs
         ThemeManager.ApplyToDialog(dlg, draft);
 
         double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 680, 480);
-        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 180, minHeight: 240, maxHeight: 490);
+        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 196, minHeight: 220, maxHeight: 464, maxDialogHeight: 660);
         var root = new StackPanel { Width = contentW, Spacing = 12, Padding = new Thickness(0, 0, 0, 2) };
         root.Children.Add(SettingsUiKit.CreateDialogHeader(
             "软件个性化与外观中心",
@@ -34,7 +36,7 @@ public static class PersonalizationDialogs
         bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(248) });
 
         // ── 左侧控制区 ──
-        var leftStack = new StackPanel { Spacing = 10 };
+        var leftStack = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 0, 8) };
 
         // 卡片 0：界面语言 / UI Language
         var langBody = new StackPanel { Spacing = 6 };
@@ -86,15 +88,7 @@ public static class PersonalizationDialogs
         for (int r = 0; r < 2; r++)
             swatchesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        (string Name, string Hex)[] accentPresets =
-        [
-            ("曜石", "#09090B"),
-            ("钴蓝", "#2563EB"),
-            ("翡翠", "#10B981"),
-            ("琥珀", "#F59E0B"),
-            ("紫罗兰", "#8B5CF6"),
-            ("珊瑚", "#EF4444")
-        ];
+        var accentPresets = SettingsUiKit.AccentColorPresets;
 
         var txtAccentHex = new TextBox
         {
@@ -110,7 +104,7 @@ public static class PersonalizationDialogs
         var swatchButtons = new List<(string Hex, Button Btn)>();
         for (int i = 0; i < accentPresets.Length; i++)
         {
-            var (name, hex) = accentPresets[i];
+            var (nameZh, nameEn, hex) = accentPresets[i];
             var (r, g, b) = PinBorderSettings.ParseRgb(hex);
             var btn = new Button
             {
@@ -124,6 +118,9 @@ public static class PersonalizationDialogs
             btn.Height = 28;
             btn.Padding = new Thickness(8, 0, 8, 0);
             btn.CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius);
+            AutomationProperties.SetName(btn, $"{LocalizationService.Tr(nameZh, nameEn)} {hex}");
+            ToolTipService.SetToolTip(btn, hex);
+            ToolTipService.SetPlacement(btn, PlacementMode.Bottom);
             InteractionMotionHelper.AttachTactilePressFeedback(btn, hoverScale: 1.0f, pressScale: 0.96f);
 
             var row = new StackPanel
@@ -143,7 +140,7 @@ public static class PersonalizationDialogs
             });
             row.Children.Add(new TextBlock
             {
-                Text = name,
+                Text = LocalizationService.Tr(nameZh, nameEn),
                 FontFamily = SettingsUiKit.FontRegular,
                 Language = "zh-CN",
                 FontSize = 11.5,
@@ -317,7 +314,7 @@ public static class PersonalizationDialogs
             MaxHeight = scrollMaxH,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(0, 0, 4, 0),
+            Padding = new Thickness(0, 0, 12, 0),
             Content = bodyGrid
         };
         root.Children.Add(bodyScroll);
@@ -424,13 +421,15 @@ public static class PersonalizationDialogs
                 ? Color.FromArgb(255, 212, 212, 216)
                 : Color.FromArgb(255, 39, 39, 42));
 
-            txtPillTheme.Text = dark ? "深色主题" : "浅色主题";
+            txtPillTheme.Text = dark
+                ? LocalizationService.Tr("深色主题", "Dark Theme")
+                : LocalizationService.Tr("浅色主题", "Light Theme");
             txtPillMaterial.Text = draft.BackdropMode switch
             {
                 AppBackdropMode.Mica => ThemeManager.IsMicaSupported
                     ? $"Mica {draft.PanelOpacityPercent}%"
-                    : $"Acrylic 降级 {draft.PanelOpacityPercent}%",
-                AppBackdropMode.Solid => "极简纯色",
+                    : LocalizationService.Tr($"Acrylic 降级 {draft.PanelOpacityPercent}%", $"Acrylic Fallback {draft.PanelOpacityPercent}%"),
+                AppBackdropMode.Solid => LocalizationService.Tr("极简纯色", "Solid"),
                 _ => $"Acrylic {draft.PanelOpacityPercent}%"
             };
 
@@ -440,8 +439,9 @@ public static class PersonalizationDialogs
 
         segLang.SelectionChanged += _ =>
         {
-            SyncDraftAndPreview();
+            draft.Language = segLang.SelectedIndex == 1 ? AppLanguage.EnUs : AppLanguage.ZhCn;
             LocalizationService.SetLanguage(draft.Language, raiseEvent: true);
+            SyncDraftAndPreview();
             LocalizationService.ApplyToDialog(dlg);
         };
         segTheme.SelectionChanged += _ => SyncDraftAndPreview();
@@ -452,6 +452,7 @@ public static class PersonalizationDialogs
         SyncDraftAndPreview();
 
         dlg.Content = root;
+        LocalizationService.ApplyToDialog(dlg);
 
         var res = await dlg.ShowAsync();
         if (res != ContentDialogResult.Primary)
@@ -472,17 +473,19 @@ public static class PersonalizationDialogs
     public static async Task<bool> ShowBookmarkSettingsDialogAsync(
         XamlRoot xamlRoot,
         AppConfig config,
-        Action<bool>? onTopmostPreviewChanged = null)
+        Action<bool>? onTopmostPreviewChanged = null,
+        int initialTabIndex = 0,
+        bool scrollToQuickPanel = false)
     {
         var dlg = PreferenceDialogs.CreateStyledDialog(xamlRoot);
         dlg.PrimaryButtonText = "保存并应用";
         dlg.SecondaryButtonText = "重置默认";
         dlg.CloseButtonText = "取消";
-        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 760, minWidth: 680, maxWidth: 820, maxHeight: 680, xamlRoot: xamlRoot);
+        SettingsUiKit.ConfigureDialog(dlg, targetWidth: 772, minWidth: 680, maxWidth: 820, maxHeight: 680, xamlRoot: xamlRoot);
         ThemeManager.ApplyToDialog(dlg, config.Personalization);
 
-        double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 720, 500);
-        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 184, minHeight: 240, maxHeight: 486);
+        double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 732, 500);
+        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 196, minHeight: 220, maxHeight: 484, maxDialogHeight: 680);
         var root = new StackPanel { Width = contentW, Spacing = 12 };
 
         var tabBar = new SegmentedControlHost(
@@ -490,7 +493,7 @@ public static class PersonalizationDialogs
                 new SegmentedOption("书签外观"),
                 new SegmentedOption("触发与交互")
             ],
-            initialIndex: 0,
+            initialIndex: Math.Clamp(initialTabIndex, 0, 1),
             compact: true,
             fixedWidth: 216);
 
@@ -518,11 +521,12 @@ public static class PersonalizationDialogs
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Padding = new Thickness(0, 0, 16, 0),
+            Visibility = initialTabIndex == 1 ? Visibility.Collapsed : Visibility.Visible,
             Content = styleEditor.LeftPanel
         };
 
         // ── Tab 2：触发与交互（左侧布局）──
-        var tabTriggerLeft = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 2, 2) };
+        var tabTriggerLeft = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 2, 10) };
 
         BookmarkTriggerMode selectedTrigger = config.Bookmark.TriggerMode;
         BookmarkTriggerMode? hoveredTrigger = null;
@@ -530,13 +534,11 @@ public static class PersonalizationDialogs
         var triggerGrid = new Grid { ColumnSpacing = 8 };
         triggerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         triggerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        triggerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var triggerDefs = new (BookmarkTriggerMode Mode, string Name, string Desc)[]
         {
-            (BookmarkTriggerMode.ClickAutoHide, "点击直出", "悬停显名，左键锁定\n失焦后自动藏回"),
-            (BookmarkTriggerMode.EdgeBump, "极速甩边", "高速撞击屏幕中段\n即刻弹出并锁定"),
-            (BookmarkTriggerMode.HoverClassic, "传统悬停", "鼠标停驻超过延迟\n自动滑出目标窗口")
+            (BookmarkTriggerMode.ClickAutoHide, "点击", "点击书签唤出窗口\n切到其他窗口自动藏回"),
+            (BookmarkTriggerMode.HoverClassic, "悬停", "鼠标悬停自动唤出\n移开后自动藏回")
         };
 
         var (delayRow, sldDelay, _, _) = SettingsUiKit.CreateSliderRow(
@@ -551,17 +553,17 @@ public static class PersonalizationDialogs
         void RefreshTriggerCards()
         {
             var accent = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
-            var hairline = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
+            var subtleBorder = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42));
+            var transparent = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
             var subtle = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
             var hoverBg = ThemeManager.GetBrush("TileHoverBgBrush", Color.FromArgb(255, 238, 243, 248));
-            var hoverBorder = ThemeManager.GetBrush("TileHoverBorderBrush", Color.FromArgb(255, 186, 200, 216));
             var accentTint = ThemeManager.GetBrush("TonalBgBrush", Color.FromArgb(26, 37, 99, 235));
 
             foreach (var (mode, card, titleTb) in triggerCards)
             {
                 bool sel = mode == selectedTrigger;
                 bool hov = hoveredTrigger == mode;
-                card.BorderBrush = sel ? accent : (hov ? hoverBorder : hairline);
+                card.BorderBrush = sel ? accent : (hov ? subtleBorder : transparent);
                 card.BorderThickness = new Thickness(sel ? 1.5 : 1);
                 card.Background = sel ? accentTint : (hov ? hoverBg : subtle);
                 titleTb.FontFamily = sel ? SettingsUiKit.FontMedium : SettingsUiKit.FontRegular;
@@ -617,7 +619,7 @@ public static class PersonalizationDialogs
         RefreshTriggerCards();
 
         var trigWrap = new StackPanel { Spacing = 8 };
-        trigWrap.Children.Add(SettingsUiKit.CreateFieldLabel("主唤出方式"));
+        trigWrap.Children.Add(SettingsUiKit.CreateFieldLabel("触发方式"));
         trigWrap.Children.Add(triggerGrid);
         trigWrap.Children.Add(delayRow);
         tabTriggerLeft.Children.Add(trigWrap);
@@ -627,7 +629,9 @@ public static class PersonalizationDialogs
         var (wheelRow, tglWheelSwitch, _) = SettingsUiKit.CreateToggleRow(
             "底座滚轮切窗", "悬停多窗底座上下滚动快速轮换", config.Bookmark.EnableEdgeWheelSwitch);
         var (slotRow, tglSlotHotkeys, _) = SettingsUiKit.CreateToggleRow(
-            $"{slotMods}+1~0 槽位热键", "按住窥视 · 短按锁定切换前 10 个软件", config.Bookmark.EnableSlotHotkeys);
+            LocalizationService.Tr($"{slotMods}+1~0 槽位热键", $"{slotMods}+1~0 Slot Hotkeys"),
+            "按住窥视 · 短按锁定切换前 10 个软件",
+            config.Bookmark.EnableSlotHotkeys);
         var slotTitleTb = ((slotRow.Children[0] as StackPanel)?.Children[0] as TextBlock);
 
         // 槽位热键前置修饰键自定义条（仅修改前置修饰键，数字 1~0 固定）
@@ -714,6 +718,67 @@ public static class PersonalizationDialogs
             });
         compatBody.Children.Add(occludeRow);
         tabTriggerLeft.Children.Add(SettingsUiKit.CreateCard(null, compatBody, new Thickness(14, 10, 14, 10)));
+
+        // 书签组顶部快调按钮与自定义模块
+        var qp = config.Bookmark.QuickPanel ?? new BookmarkQuickPanelSettings();
+        var quickPanelBody = new StackPanel { Spacing = 8 };
+        var (qpEnableRow, tglShowDockQuickBtn, _) = SettingsUiKit.CreateToggleRow(
+            "在书签组顶部显示快调按钮",
+            "左键弹出就地快调卡 · 右键打开主工作台 · 悬停滚轮微调透明度",
+            qp.ShowDockQuickButton);
+
+        var qpChecksGrid = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
+        qpChecksGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        qpChecksGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        qpChecksGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        qpChecksGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        qpChecksGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var chkQpTrigger = new CheckBox { Content = "触发方式切换", IsChecked = qp.ShowTriggerMode, FontSize = 12 };
+        var chkQpOpacity = new CheckBox { Content = "书签透明度滑块", IsChecked = qp.ShowOpacitySlider, FontSize = 12 };
+        var chkQpShape = new CheckBox { Content = "书签形态切换", IsChecked = qp.ShowShapeStyle, FontSize = 12 };
+        var chkQpTopmost = new CheckBox { Content = "书签置顶开关", IsChecked = qp.ShowBookmarkTopmost, FontSize = 12 };
+        var chkQpPause = new CheckBox { Content = "暂停贴边引擎", IsChecked = qp.ShowPauseToggle, FontSize = 12 };
+
+        Grid.SetRow(chkQpTrigger, 0); Grid.SetColumn(chkQpTrigger, 0);
+        Grid.SetRow(chkQpOpacity, 0); Grid.SetColumn(chkQpOpacity, 1);
+        Grid.SetRow(chkQpShape, 1); Grid.SetColumn(chkQpShape, 0);
+        Grid.SetRow(chkQpTopmost, 1); Grid.SetColumn(chkQpTopmost, 1);
+        Grid.SetRow(chkQpPause, 2); Grid.SetColumn(chkQpPause, 0);
+        qpChecksGrid.Children.Add(chkQpTrigger);
+        qpChecksGrid.Children.Add(chkQpOpacity);
+        qpChecksGrid.Children.Add(chkQpShape);
+        qpChecksGrid.Children.Add(chkQpTopmost);
+        qpChecksGrid.Children.Add(chkQpPause);
+
+        var qpModulesWrap = new StackPanel
+        {
+            Spacing = 4,
+            Margin = new Thickness(0, 2, 0, 0),
+            Opacity = tglShowDockQuickBtn.IsOn ? 1.0 : 0.65
+        };
+        qpModulesWrap.Children.Add(new TextBlock
+        {
+            Text = "快调面板显示模块（自主勾选，右键书签菜单也可打开）",
+            FontFamily = SettingsUiKit.FontRegular,
+            FontSize = 11.5,
+            Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112))
+        });
+        qpModulesWrap.Children.Add(qpChecksGrid);
+        tglShowDockQuickBtn.Toggled += (_, _) =>
+        {
+            qpModulesWrap.Opacity = tglShowDockQuickBtn.IsOn ? 1.0 : 0.65;
+        };
+
+        quickPanelBody.Children.Add(qpEnableRow);
+        quickPanelBody.Children.Add(new Border
+        {
+            Height = 1,
+            Background = ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 223, 229, 238))
+        });
+        quickPanelBody.Children.Add(qpModulesWrap);
+        var quickPanelCard = SettingsUiKit.CreateCard("书签组顶部快调按钮", quickPanelBody, new Thickness(14, 11, 14, 11));
+        tabTriggerLeft.Children.Add(quickPanelCard);
 
         var mediaBody = new StackPanel { Spacing = 10 };
         var (hoverMediaRow, tglHoverMedia, _) = SettingsUiKit.CreateToggleRow(
@@ -808,11 +873,11 @@ public static class PersonalizationDialogs
         // 底部交互速查提示条（覆盖全部书签与底座操作）
         tabTriggerLeft.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(8),
-            Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
-            BorderBrush = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226)),
+            CornerRadius = new CornerRadius(10),
+            Background = ThemeManager.GetBrush("ElevatedCardSurfaceBrush", Color.FromArgb(255, 255, 255, 255)),
+            BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 8, 10, 8),
+            Padding = new Thickness(12, 9, 12, 9),
             Child = new TextBlock
             {
                 Text = "左键单击锁定 · 失焦自动藏回 · 中键/右键钉住对照 · 悬停侧键窥视\nCtrl+左键拖拽跨边移动 · Shift+左键组内换位 · 底座滚轮快速切窗",
@@ -831,14 +896,50 @@ public static class PersonalizationDialogs
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Padding = new Thickness(0, 0, 16, 0),
-            Visibility = Visibility.Collapsed,
+            Visibility = initialTabIndex == 1 ? Visibility.Visible : Visibility.Collapsed,
             Content = tabTriggerLeft
         };
 
-        // ── 常驻双栏主区：左侧 Tab 内容 + 右侧 260px 实时预览舞台 ──
+        if (scrollToQuickPanel && initialTabIndex == 1)
+        {
+            bool scrolledToQuickPanel = false;
+            quickPanelCard.Loaded += (_, _) =>
+            {
+                if (scrolledToQuickPanel) return;
+                scrolledToQuickPanel = true;
+                quickPanelCard.DispatcherQueue.TryEnqueue(() =>
+                {
+                    try
+                    {
+                        tabTriggerScroll.UpdateLayout();
+                        quickPanelCard.UpdateLayout();
+                        var pt = quickPanelCard.TransformToVisual(tabTriggerLeft)
+                            .TransformPoint(new Windows.Foundation.Point(0, 0));
+                        tabTriggerScroll.ChangeView(null, Math.Max(0, pt.Y - 8), null, disableAnimation: false);
+                    }
+                    catch { }
+
+                    var origBrush = quickPanelCard.BorderBrush;
+                    var origThickness = quickPanelCard.BorderThickness;
+                    quickPanelCard.BorderBrush = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
+                    quickPanelCard.BorderThickness = new Thickness(1.5);
+                    var flashTimer = quickPanelCard.DispatcherQueue.CreateTimer();
+                    flashTimer.Interval = TimeSpan.FromMilliseconds(1300);
+                    flashTimer.IsRepeating = false;
+                    flashTimer.Tick += (_, _) =>
+                    {
+                        quickPanelCard.BorderBrush = origBrush;
+                        quickPanelCard.BorderThickness = origThickness;
+                    };
+                    flashTimer.Start();
+                });
+            };
+        }
+
+        // ── 常驻双栏主区：左侧 Tab 内容 + 右侧 260px 实时预览舞台（含 12px 滚动条安全边距，防止 200% DPI 溢出与水平裁切）──
         var mainColumns = new Grid { ColumnSpacing = 20 };
         mainColumns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        mainColumns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(260) });
+        mainColumns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(272) });
 
         var leftHost = new Grid();
         leftHost.Children.Add(tabAppearanceScroll);
@@ -846,16 +947,27 @@ public static class PersonalizationDialogs
         Grid.SetColumn(leftHost, 0);
         mainColumns.Children.Add(leftHost);
 
-        Grid.SetColumn(styleEditor.PreviewStage, 1);
-        mainColumns.Children.Add(styleEditor.PreviewStage);
+        var previewScroll = new ScrollViewer
+        {
+            MaxHeight = scrollMaxH,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 12, 0),
+            Content = styleEditor.PreviewStage
+        };
+        Grid.SetColumn(previewScroll, 1);
+        mainColumns.Children.Add(previewScroll);
 
         root.Children.Add(mainColumns);
 
         tabBar.SelectionChanged += idx =>
         {
+            var activeScroll = idx == 0 ? tabAppearanceScroll : tabTriggerScroll;
             tabAppearanceScroll.Visibility = idx == 0 ? Visibility.Visible : Visibility.Collapsed;
             tabTriggerScroll.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
-            InteractionMotionHelper.AnimateSectionReveal(idx == 0 ? tabAppearanceScroll : tabTriggerScroll);
+            InteractionMotionHelper.AnimateSectionReveal(activeScroll);
+            if (LocalizationService.IsEnglish)
+                LocalizationService.ApplyToVisualTree(activeScroll);
         };
 
         dlg.SecondaryButtonClick += (_, args) =>
@@ -870,8 +982,14 @@ public static class PersonalizationDialogs
             tglSlotHotkeys.IsOn = defGlobal.EnableSlotHotkeys;
             slotMods = defGlobal.SlotHotkeyModifiers;
             txtSlotMod.Text = $"{slotMods} + 1~0";
-            if (slotTitleTb != null) slotTitleTb.Text = $"{slotMods}+1~0 槽位热键";
+            if (slotTitleTb != null) slotTitleTb.Text = LocalizationService.Tr($"{slotMods}+1~0 槽位热键", $"{slotMods}+1~0 Slot Hotkeys");
             tglAllowOcclude.IsOn = !defGlobal.IsBookmarkTopmost;
+            tglShowDockQuickBtn.IsOn = defGlobal.QuickPanel.ShowDockQuickButton;
+            chkQpTrigger.IsChecked = defGlobal.QuickPanel.ShowTriggerMode;
+            chkQpOpacity.IsChecked = defGlobal.QuickPanel.ShowOpacitySlider;
+            chkQpShape.IsChecked = defGlobal.QuickPanel.ShowShapeStyle;
+            chkQpTopmost.IsChecked = defGlobal.QuickPanel.ShowBookmarkTopmost;
+            chkQpPause.IsChecked = defGlobal.QuickPanel.ShowPauseToggle;
             tglHoverMedia.IsOn = defGlobal.EnableHoverMediaWidget;
             tglDesktopLyric.IsOn = defGlobal.EnableDesktopLyrics;
             tglLyricLock.IsOn = defGlobal.DesktopLyricsLocked;
@@ -937,6 +1055,7 @@ public static class PersonalizationDialogs
         };
 
         dlg.Content = root;
+        LocalizationService.ApplyToDialog(dlg);
 
         var res = await dlg.ShowAsync();
         if (res != ContentDialogResult.Primary)
@@ -963,6 +1082,15 @@ public static class PersonalizationDialogs
         config.Bookmark.SlotHotkeyModifiers = slotMods;
         config.Bookmark.HideWindowPeekWhenActive = true;
         config.Bookmark.IsBookmarkTopmost = !tglAllowOcclude.IsOn;
+        config.Bookmark.QuickPanel = new BookmarkQuickPanelSettings
+        {
+            ShowDockQuickButton = tglShowDockQuickBtn.IsOn,
+            ShowTriggerMode = chkQpTrigger.IsChecked == true,
+            ShowOpacitySlider = chkQpOpacity.IsChecked == true,
+            ShowShapeStyle = chkQpShape.IsChecked == true,
+            ShowBookmarkTopmost = chkQpTopmost.IsChecked == true,
+            ShowPauseToggle = chkQpPause.IsChecked == true
+        };
         config.Bookmark.EnableHoverMediaWidget = tglHoverMedia.IsOn;
         config.Bookmark.EnableDesktopLyrics = tglDesktopLyric.IsOn;
         config.Bookmark.DesktopLyricsLocked = tglLyricLock.IsOn;
@@ -1033,11 +1161,16 @@ public sealed class BookmarkStyleEditorControl
     private readonly List<(Border Tag, Border Bar, Border Icon, TextBlock Label, Color AppColor, string AppName)> _previewExpandedTags = [];
     private readonly TextBlock _pillSizeText;
     private readonly TextBlock _pillStateText;
+    private readonly Grid _previewInnerStage;
+    private readonly Border _previewDisabledOverlay;
+    private readonly TextBlock _previewDisabledTitle;
+    private readonly TextBlock _previewDisabledSub;
 
     private bool _isTopmostPreview;
     private bool _isPreviewHovered;
     private int _hoveredExpandedTagIndex = -1;
     private int _wallpaperPresetIndex;
+    private bool _hasManualWallpaperChoice;
 
     public LuminousDisplayMode SelectedLuminousDisplayMode { get; private set; }
     public BookmarkAnchorMode SelectedAnchorMode { get; private set; }
@@ -1066,13 +1199,14 @@ public sealed class BookmarkStyleEditorControl
         _previewAppName = previewAppName;
         _sampleAppColor = sampleAppColor;
         _isTopmostPreview = initialIsTopmost;
+        _wallpaperPresetIndex = ThemeManager.ResolveIsDark(personalization) ? 1 : 0;
 
         RootElement = new Grid { ColumnSpacing = 20 };
         RootElement.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         RootElement.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(260) });
 
         // ── 左侧控制区（3 组统一外框卡片，严丝合缝左右对齐）──
-        _leftControlsRoot = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 0, 2) };
+        _leftControlsRoot = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 0, 10) };
 
         // 1. 2 列双形态大卡片（多窗底座 [推荐] | 彩色细条）
         var shapeGrid = new Grid { ColumnSpacing = 10 };
@@ -1082,7 +1216,7 @@ public sealed class BookmarkStyleEditorControl
         var shapeDefs = new (BookmarkShapeStyle Shape, string Name, string Desc, bool Recommended)[]
         {
             (BookmarkShapeStyle.MiniDock, "多窗底座", "多个软件合并收纳 · 滚轮快速切窗", true),
-            (BookmarkShapeStyle.LuminousThread, "彩色细条", "贴边彩色细条 · 悬停展开标签", false)
+            (BookmarkShapeStyle.LuminousThread, "独立书签", "各软件独立贴边 · 可常驻或缩成细条", false)
         };
 
         for (int i = 0; i < shapeDefs.Length; i++)
@@ -1200,7 +1334,7 @@ public sealed class BookmarkStyleEditorControl
         _luminousModeGroup = new StackPanel { Spacing = 5, Visibility = Visibility.Collapsed };
         _luminousModeGroup.Children.Add(SettingsUiKit.CreateFieldLabel("静默形态"));
         _segLuminousMode = new SegmentedControlHost(
-            [new SegmentedOption("常驻罗列"), new SegmentedOption("贴边微露")],
+            [new SegmentedOption("常驻标签"), new SegmentedOption("贴边细条")],
             initialIndex: SelectedLuminousDisplayMode == LuminousDisplayMode.EdgeSliver ? 1 : 0,
             compact: true);
         _luminousModeGroup.Children.Add(_segLuminousMode.Root);
@@ -1306,9 +1440,19 @@ public sealed class BookmarkStyleEditorControl
                 BorderBrush = new SolidColorBrush(Color.FromArgb(140, 255, 255, 255)),
                 BorderThickness = new Thickness(1)
             };
-            ToolTipService.SetToolTip(dotBtn, idx switch { 0 => "浅色办公背景", 1 => "深色夜间背景", _ => "高饱和壁纸背景" });
+            string wpTip = idx switch { 0 => "浅色办公背景", 1 => "深色夜间背景", _ => "高饱和壁纸背景" };
+            string wpA11y = idx switch
+            {
+                0 => LocalizationService.Tr("浅色办公背景", "Light workspace backdrop"),
+                1 => LocalizationService.Tr("深色夜间背景", "Dark night backdrop"),
+                _ => LocalizationService.Tr("高饱和壁纸背景", "Vibrant wallpaper backdrop")
+            };
+            AutomationProperties.SetName(dotBtn, wpA11y);
+            ToolTipService.SetToolTip(dotBtn, wpTip);
+            ToolTipService.SetPlacement(dotBtn, PlacementMode.Bottom);
             dotBtn.Click += (_, _) =>
             {
+                _hasManualWallpaperChoice = true;
                 _wallpaperPresetIndex = idx;
                 UpdatePreviewVisualsOnly();
             };
@@ -1409,14 +1553,53 @@ public sealed class BookmarkStyleEditorControl
         stageCanvas.Children.Add(_previewMiniDockBorder);
         stageCanvas.Children.Add(_previewExpandedListPanel);
 
-        var pillSize = SettingsUiKit.CreateMetaPill("多窗底座", out _pillSizeText);
-        var pillState = SettingsUiKit.CreateMetaPill("静默 75%", out _pillStateText);
-        PreviewStage = SettingsUiKit.CreateDesktopPreviewStage(
+        var pillSize = SettingsUiKit.CreateMetaPill(LocalizationService.Tr("多窗底座", "Multi-App Dock"), out _pillSizeText);
+        var pillState = SettingsUiKit.CreateMetaPill(LocalizationService.Tr("静默 75%", "Idle 75%"), out _pillStateText);
+        _previewInnerStage = SettingsUiKit.CreateDesktopPreviewStage(
             260,
             stageCanvas,
             [pillSize, pillState],
             "点击左上圆点切换壁纸底色，悬停书签预览效果",
             out _wallpaperBox);
+        _previewInnerStage.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
+
+        _previewDisabledTitle = new TextBlock
+        {
+            Text = LocalizationService.Tr("当前沿用全局书签外观", "Using global bookmark style"),
+            FontFamily = SettingsUiKit.FontMedium,
+            FontSize = 12.5,
+            FontWeight = FontWeights.Normal,
+            TextAlignment = TextAlignment.Center,
+            Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11))
+        };
+        _previewDisabledSub = new TextBlock
+        {
+            Text = LocalizationService.Tr("开启上方开关可单独定制", "Turn on switch above to customize"),
+            FontFamily = SettingsUiKit.FontRegular,
+            FontSize = 11,
+            TextAlignment = TextAlignment.Center,
+            Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112))
+        };
+        _previewDisabledOverlay = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252)),
+            BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(14, 10, 14, 10),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+            Child = new StackPanel
+            {
+                Spacing = 3,
+                Children = { _previewDisabledTitle, _previewDisabledSub }
+            }
+        };
+
+        PreviewStage = new Grid();
+        PreviewStage.Children.Add(_previewInnerStage);
+        PreviewStage.Children.Add(_previewDisabledOverlay);
 
         if (!detachPanelsForHost)
         {
@@ -1507,6 +1690,17 @@ public sealed class BookmarkStyleEditorControl
     {
         _leftControlsRoot.IsHitTestVisible = editable;
         _leftControlsRoot.Opacity = editable ? 1.0 : 0.48;
+
+        _previewInnerStage.IsHitTestVisible = editable;
+        _previewInnerStage.Opacity = editable ? 1.0 : 0.45;
+        _previewDisabledOverlay.Visibility = editable ? Visibility.Collapsed : Visibility.Visible;
+
+        if (!editable)
+        {
+            _isPreviewHovered = false;
+            _hoveredExpandedTagIndex = -1;
+            UpdatePreviewVisualsOnly();
+        }
     }
 
     public void SetTopmostPreview(bool isTopmost)
@@ -1518,11 +1712,21 @@ public sealed class BookmarkStyleEditorControl
 
     public void RefreshTheme()
     {
+        if (!_hasManualWallpaperChoice)
+        {
+            _wallpaperPresetIndex = ThemeManager.ResolveIsDark(_personalization) ? 1 : 0;
+        }
         _segAccentMode.RefreshTheme();
         _segLuminousMode.RefreshTheme();
         _segContent.RefreshTheme();
         _segAnchorMode.RefreshTheme();
         _segAlignment.RefreshTheme();
+        _previewDisabledTitle.Text = LocalizationService.Tr("当前沿用全局书签外观", "Using global bookmark style");
+        _previewDisabledSub.Text = LocalizationService.Tr("开启上方开关可单独定制", "Turn on switch above to customize");
+        _previewDisabledOverlay.Background = ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
+        _previewDisabledOverlay.BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42));
+        _previewDisabledTitle.Foreground = ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
+        _previewDisabledSub.Foreground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112));
         UpdateShapeCardStates();
         UpdateVisualModeVisibility();
         UpdatePreviewVisualsOnly();
@@ -1559,20 +1763,20 @@ public sealed class BookmarkStyleEditorControl
     private void UpdateShapeCardStates()
     {
         var accent = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
-        var hairline = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
+        var subtleBorder = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42));
+        var transparent = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
         var subtle = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
         var hoverBg = ThemeManager.GetBrush("TileHoverBgBrush", Color.FromArgb(255, 238, 243, 248));
-        var hoverBorder = ThemeManager.GetBrush("TileHoverBorderBrush", Color.FromArgb(255, 186, 200, 216));
         var accentTint = ThemeManager.GetBrush("TonalBgBrush", Color.FromArgb(26, 37, 99, 235));
 
         foreach (var (shape, card, thumb, _) in _shapeCards)
         {
             bool sel = _draft.ShapeStyle == shape;
             bool hov = _hoveredShape == shape;
-            card.BorderBrush = sel ? accent : (hov ? hoverBorder : hairline);
+            card.BorderBrush = sel ? accent : (hov ? subtleBorder : transparent);
             card.BorderThickness = new Thickness(sel ? 1.5 : 1);
             card.Background = sel ? accentTint : (hov ? hoverBg : subtle);
-            thumb.BorderBrush = sel ? accent : (hov ? hoverBorder : hairline);
+            thumb.BorderBrush = sel ? accent : subtleBorder;
             thumb.BorderThickness = new Thickness(sel ? 1.5 : 1);
         }
     }
@@ -1793,11 +1997,15 @@ public sealed class BookmarkStyleEditorControl
         Canvas.SetZIndex(_mockWindowBox, _isTopmostPreview ? 0 : 2);
 
         _pillSizeText.Text = style.ShapeStyle == BookmarkShapeStyle.LuminousThread
-            ? (SelectedLuminousDisplayMode == LuminousDisplayMode.ExpandedList ? "常驻罗列" : "彩色细条")
-            : "多窗底座";
+            ? (SelectedLuminousDisplayMode == LuminousDisplayMode.EdgeSliver
+                ? LocalizationService.Tr("独立书签 · 细条", "Individual · Strip")
+                : LocalizationService.Tr("独立书签", "Individual Tabs"))
+            : LocalizationService.Tr("多窗底座", "Multi-App Dock");
         _pillStateText.Text = _isPreviewHovered
-            ? (showExpandedList ? "悬停 100%" : $"悬停 {style.HoverOpacityPercent}%")
-            : $"静默 {style.IdleOpacityPercent}%";
+            ? (showExpandedList
+                ? LocalizationService.Tr("悬停 100%", "Hover 100%")
+                : LocalizationService.Tr($"悬停 {style.HoverOpacityPercent}%", $"Hover {style.HoverOpacityPercent}%"))
+            : LocalizationService.Tr($"静默 {style.IdleOpacityPercent}%", $"Idle {style.IdleOpacityPercent}%");
     }
 
     private static (

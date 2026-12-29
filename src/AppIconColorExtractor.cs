@@ -42,6 +42,43 @@ public static class AppIconColorExtractor
         }
     }
 
+    public static bool TryPeekCachedVisual(
+        IntPtr hwnd,
+        string? processName,
+        string? explicitExePath,
+        out CachedAppVisual? visual,
+        out bool isNegativeCached)
+    {
+        visual = null;
+        isNegativeCached = false;
+
+        bool isUwpHost = string.Equals(processName, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
+        string cacheKey = isUwpHost && hwnd != IntPtr.Zero
+            ? $"hwnd:{hwnd.ToInt64()}"
+            : (!string.IsNullOrWhiteSpace(explicitExePath) ? explicitExePath : $"proc:{processName ?? string.Empty}");
+
+        if (string.IsNullOrWhiteSpace(cacheKey))
+            return false;
+
+        long now = Environment.TickCount64;
+        lock (s_cacheGate)
+        {
+            if (s_cache.TryGetValue(cacheKey, out var node))
+            {
+                if (node.Value.Visual != null)
+                {
+                    visual = node.Value.Visual;
+                    return true;
+                }
+                if (now < node.Value.NegativeExpiresTick)
+                {
+                    isNegativeCached = true;
+                }
+            }
+        }
+        return false;
+    }
+
     public static CachedAppVisual? GetVisual(IntPtr hwnd, uint pid, string? processName, string? explicitExePath = null)
     {
         string? exePath = !string.IsNullOrWhiteSpace(explicitExePath)

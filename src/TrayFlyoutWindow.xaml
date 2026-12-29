@@ -6,98 +6,621 @@
 
     <Border
         x:Name="RootLayout"
-        Width="344"
-        Background="{StaticResource CanvasTintBrush}"
-        BorderBrush="{StaticResource HairlineBorderBrush}"
+        Width="312"
+        Background="{StaticResource SecondaryTraySurfaceBrush}"
+        BorderBrush="{StaticResource SecondaryTrayOuterBorderBrush}"
         BorderThickness="1"
         CornerRadius="0"
-        Padding="12"
+        Padding="10"
         Language="zh-CN"
+        XYFocusKeyboardNavigation="Enabled"
         PreviewKeyDown="OnRootPreviewKeyDown">
 
-        <StackPanel Spacing="10">
-            <!-- 1. 顶部品牌与状态栏（强化状态层级 + 胶囊主题按钮） -->
-            <Border
-                Background="{StaticResource CardSurfaceBrush}"
-                BorderBrush="{StaticResource HairlineBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="12"
-                Padding="10,8">
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
+        <Border.Resources>
+            <!-- 顶栏轻量微底托胶囊/图标按钮 -->
+            <Style x:Key="TrayQuietPillButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource SecondaryTrayBadgeBgBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource InkPrimaryBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="7" />
+                <Setter Property="Height" Value="26" />
+                <Setter Property="Padding" Value="8,0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FontFamily" Value="{StaticResource AppFontRegular}" />
+                <Setter Property="FontSize" Value="11" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="RootGrid">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource TileHoverBgBrush}" />
+                                                <Setter Target="Chrome.BorderBrush" Value="{StaticResource TileHoverBorderBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource TilePressedBgBrush}" />
+                                                <Setter Target="Chrome.BorderBrush" Value="{StaticResource TileHoverBorderBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="FocusStates">
+                                        <VisualState x:Name="Unfocused" />
+                                        <VisualState x:Name="PointerFocused" />
+                                        <VisualState x:Name="Focused">
+                                            <VisualState.Setters>
+                                                <Setter Target="FocusRing.Opacity" Value="0.85" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border
+                                    x:Name="Chrome"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Padding="{TemplateBinding Padding}">
+                                    <Border.BackgroundTransition>
+                                        <BrushTransition Duration="0:0:0.10" />
+                                    </Border.BackgroundTransition>
+                                    <ContentPresenter
+                                        x:Name="ContentPresenter"
+                                        Content="{TemplateBinding Content}"
+                                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                                        ContentTransitions="{TemplateBinding ContentTransitions}"
+                                        Foreground="{TemplateBinding Foreground}"
+                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        AutomationProperties.AccessibilityView="Raw" />
+                                </Border>
+                                <Border
+                                    x:Name="FocusRing"
+                                    Margin="-1.5"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{StaticResource AccentBrush}"
+                                    BorderThickness="1.5"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
 
-                    <Border
-                        Grid.Column="0"
-                        Width="28"
-                        Height="28"
-                        CornerRadius="8"
-                        Background="{StaticResource AccentBrush}"
-                        VerticalAlignment="Center">
-                        <Path
-                            Width="14"
-                            Height="14"
-                            Stretch="Uniform"
-                            Fill="{StaticResource OnAccentBrush}"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            Data="M10.5,2 L13.5,2 C14.05,2 14.5,2.45 14.5,3 L14.5,13 C14.5,13.55 14.05,14 13.5,14 L10.5,14 C9.95,14 9.5,13.55 9.5,13 L9.5,3 C9.5,2.45 9.95,2 10.5,2 Z M6.6,4.2 L2.2,8 L6.6,11.8 L7.9,10.5 L5.0,8 L7.9,5.5 Z" />
-                    </Border>
+            <!-- 原生 Fluent 纯净无底色菜单行（Hover 才显柔和底色，零色块噪音） -->
+            <Style x:Key="TrayMenuRowButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{StaticResource InkPrimaryBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="7" />
+                <Setter Property="Height" Value="34" />
+                <Setter Property="MinHeight" Value="34" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Padding" Value="8,0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FontFamily" Value="{StaticResource AppFontRegular}" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="RootGrid">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource SecondaryTraySlotHoverBgBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource SecondaryTraySlotPressedBgBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="FocusStates">
+                                        <VisualState x:Name="Unfocused" />
+                                        <VisualState x:Name="PointerFocused" />
+                                        <VisualState x:Name="Focused">
+                                            <VisualState.Setters>
+                                                <Setter Target="FocusRing.Opacity" Value="0.85" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border
+                                    x:Name="Chrome"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Padding="{TemplateBinding Padding}">
+                                    <Border.BackgroundTransition>
+                                        <BrushTransition Duration="0:0:0.10" />
+                                    </Border.BackgroundTransition>
+                                    <ContentPresenter
+                                        x:Name="ContentPresenter"
+                                        Content="{TemplateBinding Content}"
+                                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                                        ContentTransitions="{TemplateBinding ContentTransitions}"
+                                        Foreground="{TemplateBinding Foreground}"
+                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        AutomationProperties.AccessibilityView="Raw" />
+                                </Border>
+                                <Border
+                                    x:Name="FocusRing"
+                                    Margin="-1"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{StaticResource AccentBrush}"
+                                    BorderThickness="1.5"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
 
-                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                        <TextBlock
-                            Text="EdgeStudio"
-                            FontFamily="{StaticResource AppFontMedium}"
-                            FontSize="12.5"
-                            FontWeight="Normal"
-                            Foreground="{StaticResource InkPrimaryBrush}" />
-                        <StackPanel Orientation="Horizontal" Spacing="5">
-                            <Border
-                                x:Name="StatusIndicatorDot"
-                                Width="6"
-                                Height="6"
-                                CornerRadius="3"
-                                Background="#10B981"
-                                VerticalAlignment="Center" />
-                            <TextBlock
-                                x:Name="TxtTrayStatus"
-                                Text="运行中 · 0 贴边"
-                                FontFamily="{StaticResource AppFontRegular}"
-                                FontSize="10.5"
-                                FontWeight="Normal"
-                                TextTrimming="CharacterEllipsis"
-                                Foreground="{StaticResource InkMutedBrush}" />
-                        </StackPanel>
-                    </StackPanel>
+            <!-- 暂停保护激活时的温和琥珀提示菜单行（低饱和克制提示，不铺大色块） -->
+            <Style x:Key="TrayPausedMenuRowButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="#16F59E0B" />
+                <Setter Property="Foreground" Value="#FFD97706" />
+                <Setter Property="BorderBrush" Value="#42F59E0B" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="7" />
+                <Setter Property="Height" Value="34" />
+                <Setter Property="MinHeight" Value="34" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Padding" Value="8,0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FontFamily" Value="{StaticResource AppFontMedium}" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="RootGrid">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="#26F59E0B" />
+                                                <Setter Target="Chrome.BorderBrush" Value="#78F59E0B" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="#34F59E0B" />
+                                                <Setter Target="Chrome.BorderBrush" Value="#96F59E0B" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="FocusStates">
+                                        <VisualState x:Name="Unfocused" />
+                                        <VisualState x:Name="PointerFocused" />
+                                        <VisualState x:Name="Focused">
+                                            <VisualState.Setters>
+                                                <Setter Target="FocusRing.Opacity" Value="0.85" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border
+                                    x:Name="Chrome"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Padding="{TemplateBinding Padding}">
+                                    <Border.BackgroundTransition>
+                                        <BrushTransition Duration="0:0:0.10" />
+                                    </Border.BackgroundTransition>
+                                    <ContentPresenter
+                                        x:Name="ContentPresenter"
+                                        Content="{TemplateBinding Content}"
+                                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                                        ContentTransitions="{TemplateBinding ContentTransitions}"
+                                        Foreground="{TemplateBinding Foreground}"
+                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        AutomationProperties.AccessibilityView="Raw" />
+                                </Border>
+                                <Border
+                                    x:Name="FocusRing"
+                                    Margin="-1"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{StaticResource AccentBrush}"
+                                    BorderThickness="1.5"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
 
-                    <Button
-                        x:Name="BtnTrayTheme"
-                        Grid.Column="2"
-                        Style="{StaticResource RowActionButtonStyle}"
-                        Height="28"
-                        Padding="9,0"
-                        CornerRadius="14"
+            <!-- 底栏轻量操作胶囊按钮 -->
+            <Style x:Key="TrayQuietTileButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource SecondaryTraySlotIdleBgBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource InkPrimaryBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="8,0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FontFamily" Value="{StaticResource AppFontRegular}" />
+                <Setter Property="FontSize" Value="11.5" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="RootGrid">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource TileHoverBgBrush}" />
+                                                <Setter Target="Chrome.BorderBrush" Value="{StaticResource TileHoverBorderBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource TilePressedBgBrush}" />
+                                                <Setter Target="Chrome.BorderBrush" Value="{StaticResource TileHoverBorderBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="FocusStates">
+                                        <VisualState x:Name="Unfocused" />
+                                        <VisualState x:Name="PointerFocused" />
+                                        <VisualState x:Name="Focused">
+                                            <VisualState.Setters>
+                                                <Setter Target="FocusRing.Opacity" Value="0.85" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border
+                                    x:Name="Chrome"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Padding="{TemplateBinding Padding}">
+                                    <Border.BackgroundTransition>
+                                        <BrushTransition Duration="0:0:0.10" />
+                                    </Border.BackgroundTransition>
+                                    <ContentPresenter
+                                        x:Name="ContentPresenter"
+                                        Content="{TemplateBinding Content}"
+                                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                                        ContentTransitions="{TemplateBinding ContentTransitions}"
+                                        Foreground="{TemplateBinding Foreground}"
+                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        AutomationProperties.AccessibilityView="Raw" />
+                                </Border>
+                                <Border
+                                    x:Name="FocusRing"
+                                    Margin="-1.5"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{StaticResource AccentBrush}"
+                                    BorderThickness="1.5"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 微托盘 6 列等宽图标槽位 -->
+            <Style x:Key="TrayMicroSlotButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource SecondaryTraySlotIdleBgBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource InkPrimaryBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Height" Value="36" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="RootGrid">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource SecondaryTraySlotHoverBgBrush}" />
+                                                <Setter Target="Chrome.BorderBrush" Value="{StaticResource SecondaryTraySlotHoverBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{StaticResource SecondaryTrayTextHoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource SecondaryTraySlotPressedBgBrush}" />
+                                                <Setter Target="Chrome.BorderBrush" Value="{StaticResource SecondaryTraySlotHoverBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{StaticResource SecondaryTrayTextHoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="FocusStates">
+                                        <VisualState x:Name="Unfocused" />
+                                        <VisualState x:Name="PointerFocused" />
+                                        <VisualState x:Name="Focused">
+                                            <VisualState.Setters>
+                                                <Setter Target="FocusRing.Opacity" Value="0.85" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border
+                                    x:Name="Chrome"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Padding="{TemplateBinding Padding}">
+                                    <Border.BackgroundTransition>
+                                        <BrushTransition Duration="0:0:0.10" />
+                                    </Border.BackgroundTransition>
+                                    <ContentPresenter
+                                        x:Name="ContentPresenter"
+                                        Content="{TemplateBinding Content}"
+                                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                                        ContentTransitions="{TemplateBinding ContentTransitions}"
+                                        Foreground="{TemplateBinding Foreground}"
+                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        AutomationProperties.AccessibilityView="Raw" />
+                                </Border>
+                                <Border
+                                    x:Name="FocusRing"
+                                    Margin="-1"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{StaticResource AccentBrush}"
+                                    BorderThickness="1.5"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 微托盘右上角「展开全部」幽灵链接按钮 -->
+            <Style x:Key="TrayExpandGhostButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Height" Value="22" />
+                <Setter Property="Padding" Value="6,0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FontFamily" Value="{StaticResource AppFontMedium}" />
+                <Setter Property="FontSize" Value="10.5" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="RootGrid">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource SecondaryTraySlotHoverBgBrush}" />
+                                                <Setter Target="Chrome.BorderBrush" Value="{StaticResource SecondaryTraySlotHoverBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{StaticResource SecondaryTrayTextHoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource SecondaryTraySlotPressedBgBrush}" />
+                                                <Setter Target="Chrome.BorderBrush" Value="{StaticResource SecondaryTraySlotHoverBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{StaticResource SecondaryTrayTextHoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="FocusStates">
+                                        <VisualState x:Name="Unfocused" />
+                                        <VisualState x:Name="PointerFocused" />
+                                        <VisualState x:Name="Focused">
+                                            <VisualState.Setters>
+                                                <Setter Target="FocusRing.Opacity" Value="0.85" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border
+                                    x:Name="Chrome"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Padding="{TemplateBinding Padding}">
+                                    <Border.BackgroundTransition>
+                                        <BrushTransition Duration="0:0:0.10" />
+                                    </Border.BackgroundTransition>
+                                    <ContentPresenter
+                                        x:Name="ContentPresenter"
+                                        Content="{TemplateBinding Content}"
+                                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                                        ContentTransitions="{TemplateBinding ContentTransitions}"
+                                        Foreground="{TemplateBinding Foreground}"
+                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        AutomationProperties.AccessibilityView="Raw" />
+                                </Border>
+                                <Border
+                                    x:Name="FocusRing"
+                                    Margin="-1"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{StaticResource AccentBrush}"
+                                    BorderThickness="1.5"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </Border.Resources>
+
+        <StackPanel Spacing="6">
+            <!-- 1. 紧凑状态顶栏（右侧收纳轻量「主工作台」+「主题」图标按钮） -->
+            <Grid ColumnSpacing="8" Margin="2,1,2,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Border
+                    Grid.Column="0"
+                    Width="26"
+                    Height="26"
+                    CornerRadius="7"
+                    Background="{StaticResource AccentBrush}"
+                    VerticalAlignment="Center">
+                    <Path
+                        Width="13"
+                        Height="13"
+                        Stretch="Uniform"
+                        Fill="{StaticResource OnAccentBrush}"
+                        HorizontalAlignment="Center"
                         VerticalAlignment="Center"
-                        ToolTipService.ToolTip="切换浅色/深色主题、背景质感与强调色"
-                        Click="OnOpenPersonalizationClick">
+                        Data="M10.5,2 L13.5,2 C14.05,2 14.5,2.45 14.5,3 L14.5,13 C14.5,13.55 14.05,14 13.5,14 L10.5,14 C9.95,14 9.5,13.55 9.5,13 L9.5,3 C9.5,2.45 9.95,2 10.5,2 Z M6.6,4.2 L2.2,8 L6.6,11.8 L7.9,10.5 L5.0,8 L7.9,5.5 Z" />
+                </Border>
+
+                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                    <TextBlock
+                        Text="EdgeStudio"
+                        FontFamily="{StaticResource AppFontMedium}"
+                        FontSize="12.5"
+                        FontWeight="Normal"
+                        Foreground="{StaticResource InkPrimaryBrush}" />
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Border
+                            x:Name="StatusIndicatorDot"
+                            Width="6"
+                            Height="6"
+                            CornerRadius="3"
+                            Background="#10B981"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            x:Name="TxtTrayStatus"
+                            Text="运行中 · 0 贴边"
+                            FontFamily="{StaticResource AppFontRegular}"
+                            FontSize="10.5"
+                            FontWeight="Normal"
+                            TextTrimming="CharacterEllipsis"
+                            Foreground="{StaticResource InkMutedBrush}" />
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button
+                        x:Name="BtnQuickWorkspace"
+                        Style="{StaticResource TrayQuietPillButtonStyle}"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="主工作台"
+                        ToolTipService.Placement="Bottom"
+                        ToolTipService.ToolTip="打开主工作台"
+                        Click="OnOpenWorkspaceClick">
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" IsHitTestVisible="False">
-                            <Viewbox Width="12" Height="12" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <Viewbox Width="11.5" Height="11.5" VerticalAlignment="Center" IsHitTestVisible="False">
                                 <Canvas Width="16" Height="16">
                                     <Path
                                         Stroke="{StaticResource InkSecondaryBrush}"
                                         StrokeThickness="1.35"
                                         StrokeLineJoin="Round"
-                                        Data="M8,2 C4.69,2 2,4.69 2,8 C2,11.31 4.69,14 8,14 C8.83,14 9.5,13.33 9.5,12.5 C9.5,12.11 9.35,11.76 9.11,11.5 C8.87,11.24 8.73,10.89 8.73,10.5 C8.73,9.67 9.4,9 10.23,9 L12,9 C13.1,9 14,8.1 14,7 C14,4.24 11.31,2 8,2 Z" />
-                                    <Ellipse Canvas.Left="5" Canvas.Top="6.2" Width="1.6" Height="1.6" Fill="{StaticResource InkSecondaryBrush}" />
-                                    <Ellipse Canvas.Left="7.6" Canvas.Top="4.4" Width="1.6" Height="1.6" Fill="{StaticResource InkSecondaryBrush}" />
-                                    <Ellipse Canvas.Left="10.4" Canvas.Top="5.8" Width="1.6" Height="1.6" Fill="{StaticResource InkSecondaryBrush}" />
+                                        Data="M2.5,3 L13.5,3 L13.5,13 L2.5,13 Z M6.5,3 L6.5,13" />
                                 </Canvas>
                             </Viewbox>
                             <TextBlock
-                                Text="主题外观"
+                                Text="主工作台"
                                 FontFamily="{StaticResource AppFontMedium}"
                                 FontSize="11"
                                 FontWeight="Normal"
@@ -106,424 +629,306 @@
                                 IsHitTestVisible="False" />
                         </StackPanel>
                     </Button>
-                </Grid>
-            </Border>
 
-            <!-- 2. 四格快捷操作区（清晰卡片容器与层级对比） -->
-            <Border
-                Background="{StaticResource CardSurfaceBrush}"
-                BorderBrush="{StaticResource HairlineBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="12"
-                Padding="8">
-                <StackPanel Spacing="7">
-                    <TextBlock
-                        Text="快捷操作"
-                        Margin="2,0,0,0"
-                        FontFamily="{StaticResource AppFontMedium}"
-                        FontSize="10.5"
-                        FontWeight="Normal"
-                        Foreground="{StaticResource InkMutedBrush}" />
-
-                    <Grid ColumnSpacing="6">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-
-                        <Button
-                            x:Name="BtnQuickSlide"
-                            Grid.Column="0"
-                            Style="{StaticResource TrayQuickPrimaryTileStyle}"
-                            HorizontalAlignment="Stretch"
-                            Height="56"
-                            CornerRadius="10"
-                            Padding="4,8"
-                            ToolTipService.ToolTip="呼出或收起所有已贴边的窗口"
-                            Click="OnQuickSlideClick">
-                            <StackPanel Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <Button
+                        x:Name="BtnTrayTheme"
+                        Style="{StaticResource TrayQuietPillButtonStyle}"
+                        Width="26"
+                        Padding="0"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="主题外观"
+                        ToolTipService.Placement="Bottom"
+                        ToolTipService.ToolTip="切换主题、强调色与材质"
+                        Click="OnOpenPersonalizationClick">
+                        <Viewbox Width="12.5" Height="12.5" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False">
+                            <Canvas Width="16" Height="16">
                                 <Path
-                                    Width="15"
-                                    Height="15"
-                                    Stretch="Uniform"
-                                    Fill="{StaticResource OnAccentBrush}"
-                                    HorizontalAlignment="Center"
-                                    IsHitTestVisible="False"
-                                    Data="M3,4 L13,4 L13,6 L3,6 Z M5.5,7.5 L10.5,7.5 L8,10.5 Z M3,11.5 L13,11.5 L13,13.5 L3,13.5 Z" />
-                                <TextBlock
-                                    Text="呼出/收起"
-                                    FontFamily="{StaticResource AppFontMedium}"
-                                    FontSize="11"
-                                    FontWeight="Normal"
-                                    HorizontalAlignment="Center"
-                                    IsHitTestVisible="False" />
-                            </StackPanel>
-                        </Button>
+                                    Stroke="{StaticResource InkSecondaryBrush}"
+                                    StrokeThickness="1.35"
+                                    StrokeLineJoin="Round"
+                                    Data="M8,2 C4.69,2 2,4.69 2,8 C2,11.31 4.69,14 8,14 C8.83,14 9.5,13.33 9.5,12.5 C9.5,12.11 9.35,11.76 9.11,11.5 C8.87,11.24 8.73,10.89 8.73,10.5 C8.73,9.67 9.4,9 10.23,9 L12,9 C13.1,9 14,8.1 14,7 C14,4.24 11.31,2 8,2 Z" />
+                                <Ellipse Canvas.Left="5" Canvas.Top="6.2" Width="1.6" Height="1.6" Fill="{StaticResource InkSecondaryBrush}" />
+                                <Ellipse Canvas.Left="7.6" Canvas.Top="4.4" Width="1.6" Height="1.6" Fill="{StaticResource InkSecondaryBrush}" />
+                                <Ellipse Canvas.Left="10.4" Canvas.Top="5.8" Width="1.6" Height="1.6" Fill="{StaticResource InkSecondaryBrush}" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+                </StackPanel>
+            </Grid>
 
-                        <Button
-                            x:Name="BtnPauseToggle"
+            <Border Height="1" Margin="2,0" Background="{StaticResource SoftDividerBrush}" />
+
+            <!-- 2. 第 1 组：核心动作纯净菜单列表（零色块磁贴，右侧轻量热键/状态提示） -->
+            <StackPanel Spacing="2">
+                <Button
+                    x:Name="BtnQuickSlide"
+                    Style="{StaticResource TrayMenuRowButtonStyle}"
+                    AutomationProperties.Name="呼出 / 收起贴边窗口"
+                    ToolTipService.Placement="Bottom"
+                    ToolTipService.ToolTip="呼出或收起全部贴边窗口"
+                    Click="OnQuickSlideClick">
+                    <Grid IsHitTestVisible="False">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Viewbox Grid.Column="0" Width="13.5" Height="13.5" Margin="0,0,9,0" VerticalAlignment="Center">
+                            <Canvas Width="16" Height="16">
+                                <Path
+                                    Stroke="{StaticResource InkSecondaryBrush}"
+                                    StrokeThickness="1.4"
+                                    StrokeStartLineCap="Round"
+                                    StrokeEndLineCap="Round"
+                                    StrokeLineJoin="Round"
+                                    Data="M3,5.5 L12.5,5.5 M9.8,3 L12.5,5.5 L9.8,8 M13,10.5 L3.5,10.5 M6.2,8 L3.5,10.5 L6.2,13" />
+                            </Canvas>
+                        </Viewbox>
+                        <TextBlock
                             Grid.Column="1"
-                            Style="{StaticResource SecondarySoftButtonStyle}"
-                            HorizontalAlignment="Stretch"
-                            Height="56"
-                            CornerRadius="10"
-                            Padding="4,8"
-                            ToolTipService.ToolTip="暂停或恢复自动贴边隐藏与唤醒（不关闭窗口）"
-                            Click="OnPauseToggleClick">
-                            <StackPanel Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                            Text="呼出 / 收起贴边窗口"
+                            FontFamily="{StaticResource AppFontRegular}"
+                            FontSize="12"
+                            FontWeight="Normal"
+                            VerticalAlignment="Center"
+                            Foreground="{StaticResource InkPrimaryBrush}" />
+                        <TextBlock
+                            x:Name="TxtQuickSlideHotkey"
+                            Grid.Column="2"
+                            Text=""
+                            FontFamily="{StaticResource MonoFontFamily}"
+                            FontSize="10.5"
+                            VerticalAlignment="Center"
+                            Foreground="{StaticResource InkMutedBrush}"
+                            Visibility="Collapsed" />
+                    </Grid>
+                </Button>
+
+                <Button
+                    x:Name="BtnPauseToggle"
+                    Style="{StaticResource TrayMenuRowButtonStyle}"
+                    AutomationProperties.Name="暂停自动贴边"
+                    ToolTipService.Placement="Bottom"
+                    ToolTipService.ToolTip="暂停或恢复自动贴边"
+                    Click="OnPauseToggleClick">
+                    <Grid IsHitTestVisible="False">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Viewbox Grid.Column="0" Width="13.5" Height="13.5" Margin="0,0,9,0" VerticalAlignment="Center">
+                            <Canvas Width="16" Height="16">
                                 <Path
                                     x:Name="IconPausePath"
-                                    Width="15"
-                                    Height="15"
-                                    Stretch="Uniform"
-                                    Fill="{StaticResource InkPrimaryBrush}"
-                                    HorizontalAlignment="Center"
-                                    IsHitTestVisible="False"
+                                    Fill="{StaticResource InkSecondaryBrush}"
                                     Data="M4.5,3 L6.5,3 L6.5,13 L4.5,13 Z M9.5,3 L11.5,3 L11.5,13 L9.5,13 Z" />
-                                <TextBlock
-                                    x:Name="TxtPauseToggle"
-                                    Text="暂停引擎"
-                                    FontFamily="{StaticResource AppFontRegular}"
-                                    FontSize="11"
-                                    FontWeight="Normal"
-                                    HorizontalAlignment="Center"
-                                    IsHitTestVisible="False" />
-                            </StackPanel>
-                        </Button>
-
-                        <Button
-                            x:Name="BtnQuickRestore"
+                            </Canvas>
+                        </Viewbox>
+                        <TextBlock
+                            x:Name="TxtPauseToggle"
+                            Grid.Column="1"
+                            Text="暂停自动贴边"
+                            FontFamily="{StaticResource AppFontRegular}"
+                            FontSize="12"
+                            FontWeight="Normal"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            x:Name="TxtPauseBadge"
                             Grid.Column="2"
-                            Style="{StaticResource SecondarySoftButtonStyle}"
-                            HorizontalAlignment="Stretch"
-                            Height="56"
-                            CornerRadius="10"
-                            Padding="4,8"
-                            ToolTipService.ToolTip="立即还原所有贴边窗口和任务栏图标，并取消托盘隐藏（保留规则配置）"
-                            Click="OnRestoreAllHiddenClick">
-                            <StackPanel Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                            Text="已暂停"
+                            FontFamily="{StaticResource AppFontMedium}"
+                            FontSize="10.5"
+                            VerticalAlignment="Center"
+                            Foreground="#FFD97706"
+                            Visibility="Collapsed" />
+                    </Grid>
+                </Button>
+
+                <Button
+                    x:Name="BtnQuickRestore"
+                    Style="{StaticResource TrayMenuRowButtonStyle}"
+                    AutomationProperties.Name="一键还原全部隐藏"
+                    ToolTipService.Placement="Bottom"
+                    ToolTipService.ToolTip="还原全部窗口与托盘图标"
+                    Click="OnRestoreAllHiddenClick">
+                    <Grid IsHitTestVisible="False">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Viewbox Grid.Column="0" Width="13.5" Height="13.5" Margin="0,0,9,0" VerticalAlignment="Center">
+                            <Canvas Width="16" Height="16">
                                 <Path
-                                    Width="15"
-                                    Height="15"
-                                    Stretch="Uniform"
-                                    Fill="{StaticResource InkPrimaryBrush}"
-                                    HorizontalAlignment="Center"
-                                    IsHitTestVisible="False"
-                                    Data="M8,2.5 C11.04,2.5 13.5,4.96 13.5,8 C13.5,11.04 11.04,13.5 8,13.5 C5.73,13.5 3.78,12.12 2.95,10.15 L4.55,9.48 C5.13,10.85 6.46,11.8 8,11.8 C10.1,11.8 11.8,10.1 11.8,8 C11.8,5.9 10.1,4.2 8,4.2 C6.64,4.2 5.45,4.91 4.78,5.98 L6.6,7.1 L2.5,7.9 L2.7,3.7 L4.1,4.6 C5.08,3.32 6.46,2.5 8,2.5 Z" />
-                                <TextBlock
-                                    Text="一键还原"
-                                    FontFamily="{StaticResource AppFontRegular}"
-                                    FontSize="11"
-                                    FontWeight="Normal"
-                                    HorizontalAlignment="Center"
-                                    IsHitTestVisible="False" />
-                            </StackPanel>
-                        </Button>
+                                    Stroke="{StaticResource InkSecondaryBrush}"
+                                    StrokeThickness="1.4"
+                                    StrokeStartLineCap="Round"
+                                    StrokeEndLineCap="Round"
+                                    StrokeLineJoin="Round"
+                                    Data="M3.2,6.2 C4.1,3.9 6.3,2.5 8.8,2.5 C11.9,2.5 14,4.9 14,8 C14,11.1 11.9,13.5 8.8,13.5 C6.4,13.5 4.4,12.1 3.5,10 M3,3 L3,6.6 L6.6,6.6" />
+                            </Canvas>
+                        </Viewbox>
+                        <TextBlock
+                            Grid.Column="1"
+                            Text="一键还原全部隐藏"
+                            FontFamily="{StaticResource AppFontRegular}"
+                            FontSize="12"
+                            FontWeight="Normal"
+                            VerticalAlignment="Center"
+                            Foreground="{StaticResource InkPrimaryBrush}" />
+                    </Grid>
+                </Button>
+            </StackPanel>
+
+            <Border Height="1" Margin="2,0" Background="{StaticResource SoftDividerBrush}" />
+
+            <!-- 3. 第 2 组：已收纳系统托盘微条（无外框套娃，6 列槽位与上下菜单严格对称对齐） -->
+            <StackPanel Spacing="6">
+                <StackPanel x:Name="TrayMicroActivePanel" Spacing="6" Padding="2,1,2,2" Visibility="Visible">
+                    <Grid Margin="6,0,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock
+                            x:Name="TxtMicroTrayHeader"
+                            Grid.Column="0"
+                            Text="已收纳系统托盘 (0)"
+                            FontFamily="{StaticResource AppFontMedium}"
+                            FontSize="11"
+                            FontWeight="Normal"
+                            VerticalAlignment="Center"
+                            Foreground="{StaticResource InkMutedBrush}" />
 
                         <Button
-                            x:Name="BtnQuickWorkspace"
-                            Grid.Column="3"
-                            Style="{StaticResource SecondarySoftButtonStyle}"
-                            HorizontalAlignment="Stretch"
-                            Height="56"
-                            CornerRadius="10"
-                            Padding="4,8"
-                            ToolTipService.ToolTip="打开主工作台，管理贴边规则与托盘收纳名单"
-                            Click="OnOpenWorkspaceClick">
-                            <StackPanel Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
-                                <Path
-                                    Width="15"
-                                    Height="15"
-                                    Stretch="Uniform"
-                                    Fill="{StaticResource InkPrimaryBrush}"
-                                    HorizontalAlignment="Center"
-                                    IsHitTestVisible="False"
-                                    Data="M2.5,3 C2.22,3 2,3.22 2,3.5 L2,12.5 C2,12.78 2.22,13 2.5,13 L13.5,13 C13.78,13 14,12.78 14,12.5 L14,3.5 C14,3.22 13.78,3 13.5,3 Z M3.5,4.5 L6.5,4.5 L6.5,11.5 L3.5,11.5 Z M8,4.5 L12.5,4.5 L12.5,11.5 L8,11.5 Z" />
+                            x:Name="BtnExpandAllTray"
+                            Grid.Column="1"
+                            Style="{StaticResource TrayExpandGhostButtonStyle}"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="展开全部"
+                            ToolTipService.Placement="Bottom"
+                            ToolTipService.ToolTip="展开全部已收纳托盘图标"
+                            Click="OnExpandAllTrayClick">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" IsHitTestVisible="False">
                                 <TextBlock
-                                    Text="主工作台"
-                                    FontFamily="{StaticResource AppFontRegular}"
-                                    FontSize="11"
+                                    Text="展开全部"
+                                    FontFamily="{StaticResource AppFontMedium}"
+                                    FontSize="10.5"
                                     FontWeight="Normal"
-                                    HorizontalAlignment="Center"
-                                    IsHitTestVisible="False" />
+                                    VerticalAlignment="Center" />
+                                <Path
+                                    x:Name="IconExpandAllTrayPath"
+                                    Width="5"
+                                    Height="8.5"
+                                    Stretch="Uniform"
+                                    Stroke="{StaticResource AccentBrush}"
+                                    StrokeThickness="1.5"
+                                    StrokeStartLineCap="Round"
+                                    StrokeEndLineCap="Round"
+                                    StrokeLineJoin="Round"
+                                    VerticalAlignment="Center"
+                                    Data="M1,1 L5,5 L1,9" />
                             </StackPanel>
                         </Button>
                     </Grid>
+
+                    <Grid x:Name="TrayMicroSlotsGrid" ColumnSpacing="6" Height="36" />
                 </StackPanel>
-            </Border>
 
-            <!-- 3. 已收纳系统托盘微舱 -->
-            <Border
-                Background="{StaticResource CardSurfaceBrush}"
-                BorderBrush="{StaticResource HairlineBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="12"
-                Padding="10,9">
+                <!-- 空态或隐私锁态单行入口 -->
+                <Button
+                    x:Name="BtnMicroFallbackRow"
+                    Style="{StaticResource TrayMenuRowButtonStyle}"
+                    Visibility="Collapsed"
+                    ToolTipService.Placement="Bottom"
+                    ToolTipService.ToolTip="管理隐藏的系统托盘图标"
+                    Click="OnMicroFallbackRowClick">
+                    <Grid IsHitTestVisible="False">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Viewbox Grid.Column="0" Width="13.5" Height="13.5" Margin="0,0,9,0" VerticalAlignment="Center">
+                            <Canvas Width="16" Height="16">
+                                <Path
+                                    Stroke="{StaticResource InkMutedBrush}"
+                                    StrokeThickness="1.35"
+                                    StrokeStartLineCap="Round"
+                                    StrokeEndLineCap="Round"
+                                    StrokeLineJoin="Round"
+                                    Data="M2.5,5.5 L13.5,5.5 L12.5,12.5 L3.5,12.5 Z M5,5.5 L6.2,3 L9.8,3 L11,5.5" />
+                            </Canvas>
+                        </Viewbox>
+                        <TextBlock
+                            x:Name="TxtMicroFallbackLabel"
+                            Grid.Column="1"
+                            Text="暂无已收纳托盘 · 点击管理"
+                            FontFamily="{StaticResource AppFontRegular}"
+                            FontSize="12"
+                            FontWeight="Normal"
+                            Foreground="{StaticResource InkMutedBrush}"
+                            VerticalAlignment="Center" />
+                        <Path
+                            Grid.Column="2"
+                            Width="5.5"
+                            Height="9"
+                            Stretch="Uniform"
+                            Stroke="{StaticResource InkSubtleBrush}"
+                            StrokeThickness="1.5"
+                            StrokeStartLineCap="Round"
+                            StrokeEndLineCap="Round"
+                            StrokeLineJoin="Round"
+                            VerticalAlignment="Center"
+                            Data="M1,1 L5,5 L1,9" />
+                    </Grid>
+                </Button>
+            </StackPanel>
 
-                <StackPanel Spacing="8">
-                    <!-- 有内容且未上锁视图 -->
-                    <StackPanel x:Name="TrayMicroActivePanel" Spacing="8" Visibility="Visible">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+            <Border Height="1" Margin="2,0" Background="{StaticResource SoftDividerBrush}" />
 
+            <!-- 4. 第 3 组：快捷偏好纯净列表 -->
+            <StackPanel Spacing="2">
+                <Button
+                    x:Name="BtnPrefBookmark"
+                    Style="{StaticResource TrayMenuRowButtonStyle}"
+                    AutomationProperties.Name="书签外观与交互"
+                    ToolTipService.Placement="Bottom"
+                    ToolTipService.ToolTip="调整书签形态与触发方式"
+                    Click="OnOpenEdgeBookmarkSettingsClick">
+                    <Grid IsHitTestVisible="False">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Viewbox Grid.Column="0" Width="13.5" Height="13.5" Margin="0,0,9,0" VerticalAlignment="Center">
+                            <Canvas Width="16" Height="16">
+                                <Path
+                                    Stroke="{StaticResource InkMutedBrush}"
+                                    StrokeThickness="1.35"
+                                    StrokeLineJoin="Round"
+                                    Data="M4,2.5 L12,2.5 C12.55,2.5 13,2.95 13,3.5 L13,13.5 L8,10.5 L3,13.5 L3,3.5 C3,2.95 3.45,2.5 4,2.5 Z" />
+                            </Canvas>
+                        </Viewbox>
+                        <TextBlock
+                            Grid.Column="1"
+                            Text="书签外观与交互"
+                            FontFamily="{StaticResource AppFontRegular}"
+                            FontSize="12"
+                            FontWeight="Normal"
+                            VerticalAlignment="Center"
+                            Foreground="{StaticResource InkPrimaryBrush}" />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <TextBlock
-                                x:Name="TxtMicroTrayHeader"
-                                Grid.Column="0"
-                                Text="已收纳系统托盘 (0)"
-                                FontFamily="{StaticResource AppFontMedium}"
-                                FontSize="11"
-                                FontWeight="Normal"
-                                VerticalAlignment="Center"
-                                Foreground="{StaticResource InkMutedBrush}" />
-
-                            <Button
-                                Grid.Column="1"
-                                Style="{StaticResource RowActionButtonStyle}"
-                                Height="24"
-                                CornerRadius="12"
-                                Padding="8,0"
-                                MinWidth="0"
-                                MinHeight="0"
-                                VerticalAlignment="Center"
-                                ToolTipService.ToolTip="打开二级托盘浮窗，查看全部已收纳图标（左键唤窗、右键菜单）"
-                                Click="OnExpandAllTrayClick">
-                                <StackPanel Orientation="Horizontal" Spacing="4" IsHitTestVisible="False">
-                                    <TextBlock
-                                        Text="展开全部"
-                                        FontFamily="{StaticResource AppFontMedium}"
-                                        FontSize="10.5"
-                                        FontWeight="Normal"
-                                        Foreground="{StaticResource AccentBrush}" />
-                                    <Path
-                                        Width="5.5"
-                                        Height="9"
-                                        Stretch="Uniform"
-                                        Stroke="{StaticResource AccentBrush}"
-                                        StrokeThickness="1.5"
-                                        StrokeStartLineCap="Round"
-                                        StrokeEndLineCap="Round"
-                                        StrokeLineJoin="Round"
-                                        VerticalAlignment="Center"
-                                        Data="M1,1 L5,5 L1,9" />
-                                </StackPanel>
-                            </Button>
-                        </Grid>
-
-                        <Grid x:Name="TrayMicroSlotsGrid" ColumnSpacing="6" Height="36" />
-                    </StackPanel>
-
-                    <!-- 空态或隐私锁态折叠入口 -->
-                    <Button
-                        x:Name="BtnMicroFallbackRow"
-                        Style="{StaticResource PrefNavRowButtonStyle}"
-                        MinHeight="32"
-                        Padding="6,4"
-                        Visibility="Collapsed"
-                        ToolTipService.ToolTip="点击管理要隐藏的系统托盘图标，或输入密码解锁查看"
-                        Click="OnMicroFallbackRowClick">
-                        <Grid IsHitTestVisible="False">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock
-                                x:Name="TxtMicroFallbackLabel"
-                                Grid.Column="0"
-                                Text="暂无已收纳托盘 · 点击管理"
+                                x:Name="TxtTrayBookmarkSummary"
+                                Text="多窗底座"
                                 FontFamily="{StaticResource AppFontRegular}"
-                                FontSize="11.5"
-                                FontWeight="Normal"
+                                FontSize="11"
                                 Foreground="{StaticResource InkMutedBrush}"
                                 VerticalAlignment="Center" />
                             <Path
-                                Grid.Column="1"
-                                Width="6"
-                                Height="10"
-                                Stretch="Uniform"
-                                Stroke="{StaticResource InkSubtleBrush}"
-                                StrokeThickness="1.5"
-                                StrokeStartLineCap="Round"
-                                StrokeEndLineCap="Round"
-                                StrokeLineJoin="Round"
-                                VerticalAlignment="Center"
-                                Data="M1,1 L5,5 L1,9" />
-                        </Grid>
-                    </Button>
-                </StackPanel>
-            </Border>
-
-            <!-- 4. 快捷偏好设置卡（区块标题 + 图标引导 + 精致分割线） -->
-            <Border
-                Background="{StaticResource CardSurfaceBrush}"
-                BorderBrush="{StaticResource HairlineBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="12"
-                Padding="8,9,8,6">
-
-                <StackPanel Spacing="4">
-                    <TextBlock
-                        Text="快捷偏好"
-                        Margin="4,0,0,2"
-                        FontFamily="{StaticResource AppFontMedium}"
-                        FontSize="10.5"
-                        FontWeight="Normal"
-                        Foreground="{StaticResource InkMutedBrush}" />
-
-                    <Button
-                        Style="{StaticResource PrefNavRowButtonStyle}"
-                        MinHeight="36"
-                        Padding="8,4"
-                        ToolTipService.ToolTip="调整贴边书签的样式（紧凑底座/极简光丝）与悬停唤醒方式"
-                        Click="OnOpenEdgeBookmarkSettingsClick">
-                        <Grid IsHitTestVisible="False">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <Viewbox Grid.Column="0" Width="13" Height="13" Margin="0,0,8,0" VerticalAlignment="Center">
-                                <Canvas Width="16" Height="16">
-                                    <Path
-                                        Stroke="{StaticResource InkMutedBrush}"
-                                        StrokeThickness="1.35"
-                                        StrokeLineJoin="Round"
-                                        Data="M4,2.5 L12,2.5 C12.55,2.5 13,2.95 13,3.5 L13,13.5 L8,10.5 L3,13.5 L3,3.5 C3,2.95 3.45,2.5 4,2.5 Z" />
-                                </Canvas>
-                            </Viewbox>
-                            <TextBlock
-                                Grid.Column="1"
-                                Text="书签外观与交互"
-                                FontFamily="{StaticResource AppFontRegular}"
-                                FontSize="12"
-                                FontWeight="Normal"
-                                VerticalAlignment="Center"
-                                Foreground="{StaticResource InkPrimaryBrush}" />
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <TextBlock
-                                    x:Name="TxtTrayBookmarkSummary"
-                                    Text="紧凑底座"
-                                    FontFamily="{StaticResource AppFontRegular}"
-                                    FontSize="11"
-                                    Foreground="{StaticResource InkMutedBrush}"
-                                    VerticalAlignment="Center" />
-                                <Path
-                                    Width="5.5"
-                                    Height="9"
-                                    Stretch="Uniform"
-                                    Stroke="{StaticResource InkSubtleBrush}"
-                                    StrokeThickness="1.5"
-                                    StrokeStartLineCap="Round"
-                                    StrokeEndLineCap="Round"
-                                    StrokeLineJoin="Round"
-                                    VerticalAlignment="Center"
-                                    Data="M1,1 L5,5 L1,9" />
-                            </StackPanel>
-                        </Grid>
-                    </Button>
-
-                    <Border Height="1" Margin="8,0" Background="{StaticResource SoftDividerBrush}" />
-
-                    <Button
-                        Style="{StaticResource PrefNavRowButtonStyle}"
-                        MinHeight="36"
-                        Padding="8,4"
-                        ToolTipService.ToolTip="为处于置顶状态的窗口显示醒目的彩色高亮边框"
-                        Click="OnOpenPinBorderSettingsClick">
-                        <Grid IsHitTestVisible="False">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <Viewbox Grid.Column="0" Width="13" Height="13" Margin="0,0,8,0" VerticalAlignment="Center">
-                                <Canvas Width="16" Height="16">
-                                    <Path
-                                        Stroke="{StaticResource InkMutedBrush}"
-                                        StrokeThickness="1.35"
-                                        StrokeLineJoin="Round"
-                                        StrokeStartLineCap="Round"
-                                        StrokeEndLineCap="Round"
-                                        Data="M5.5,2.5 L10.5,2.5 L10,6.5 L12.5,9 L3.5,9 L6,6.5 Z M8,9 L8,13.5" />
-                                </Canvas>
-                            </Viewbox>
-                            <TextBlock
-                                Grid.Column="1"
-                                Text="置顶窗口高亮"
-                                FontFamily="{StaticResource AppFontRegular}"
-                                FontSize="12"
-                                FontWeight="Normal"
-                                VerticalAlignment="Center"
-                                Foreground="{StaticResource InkPrimaryBrush}" />
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <Border
-                                    x:Name="TrayPinColorDot"
-                                    Width="8"
-                                    Height="8"
-                                    CornerRadius="4"
-                                    Background="#F59E0B"
-                                    VerticalAlignment="Center" />
-                                <TextBlock
-                                    x:Name="TxtTrayBorderSummary"
-                                    Text="2px"
-                                    FontFamily="{StaticResource AppFontRegular}"
-                                    FontSize="11"
-                                    Foreground="{StaticResource InkMutedBrush}"
-                                    VerticalAlignment="Center" />
-                                <Path
-                                    Width="5.5"
-                                    Height="9"
-                                    Stretch="Uniform"
-                                    Stroke="{StaticResource InkSubtleBrush}"
-                                    StrokeThickness="1.5"
-                                    StrokeStartLineCap="Round"
-                                    StrokeEndLineCap="Round"
-                                    StrokeLineJoin="Round"
-                                    VerticalAlignment="Center"
-                                    Data="M1,1 L5,5 L1,9" />
-                            </StackPanel>
-                        </Grid>
-                    </Button>
-
-                    <Border Height="1" Margin="8,0" Background="{StaticResource SoftDividerBrush}" />
-
-                    <Button
-                        Style="{StaticResource PrefNavRowButtonStyle}"
-                        MinHeight="36"
-                        Padding="8,4"
-                        ToolTipService.ToolTip="查看最近收到的桌面消息通知记录，并可一键回跳定位会话"
-                        Click="OnOpenNotificationHistoryClick">
-                        <Grid IsHitTestVisible="False">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <Viewbox Grid.Column="0" Width="13" Height="13" Margin="0,0,8,0" VerticalAlignment="Center">
-                                <Canvas Width="16" Height="16">
-                                    <Path
-                                        Stroke="{StaticResource InkMutedBrush}"
-                                        StrokeThickness="1.35"
-                                        StrokeLineJoin="Round"
-                                        StrokeStartLineCap="Round"
-                                        StrokeEndLineCap="Round"
-                                        Data="M3,3.5 L13,3.5 C13.55,3.5 14,3.95 14,4.5 L14,10.5 C14,11.05 13.55,11.5 13,11.5 L6.5,11.5 L3,14 L3,11.5 C2.45,11.5 2,11.05 2,10.5 L2,4.5 C2,3.95 2.45,3.5 3,3.5 Z" />
-                                </Canvas>
-                            </Viewbox>
-                            <TextBlock
-                                Grid.Column="1"
-                                Text="通知消息记录"
-                                FontFamily="{StaticResource AppFontRegular}"
-                                FontSize="12"
-                                FontWeight="Normal"
-                                VerticalAlignment="Center"
-                                Foreground="{StaticResource InkPrimaryBrush}" />
-                            <Path
-                                Grid.Column="2"
                                 Width="5.5"
                                 Height="9"
                                 Stretch="Uniform"
@@ -534,58 +939,169 @@
                                 StrokeLineJoin="Round"
                                 VerticalAlignment="Center"
                                 Data="M1,1 L5,5 L1,9" />
-                        </Grid>
-                    </Button>
+                        </StackPanel>
+                    </Grid>
+                </Button>
 
-                    <Border Height="1" Margin="8,0" Background="{StaticResource SoftDividerBrush}" />
-
-                    <Grid
-                        MinHeight="36"
-                        Padding="8,4"
-                        ToolTipService.ToolTip="玩全屏游戏或看视频时，自动收起书签避免误触">
+                <Button
+                    x:Name="BtnPrefPinBorder"
+                    Style="{StaticResource TrayMenuRowButtonStyle}"
+                    AutomationProperties.Name="置顶窗口高亮"
+                    ToolTipService.Placement="Bottom"
+                    ToolTipService.ToolTip="自定义置顶窗口高亮边框"
+                    Click="OnOpenPinBorderSettingsClick">
+                    <Grid IsHitTestVisible="False">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Viewbox Grid.Column="0" Width="13" Height="13" Margin="0,0,8,0" VerticalAlignment="Center">
+                        <Viewbox Grid.Column="0" Width="13.5" Height="13.5" Margin="0,0,9,0" VerticalAlignment="Center">
                             <Canvas Width="16" Height="16">
                                 <Path
                                     Stroke="{StaticResource InkMutedBrush}"
                                     StrokeThickness="1.35"
+                                    StrokeLineJoin="Round"
                                     StrokeStartLineCap="Round"
                                     StrokeEndLineCap="Round"
-                                    StrokeLineJoin="Round"
-                                    Data="M2.5,6 L2.5,2.5 L6,2.5 M10,2.5 L13.5,2.5 L13.5,6 M13.5,10 L13.5,13.5 L10,13.5 M6,13.5 L2.5,13.5 L2.5,10" />
+                                    Data="M5.5,2.5 L10.5,2.5 L10,6.5 L12.5,9 L3.5,9 L6,6.5 Z M8,9 L8,13.5" />
                             </Canvas>
                         </Viewbox>
                         <TextBlock
                             Grid.Column="1"
-                            Text="全屏自动隐藏"
+                            Text="置顶窗口高亮"
                             FontFamily="{StaticResource AppFontRegular}"
                             FontSize="12"
                             FontWeight="Normal"
                             VerticalAlignment="Center"
                             Foreground="{StaticResource InkPrimaryBrush}" />
-                        <ToggleSwitch
-                            x:Name="TglTrayFullscreen"
-                            Grid.Column="2"
-                            Width="40"
-                            MinWidth="0"
-                            Padding="0"
-                            Margin="0,0,0,0"
-                            HorizontalAlignment="Right"
-                            OnContent=""
-                            OffContent=""
-                            VerticalAlignment="Center"
-                            Loaded="OnSwitchLoaded"
-                            Toggled="OnFullscreenToggled" />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Border
+                                x:Name="TrayPinColorDot"
+                                Width="8"
+                                Height="8"
+                                CornerRadius="4"
+                                Background="#F59E0B"
+                                VerticalAlignment="Center" />
+                            <TextBlock
+                                x:Name="TxtTrayBorderSummary"
+                                Text="2px"
+                                FontFamily="{StaticResource AppFontRegular}"
+                                FontSize="11"
+                                Foreground="{StaticResource InkMutedBrush}"
+                                VerticalAlignment="Center" />
+                            <Path
+                                Width="5.5"
+                                Height="9"
+                                Stretch="Uniform"
+                                Stroke="{StaticResource InkSubtleBrush}"
+                                StrokeThickness="1.5"
+                                StrokeStartLineCap="Round"
+                                StrokeEndLineCap="Round"
+                                StrokeLineJoin="Round"
+                                VerticalAlignment="Center"
+                                Data="M1,1 L5,5 L1,9" />
+                        </StackPanel>
                     </Grid>
-                </StackPanel>
-            </Border>
+                </Button>
 
-            <!-- 5. 底部双动作栏（与主界面左下按钮区和谐统一的克制层次） -->
-            <Grid ColumnSpacing="8" Margin="0,2,0,0">
+                <Button
+                    x:Name="BtnPrefNotifyHistory"
+                    Style="{StaticResource TrayMenuRowButtonStyle}"
+                    AutomationProperties.Name="通知消息记录"
+                    ToolTipService.Placement="Bottom"
+                    ToolTipService.ToolTip="查看最近桌面消息通知记录"
+                    Click="OnOpenNotificationHistoryClick">
+                    <Grid IsHitTestVisible="False">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Viewbox Grid.Column="0" Width="13.5" Height="13.5" Margin="0,0,9,0" VerticalAlignment="Center">
+                            <Canvas Width="16" Height="16">
+                                <Path
+                                    Stroke="{StaticResource InkMutedBrush}"
+                                    StrokeThickness="1.35"
+                                    StrokeLineJoin="Round"
+                                    StrokeStartLineCap="Round"
+                                    StrokeEndLineCap="Round"
+                                    Data="M3,3.5 L13,3.5 C13.55,3.5 14,3.95 14,4.5 L14,10.5 C14,11.05 13.55,11.5 13,11.5 L6.5,11.5 L3,14 L3,11.5 C2.45,11.5 2,11.05 2,10.5 L2,4.5 C2,3.95 2.45,3.5 3,3.5 Z" />
+                            </Canvas>
+                        </Viewbox>
+                        <TextBlock
+                            Grid.Column="1"
+                            Text="通知消息记录"
+                            FontFamily="{StaticResource AppFontRegular}"
+                            FontSize="12"
+                            FontWeight="Normal"
+                            VerticalAlignment="Center"
+                            Foreground="{StaticResource InkPrimaryBrush}" />
+                        <Path
+                            Grid.Column="2"
+                            Width="5.5"
+                            Height="9"
+                            Stretch="Uniform"
+                            Stroke="{StaticResource InkSubtleBrush}"
+                            StrokeThickness="1.5"
+                            StrokeStartLineCap="Round"
+                            StrokeEndLineCap="Round"
+                            StrokeLineJoin="Round"
+                            VerticalAlignment="Center"
+                            Data="M1,1 L5,5 L1,9" />
+                    </Grid>
+                </Button>
+
+                <Grid
+                    MinHeight="34"
+                    Padding="8,0"
+                    ToolTipService.Placement="Bottom"
+                    ToolTipService.ToolTip="全屏时自动收起书签防误触">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Viewbox Grid.Column="0" Width="13.5" Height="13.5" Margin="0,0,9,0" VerticalAlignment="Center">
+                        <Canvas Width="16" Height="16">
+                            <Path
+                                Stroke="{StaticResource InkMutedBrush}"
+                                StrokeThickness="1.35"
+                                StrokeStartLineCap="Round"
+                                StrokeEndLineCap="Round"
+                                StrokeLineJoin="Round"
+                                Data="M2.5,6 L2.5,2.5 L6,2.5 M10,2.5 L13.5,2.5 L13.5,6 M13.5,10 L13.5,13.5 L10,13.5 M6,13.5 L2.5,13.5 L2.5,10" />
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock
+                        Grid.Column="1"
+                        Text="全屏自动隐藏"
+                        FontFamily="{StaticResource AppFontRegular}"
+                        FontSize="12"
+                        FontWeight="Normal"
+                        VerticalAlignment="Center"
+                        Foreground="{StaticResource InkPrimaryBrush}" />
+                    <ToggleSwitch
+                        x:Name="TglTrayFullscreen"
+                        Grid.Column="2"
+                        Width="40"
+                        MinWidth="0"
+                        Padding="0"
+                        Margin="0"
+                        HorizontalAlignment="Right"
+                        OnContent=""
+                        OffContent=""
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="全屏自动隐藏"
+                        Loaded="OnSwitchLoaded"
+                        Toggled="OnFullscreenToggled" />
+                </Grid>
+            </StackPanel>
+
+            <Border Height="1" Margin="2,0" Background="{StaticResource SoftDividerBrush}" />
+
+            <!-- 5. 紧凑双列轻量底栏 -->
+            <Grid ColumnSpacing="8" Margin="2,1,2,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
@@ -594,15 +1110,17 @@
                 <Button
                     x:Name="BtnTrayHotkeys"
                     Grid.Column="0"
-                    Style="{StaticResource SecondarySoftButtonStyle}"
+                    Style="{StaticResource TrayQuietTileButtonStyle}"
                     HorizontalAlignment="Stretch"
-                    Height="36"
-                    CornerRadius="10"
+                    Height="32"
+                    CornerRadius="8"
                     Padding="8,0"
-                    ToolTipService.ToolTip="自定义呼出/收起、深度隐藏托盘等全局快捷键"
+                    AutomationProperties.Name="快捷键设置"
+                    ToolTipService.Placement="Bottom"
+                    ToolTipService.ToolTip="自定义全局快捷键"
                     Click="OnOpenHotkeysClick">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsHitTestVisible="False">
-                        <Viewbox Width="13" Height="13" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <Viewbox Width="12.5" Height="12.5" VerticalAlignment="Center" IsHitTestVisible="False">
                             <Canvas Width="16" Height="16">
                                 <Path
                                     Stroke="{StaticResource InkSecondaryBrush}"
@@ -614,7 +1132,7 @@
                         <TextBlock
                             Text="快捷键设置"
                             FontFamily="{StaticResource AppFontRegular}"
-                            FontSize="12"
+                            FontSize="11.5"
                             FontWeight="Normal"
                             IsHitTestVisible="False" />
                     </StackPanel>
@@ -625,13 +1143,15 @@
                     Grid.Column="1"
                     Style="{StaticResource ExitPrimaryButtonStyle}"
                     HorizontalAlignment="Stretch"
-                    Height="36"
-                    CornerRadius="10"
+                    Height="32"
+                    CornerRadius="8"
                     Padding="8,0"
-                    ToolTipService.ToolTip="安全退出 EdgeStudio，并自动还原所有隐藏的窗口与系统托盘图标"
+                    AutomationProperties.Name="退出并还原"
+                    ToolTipService.Placement="Bottom"
+                    ToolTipService.ToolTip="退出并还原全部窗口与托盘"
                     Click="OnExitClick">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsHitTestVisible="False">
-                        <Viewbox Width="13" Height="13" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <Viewbox Width="12.5" Height="12.5" VerticalAlignment="Center" IsHitTestVisible="False">
                             <Canvas Width="16" Height="16">
                                 <Path
                                     Stroke="{StaticResource ExitButtonForegroundBrush}"
@@ -645,7 +1165,7 @@
                         <TextBlock
                             Text="退出并还原"
                             FontFamily="{StaticResource AppFontMedium}"
-                            FontSize="12"
+                            FontSize="11.5"
                             FontWeight="Normal"
                             IsHitTestVisible="False" />
                     </StackPanel>

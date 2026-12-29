@@ -51,6 +51,8 @@ public partial class App : Application
     private MainWindow? _mainWindow;
     private TrayFlyoutWindow? _trayFlyout;
     private SecondaryTrayFlyout? _secondaryTrayFlyout;
+    private BookmarkQuickFlyout? _bookmarkQuickFlyout;
+    private BookmarkContextMenuFlyout? _bookmarkContextMenuFlyout;
     private MediaMiniPlayerOverlay? _mediaMiniPlayerOverlay;
     private MediaControlService? _mediaControlService;
     private LyricProviderService? _lyricProviderService;
@@ -134,6 +136,13 @@ public partial class App : Application
                 _ = _mainWindow.OpenRuleEditDialogByRuleIdAsync(ruleId);
         });
         _controller.OpenNotificationHistoryRequested += () => _dispatcher.TryEnqueue(OpenNotificationHistoryFromTray);
+        _controller.OpenQuickPanelRequested += (rect, edge) => _dispatcher.TryEnqueue(() => ToggleBookmarkQuickFlyout(rect, edge));
+        _controller.OpenContextMenuRequested += req => _dispatcher.TryEnqueue(() => ShowBookmarkContextMenu(req));
+        _controller.ToggleProcessTrayIconRequested += (pid, procName) => _dispatcher.TryEnqueue(() => _ = ToggleProcessTrayIconAsync(pid, procName));
+        _controller.OpenMainWindowRequested += () => _dispatcher.TryEnqueue(ShowMainWindow);
+        _controller.IsInternalFlyoutHwnd = h =>
+            (_bookmarkQuickFlyout != null && _bookmarkQuickFlyout.WindowHandle == h) ||
+            (_bookmarkContextMenuFlyout != null && _bookmarkContextMenuFlyout.WindowHandle == h);
 
         _desktopDblClickWatcher = new DesktopDoubleClickWatcher(_dispatcher);
         _desktopDblClickWatcher.DesktopBlankDoubleClicked += () => _controller.HandleDesktopDoubleClick();
@@ -186,8 +195,6 @@ public partial class App : Application
 
         _trayIcon.SetVisible(true);
         RefreshTrayStatusAndBadge();
-        InitializeMediaServices();
-        InitializeNotificationHubServices();
 
         var startupHotkeyErrors = new List<string>();
         if (!_hotkeyManager.ApplyHotkeys(_config.Hotkeys, out var hkErrors) && hkErrors.Count > 0)
@@ -202,10 +209,8 @@ public partial class App : Application
                 warning: true);
         }
 
-        _trayManager.Reconcile();
         SetupConfigWatcher();
         SetupCrossProcessSignals();
-        EnsureAutoStartSilentArgument();
 
         if (Program.SilentLaunch)
         {
@@ -217,16 +222,38 @@ public partial class App : Application
             ShowMainWindow();
         }
 
-        _ = GdiFontProvider.WarmupAsync(() => _dispatcher.TryEnqueue(() =>
+        // 错峰异步初始化后台服务，彻底消除打开软件瞬间的剧烈卡顿
+        _ = Task.Run(async () =>
         {
+            await Task.Delay(300).ConfigureAwait(false);
             if (IsExiting) return;
-            _controller?.InvalidateBookmarkRenderCaches();
-            _notificationOverlay?.InvalidateAllSurfaces();
-            _mediaMiniPlayerOverlay?.InvalidateRenderCache();
-            _desktopLyricOverlay?.InvalidateRenderCache();
-        }));
+            _ = GdiFontProvider.WarmupAsync(() => _dispatcher.TryEnqueue(() =>
+            {
+                if (IsExiting) return;
+                _controller?.InvalidateBookmarkRenderCaches();
+                _notificationOverlay?.InvalidateAllSurfaces();
+                _mediaMiniPlayerOverlay?.InvalidateRenderCache();
+                _desktopLyricOverlay?.InvalidateRenderCache();
+            }));
 
-        _ = InitializeUpdateWorkflowAsync();
+            await Task.Delay(250).ConfigureAwait(false);
+            if (IsExiting) return;
+            _dispatcher.TryEnqueue(() => { if (!IsExiting) _trayManager?.Reconcile(); });
+
+            await Task.Delay(300).ConfigureAwait(false);
+            if (IsExiting) return;
+            _dispatcher.TryEnqueue(() =>
+            {
+                if (IsExiting) return;
+                InitializeMediaServices();
+                InitializeNotificationHubServices();
+            });
+
+            await Task.Delay(900).ConfigureAwait(false);
+            if (IsExiting) return;
+            EnsureAutoStartSilentArgument();
+            _dispatcher.TryEnqueue(() => { if (!IsExiting) _ = InitializeUpdateWorkflowAsync(); });
+        });
     }
 
     private async Task InitializeUpdateWorkflowAsync()
@@ -484,6 +511,8 @@ public partial class App : Application
         _mainWindow?.ApplyCurrentTheme();
         _trayFlyout?.ApplyCurrentTheme();
         _secondaryTrayFlyout?.ApplyCurrentTheme();
+        _bookmarkQuickFlyout?.ApplyCurrentTheme();
+        _bookmarkContextMenuFlyout?.ApplyCurrentTheme();
         _mediaMiniPlayerOverlay?.ApplyTheme(_config.Personalization);
         _lyricProviderService?.ApplyBookmarkSettings(_config.Bookmark);
         _desktopLyricOverlay?.ApplySettings(_config.Bookmark, _config.Personalization);
@@ -508,6 +537,8 @@ public partial class App : Application
         _mainWindow?.ApplyCurrentTheme(settings);
         _trayFlyout?.ApplyCurrentTheme(settings);
         _secondaryTrayFlyout?.ApplyCurrentTheme(settings);
+        _bookmarkQuickFlyout?.ApplyCurrentTheme(settings);
+        _bookmarkContextMenuFlyout?.ApplyCurrentTheme(settings);
         _mediaMiniPlayerOverlay?.ApplyTheme(settings);
         _desktopLyricOverlay?.ApplySettings(_config.Bookmark, settings);
         _notificationOverlay?.ApplyTheme(settings);
@@ -1027,6 +1058,8 @@ public partial class App : Application
             LocalizationService.ApplyToVisualTree(trayRoot);
         if (_secondaryTrayFlyout?.Content is DependencyObject secRoot)
             LocalizationService.ApplyToVisualTree(secRoot);
+        _bookmarkQuickFlyout?.ApplyCurrentTheme();
+        _bookmarkContextMenuFlyout?.ApplyCurrentTheme();
     }
 
     public void RefreshConfigWatcherPath()
@@ -1349,10 +1382,99 @@ public partial class App : Application
         _trayFlyout.ToggleOrShowAt(screenX, screenY);
     }
 
+    internal void ShowBookmarkContextMenu(BookmarkContextMenuRequest req)
+    {
+        if (IsExiting) return;
+        _trayFlyout?.HideFlyout();
+        _secondaryTrayFlyout?.HideFlyout();
+        _bookmarkQuickFlyout?.HideFlyout();
+
+        _bookmarkContextMenuFlyout ??= new BookmarkContextMenuFlyout();
+        _bookmarkContextMenuFlyout.ShowForRequest(req, ev =>
+        {
+            _controller.DispatchExternalBookmarkInteraction(ev);
+        });
+    }
+
+    private async Task ToggleProcessTrayIconAsync(uint pid, string procName)
+    {
+        string clean = BindTargetRule.CleanProcessName(procName);
+        if (string.IsNullOrWhiteSpace(clean)) return;
+
+        bool currentlyHidden = _config.TrayDeepHide.Enabled &&
+                               _config.TrayDeepHide.ProcessNames.Any(p =>
+                                   string.Equals(BindTargetRule.CleanProcessName(p), clean, StringComparison.OrdinalIgnoreCase));
+
+        if (currentlyHidden)
+        {
+            if (_config.TrayDeepHide.IsProtected && !IsSecondaryTraySessionUnlocked)
+            {
+                ShowMainWindow();
+                if (_mainWindow == null || !await _mainWindow.VerifyTrayProtectionAsync())
+                    return;
+                _secondaryTrayUnlockedUntilTick = Environment.TickCount64 + 30_000;
+            }
+            _config.TrayDeepHide.ProcessNames.RemoveAll(n =>
+                string.Equals(BindTargetRule.CleanProcessName(n), clean, StringComparison.OrdinalIgnoreCase));
+            SaveConfigInternal();
+            _trayManager.RestoreForProcess(pid, clean, temporaryBypass: false);
+            _trayManager.Reconcile();
+            UiStateChanged?.Invoke();
+        }
+        else
+        {
+            _config.TrayDeepHide.Enabled = true;
+            if (!_config.TrayDeepHide.ProcessNames.Any(p =>
+                    string.Equals(BindTargetRule.CleanProcessName(p), clean, StringComparison.OrdinalIgnoreCase)))
+            {
+                _config.TrayDeepHide.ProcessNames.Add(clean);
+            }
+            SystemTrayManager.ClearTemporaryBypass(clean);
+            SaveConfigInternal();
+            _trayManager.Reconcile();
+            UiStateChanged?.Invoke();
+        }
+    }
+
+    internal void ToggleBookmarkQuickFlyout(NativeMethods.RECT anchorRect, DockEdge edge)
+    {
+        if (IsExiting) return;
+        _trayFlyout?.HideFlyout();
+        _secondaryTrayFlyout?.HideFlyout();
+        _bookmarkContextMenuFlyout?.HideFlyout();
+
+        if (_bookmarkQuickFlyout is { IsVisible: true })
+        {
+            _bookmarkQuickFlyout.HideFlyout();
+            return;
+        }
+
+        _bookmarkQuickFlyout ??= new BookmarkQuickFlyout();
+        _bookmarkQuickFlyout.ShowAnchored(anchorRect, edge);
+    }
+
+    public async Task OpenBookmarkQuickCustomizeAsync()
+    {
+        if (IsExiting) return;
+        _bookmarkQuickFlyout?.HideFlyout();
+        ShowMainWindow();
+        if (_mainWindow != null)
+        {
+            await _mainWindow.OpenBookmarkSettingsDialogAsync(initialTabIndex: 1, scrollToQuickPanel: true);
+        }
+    }
+
+    public void NotifyUiStateOnly()
+    {
+        UiStateChanged?.Invoke();
+    }
+
     public void ShowMainWindow()
     {
         if (IsExiting) return;
         _secondaryTrayFlyout?.HideFlyout();
+        _bookmarkQuickFlyout?.HideFlyout();
+        _bookmarkContextMenuFlyout?.HideFlyout();
         _trayFlyout?.HideFlyout();
         _trayIcon?.SetVisible(true);
 
@@ -1513,6 +1635,16 @@ public partial class App : Application
         {
             try { _secondaryTrayFlyout.CloseForReal(); } catch { }
             _secondaryTrayFlyout = null;
+        }
+        if (_bookmarkQuickFlyout != null)
+        {
+            try { _bookmarkQuickFlyout.CloseForReal(); } catch { }
+            _bookmarkQuickFlyout = null;
+        }
+        if (_bookmarkContextMenuFlyout != null)
+        {
+            try { _bookmarkContextMenuFlyout.CloseForReal(); } catch { }
+            _bookmarkContextMenuFlyout = null;
         }
 
         if (_mediaMiniPlayerOverlay != null)
@@ -1708,6 +1840,7 @@ public partial class App : Application
     private void ShowMediaMiniPlayer(BookmarkHoverSnapshot hov, MediaTrackSnapshot snap)
     {
         if (IsExiting) return;
+        _controller?.HideSiblingVisibleSessionsForMediaOverlay(hov.MonitorHandle, hov.Edge, hov.TargetHwnd);
 
         if (_mediaMiniPlayerOverlay == null)
         {

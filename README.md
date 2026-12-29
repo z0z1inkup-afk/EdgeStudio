@@ -12,7 +12,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v3.9.1-2563EB?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-v3.10.0-2563EB?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-09090B?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/UI-WinUI%203%20(Windows%20App%20SDK%201.8)-27272A?style=flat-square" alt="WinUI 3" />
   <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square" alt=".NET 10" />
@@ -21,7 +21,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 下载最新版 v3.9.1</strong></a>
+  <a href="https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest"><strong>📥 下载最新版 v3.10.0</strong></a>
   &nbsp;·&nbsp;
   <a href="./CHANGELOG.md"><strong>📋 更新日志</strong></a>
   &nbsp;·&nbsp;
@@ -162,7 +162,7 @@
 
 ## 📥 快速开始（免安装 · 3 步上手）
 
-1. 前往 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载 **`EdgeStudio_v3.9.1_win-x64_portable.zip`**；
+1. 前往 **[Releases 页面](https://github.com/z0z1inkup-afk/EdgeStudio/releases/latest)** 下载 **`EdgeStudio_v3.10.0_win-x64_portable.zip`**；
 2. 将压缩包**完整解压**到任意非临时文件夹（请勿直接在压缩软件预览窗口中双击运行）；
 3. 双击 **`EdgeStudio.exe`** 打开主工作台，打开右侧任意软件的开关即可立即贴边隐藏（支持 64 位 Windows 10 `1809+` 及 Windows 11）。
 
@@ -228,7 +228,7 @@ EdgeStudio/
 # 1. 本地编译并输出到 .\app 与根目录看门狗 EdgeStudio.exe
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
 
-# 2. 打包零依赖全自包含免安装发布版（自动输出至 .\release\EdgeStudio_v3.9.1_win-x64_portable.zip）
+# 2. 打包零依赖全自包含免安装发布版（自动输出至 .\release\EdgeStudio_v3.10.0_win-x64_portable.zip）
 powershell -ExecutionPolicy Bypass -File .\src\package.ps1
 
 # 3. 校验全仓库版本号与文档一致性（升版只需修改 src\EdgeStudio.csproj 中的 <Version>）

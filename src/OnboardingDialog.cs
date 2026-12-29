@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using SteamEdgeHide.UIEffects;
@@ -20,8 +21,9 @@ public static class OnboardingDialog
     private static SolidColorBrush s_inkSecondary => ThemeManager.GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42));
     private static SolidColorBrush s_inkMuted => ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112));
     private static SolidColorBrush s_white => ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
-    private static SolidColorBrush s_subtleBg => ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
-    private static SolidColorBrush s_hoverCardBg => ThemeManager.GetBrush("HoverSurfaceBrush", Color.FromArgb(255, 240, 243, 247));
+    private static SolidColorBrush s_subtleBg => ThemeManager.GetBrush("ElevatedCardSurfaceBrush", Color.FromArgb(255, 255, 255, 255));
+    private static SolidColorBrush s_hoverCardBg => ThemeManager.GetBrush("ElevatedCardSurfaceBrush", Color.FromArgb(255, 255, 255, 255));
+    private static SolidColorBrush s_cardSubtleBorder => ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42));
     private static SolidColorBrush s_hairline => ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
     private static SolidColorBrush s_accent => ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235));
     private static SolidColorBrush s_tonalBg => ThemeManager.GetBrush("TonalBgBrush", Color.FromArgb(24, 37, 99, 235));
@@ -52,7 +54,7 @@ public static class OnboardingDialog
             DefaultButton = ContentDialogButton.Primary,
             Language = "zh-CN"
         };
-        double scrollMaxHeight = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 168, minHeight: 260, maxHeight: 504);
+        double scrollMaxHeight = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 196, minHeight: 180, maxHeight: 496, maxDialogHeight: 680);
         SettingsUiKit.ConfigureDialog(dlg, targetWidth: 720, minWidth: 620, maxWidth: 760, maxHeight: 680, xamlRoot: xamlRoot);
         ThemeManager.ApplyToDialog(dlg, personalization);
 
@@ -76,7 +78,7 @@ public static class OnboardingDialog
         var bodyStack = new StackPanel
         {
             Spacing = 10,
-            Padding = new Thickness(0, 2, 2, 6),
+            Padding = new Thickness(0, 2, 2, 8),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Language = "zh-CN"
         };
@@ -151,7 +153,7 @@ public static class OnboardingDialog
         var themeCard = new Border
         {
             Background = s_subtleBg,
-            BorderBrush = s_hairline,
+            BorderBrush = s_cardSubtleBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(14, 10, 14, 10),
@@ -299,7 +301,7 @@ public static class OnboardingDialog
         var authorCard = new Border
         {
             Background = s_subtleBg,
-            BorderBrush = s_hairline,
+            BorderBrush = s_cardSubtleBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(14, 11, 14, 11)
@@ -338,6 +340,7 @@ public static class OnboardingDialog
             Content = "复制链接",
             VerticalAlignment = VerticalAlignment.Center
         };
+        AutomationProperties.SetName(btnCopyLink, LocalizationService.Tr("复制 B 站主页链接", "Copy Bilibili Link"));
         SettingsUiKit.ApplyButtonStyle(btnCopyLink, "RowActionButtonStyle");
         btnCopyLink.Height = 32;
         btnCopyLink.Padding = new Thickness(10, 0, 10, 0);
@@ -366,6 +369,7 @@ public static class OnboardingDialog
             Content = "GitHub",
             VerticalAlignment = VerticalAlignment.Center
         };
+        AutomationProperties.SetName(btnOpenGitHub, "GitHub");
         SettingsUiKit.ApplyButtonStyle(btnOpenGitHub, "RowActionButtonStyle");
         btnOpenGitHub.Height = 32;
         btnOpenGitHub.Padding = new Thickness(10, 0, 10, 0);
@@ -391,6 +395,7 @@ public static class OnboardingDialog
             Content = "B 站主页",
             VerticalAlignment = VerticalAlignment.Center
         };
+        AutomationProperties.SetName(btnOpenBili, LocalizationService.Tr("打开 B 站主页", "Open Bilibili Page"));
         SettingsUiKit.ApplyButtonStyle(btnOpenBili, "TonalSoftButtonStyle");
         btnOpenBili.Height = 32;
         btnOpenBili.Padding = new Thickness(12, 0, 12, 0);
@@ -548,7 +553,7 @@ public static class OnboardingDialog
         return new Border
         {
             Background = s_hoverCardBg,
-            BorderBrush = s_hairline,
+            BorderBrush = s_cardSubtleBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(12, 10, 12, 10),
@@ -571,7 +576,7 @@ public static class OnboardingDialog
             Width = 28,
             Height = 28,
             CornerRadius = new CornerRadius(8),
-            Background = s_subtleBg,
+            Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 1, 0, 0),
             Child = new FontIcon
@@ -612,7 +617,7 @@ public static class OnboardingDialog
         return new Border
         {
             Background = s_hoverCardBg,
-            BorderBrush = s_hairline,
+            BorderBrush = s_cardSubtleBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(12, 10, 12, 10),

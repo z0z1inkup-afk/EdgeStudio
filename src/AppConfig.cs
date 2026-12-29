@@ -568,7 +568,6 @@ public enum BookmarkColorAccentMode
 public enum BookmarkTriggerMode
 {
     ClickAutoHide = 0,
-    EdgeBump = 1,
     HoverClassic = 2
 }
 
@@ -578,19 +577,14 @@ public sealed class BookmarkTriggerModeJsonConverter : JsonConverter<BookmarkTri
     {
         if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int num))
         {
-            return num switch
-            {
-                1 => BookmarkTriggerMode.EdgeBump,
-                2 => BookmarkTriggerMode.HoverClassic,
-                _ => BookmarkTriggerMode.ClickAutoHide
-            };
+            return num == 2
+                ? BookmarkTriggerMode.HoverClassic
+                : BookmarkTriggerMode.ClickAutoHide;
         }
 
         if (reader.TokenType == JsonTokenType.String)
         {
             string raw = (reader.GetString() ?? "").Trim();
-            if (raw.Equals("EdgeBump", StringComparison.OrdinalIgnoreCase))
-                return BookmarkTriggerMode.EdgeBump;
             if (raw.Equals("HoverClassic", StringComparison.OrdinalIgnoreCase) ||
                 raw.Equals("Hover", StringComparison.OrdinalIgnoreCase) ||
                 raw.Equals("HoverOrClick", StringComparison.OrdinalIgnoreCase))
@@ -782,6 +776,31 @@ public sealed class BookmarkStyleSettings
     }
 }
 
+/// <summary>
+/// 书签组顶部快调按钮与快捷调节面板的可见模块配置。
+/// </summary>
+public sealed class BookmarkQuickPanelSettings
+{
+    public bool ShowDockQuickButton { get; set; } = true;
+    public bool ShowTriggerMode { get; set; } = true;
+    public bool ShowOpacitySlider { get; set; } = true;
+    public bool ShowShapeStyle { get; set; } = true;
+    public bool ShowBookmarkTopmost { get; set; } = false;
+    public bool ShowPauseToggle { get; set; } = false;
+
+    public void Normalize() { }
+
+    public BookmarkQuickPanelSettings Clone() => new()
+    {
+        ShowDockQuickButton = ShowDockQuickButton,
+        ShowTriggerMode = ShowTriggerMode,
+        ShowOpacitySlider = ShowOpacitySlider,
+        ShowShapeStyle = ShowShapeStyle,
+        ShowBookmarkTopmost = ShowBookmarkTopmost,
+        ShowPauseToggle = ShowPauseToggle
+    };
+}
+
 public sealed class BookmarkGlobalSettings
 {
     public bool Enabled { get; set; } = true;
@@ -820,6 +839,7 @@ public sealed class BookmarkGlobalSettings
     public Dictionary<string, string> CustomLocalLrcPaths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, double> MiniDockEdgeOffsets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public BookmarkStyleSettings DefaultStyle { get; set; } = new();
+    public BookmarkQuickPanelSettings QuickPanel { get; set; } = new();
 
     public void Normalize()
     {
@@ -872,6 +892,9 @@ public sealed class BookmarkGlobalSettings
 
         DefaultStyle ??= new BookmarkStyleSettings();
         DefaultStyle.Normalize();
+
+        QuickPanel ??= new BookmarkQuickPanelSettings();
+        QuickPanel.Normalize();
     }
 
     private static bool IsValidMiniDockOffsetKey(string key)
@@ -947,7 +970,8 @@ public sealed class BookmarkGlobalSettings
         LyricOffsetSeconds = LyricOffsetSeconds,
         CustomLocalLrcPaths = new Dictionary<string, string>(CustomLocalLrcPaths, StringComparer.OrdinalIgnoreCase),
         MiniDockEdgeOffsets = new Dictionary<string, double>(MiniDockEdgeOffsets, StringComparer.OrdinalIgnoreCase),
-        DefaultStyle = DefaultStyle.Clone()
+        DefaultStyle = DefaultStyle.Clone(),
+        QuickPanel = QuickPanel?.Clone() ?? new BookmarkQuickPanelSettings()
     };
 }
 

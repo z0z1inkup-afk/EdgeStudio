@@ -30,7 +30,7 @@ public sealed partial class RuleEditDialog : ContentDialog
         Loading += (_, _) =>
         {
             DialogRootPanel.Width = SettingsUiKit.ComputeResponsiveContentWidth(XamlRoot, 720, 480);
-            double scrollH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(XamlRoot, chromeOverhead: 184, minHeight: 240, maxHeight: 486);
+            double scrollH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(XamlRoot, chromeOverhead: 184, minHeight: 220, maxHeight: 486, maxDialogHeight: 690);
             TabGeneral.MaxHeight = scrollH;
             TabBookmarkScroll.MaxHeight = scrollH;
             LocalizationService.ApplyToDialog(this);
@@ -43,8 +43,15 @@ public sealed partial class RuleEditDialog : ContentDialog
         TxtSubtitle.Text = LocalizationService.Tr(
             $"{rule.ProcessName}.exe · 独立贴边规则与书签外观",
             $"{rule.ProcessName}.exe · Dock edge, window filters & bookmark style");
-        BtnDeleteRule.Visibility = isExistingRule ? Visibility.Visible : Visibility.Collapsed;
-        InteractionMotionHelper.AttachTactilePressFeedback(BtnDeleteRule, hoverScale: 1.0f, pressScale: 0.96f);
+        if (isExistingRule)
+        {
+            SecondaryButtonText = LocalizationService.Tr("移除规则", "Delete Rule");
+            SettingsUiKit.MarkSecondaryButtonDestructive(this);
+        }
+        else
+        {
+            SecondaryButtonText = string.Empty;
+        }
 
         _tabBar = new SegmentedControlHost(
             [
@@ -240,10 +247,9 @@ public sealed partial class RuleEditDialog : ContentDialog
         });
     }
 
-    private void OnDeleteRuleClick(object sender, RoutedEventArgs e)
+    private void OnSecondaryDeleteClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
         DeleteRequested = true;
-        Hide();
     }
 
     private void OnPickWindowInDialogClick(object sender, RoutedEventArgs e)

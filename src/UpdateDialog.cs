@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using SteamEdgeHide.UIEffects;
@@ -30,7 +31,7 @@ public static class UpdateDialog
         SettingsUiKit.ConfigureDialog(dlg, targetWidth: 580, minWidth: 500, maxWidth: 620, maxHeight: 620, xamlRoot: xamlRoot);
 
         double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 540, 400);
-        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 180, minHeight: 220, maxHeight: 450);
+        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 180, minHeight: 200, maxHeight: 430, maxDialogHeight: 620);
 
         var statusPillText = new TextBlock
         {
@@ -44,8 +45,8 @@ public static class UpdateDialog
         };
         var statusPill = new Border
         {
-            Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
-            BorderBrush = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226)),
+            Background = ThemeManager.GetBrush("ElevatedCardSurfaceBrush", Color.FromArgb(255, 255, 255, 255)),
+            BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(SettingsUiKit.ControlCornerRadius),
             Padding = new Thickness(10, 4, 10, 4),
@@ -332,7 +333,7 @@ public static class UpdateDialog
 
         var txtProgressStage = new TextBlock
         {
-            Text = "准备下载...",
+            Text = LocalizationService.Tr("准备下载...", "Preparing download..."),
             FontFamily = font,
             Language = "zh-CN",
             FontSize = SettingsUiKit.SubtextFontSize,
@@ -471,7 +472,7 @@ public static class UpdateDialog
         mainCardBody.Children.Add(updatePanel);
         mainCardBody.Children.Add(errorPanel);
 
-        var bodyStack = new StackPanel { Spacing = 12, Padding = new Thickness(0, 0, 2, 4) };
+        var bodyStack = new StackPanel { Spacing = 12, Padding = new Thickness(0, 0, 2, 8) };
         bodyStack.Children.Add(SettingsUiKit.CreateCard(null, mainCardBody));
 
         // ── Auto-Check Preference Card ──
@@ -491,7 +492,7 @@ public static class UpdateDialog
             MaxHeight = scrollMaxH,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(0, 0, 4, 0),
+            Padding = new Thickness(0, 0, 12, 0),
             Content = bodyStack
         });
 
@@ -710,12 +711,12 @@ public static class UpdateDialog
                     return;
                 }
 
-                txtProgressStage.Text = "校验通过，正在重启完成更新...";
+                txtProgressStage.Text = LocalizationService.Tr("校验通过，正在重启完成更新...", "Verified, restarting to apply update...");
                 await Task.Delay(250, token);
 
                 if (!App.Current.Updater.LaunchUpdaterAndExit(staged, relaunchSilent: false, out string? launchErr))
                 {
-                    SetPhase(DialogPhase.Error, launchErr ?? "未能启动更新安装程序。");
+                    SetPhase(DialogPhase.Error, launchErr ?? LocalizationService.Tr("未能启动更新安装程序。", "Failed to launch the update installer."));
                 }
             }
             catch (OperationCanceledException)
@@ -808,6 +809,7 @@ public static class UpdateDialog
             Tag = url,
             VerticalAlignment = VerticalAlignment.Center
         };
+        AutomationProperties.SetName(btn, label);
         SettingsUiKit.ApplyButtonStyle(btn, "RowActionButtonStyle");
         btn.Height = height;
         btn.Padding = new Thickness(10, 0, 10, 0);

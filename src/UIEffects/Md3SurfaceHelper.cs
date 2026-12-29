@@ -45,6 +45,10 @@ public static class Md3SurfaceHelper
         public bool IsMajorPanel;
         public bool IsHovered;
         public bool IsDisposed;
+        public Brush? IdleFillBrush;
+        public Brush? HoverFillBrush;
+        public Brush? IdleStrokeBrush;
+        public Brush? HoverStrokeBrush;
     }
 
     private static readonly ConditionalWeakTable<FrameworkElement, SurfaceState> s_surfaceStates = new();
@@ -204,14 +208,21 @@ public static class Md3SurfaceHelper
         FrameworkElement? clipTarget = null,
         Brush? strokeBrush = null,
         double strokeThickness = 0.0,
-        bool isMajorPanel = false)
+        bool isMajorPanel = false,
+        Brush? hoverFillBrush = null,
+        Brush? hoverStrokeBrush = null)
     {
-        double resolvedStrokeThickness = strokeBrush != null ? Math.Max(0.0, strokeThickness) : 0.0;
+        var resolvedIdleFill = fillBrush ?? ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
+        double resolvedStrokeThickness = (strokeBrush != null || hoverStrokeBrush != null) ? Math.Max(0.0, strokeThickness) : 0.0;
 
         if (s_surfaceStates.TryGetValue(host, out var existing))
         {
-            existing.SurfacePath.Fill = fillBrush ?? ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
-            existing.SurfacePath.Stroke = strokeBrush;
+            existing.IdleFillBrush = resolvedIdleFill;
+            existing.HoverFillBrush = hoverFillBrush;
+            existing.IdleStrokeBrush = strokeBrush;
+            existing.HoverStrokeBrush = hoverStrokeBrush;
+            existing.SurfacePath.Fill = (existing.IsHovered && hoverFillBrush != null) ? hoverFillBrush : resolvedIdleFill;
+            existing.SurfacePath.Stroke = (existing.IsHovered && hoverStrokeBrush != null) ? hoverStrokeBrush : strokeBrush;
             existing.SurfacePath.StrokeThickness = resolvedStrokeThickness;
             existing.StrokeThickness = resolvedStrokeThickness;
             existing.IsMajorPanel = isMajorPanel;
@@ -265,7 +276,7 @@ public static class Md3SurfaceHelper
         {
             IsHitTestVisible = false,
             Stretch = Stretch.None,
-            Fill = fillBrush ?? ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252)),
+            Fill = resolvedIdleFill,
             Stroke = strokeBrush,
             StrokeThickness = resolvedStrokeThickness,
             StrokeLineJoin = PenLineJoin.Round
@@ -305,7 +316,11 @@ public static class Md3SurfaceHelper
             Smoothing = 0.6,
             StrokeThickness = resolvedStrokeThickness,
             EnableHoverElevation = enableHoverElevation,
-            IsMajorPanel = isMajorPanel
+            IsMajorPanel = isMajorPanel,
+            IdleFillBrush = resolvedIdleFill,
+            HoverFillBrush = hoverFillBrush,
+            IdleStrokeBrush = strokeBrush,
+            HoverStrokeBrush = hoverStrokeBrush
         };
         s_surfaceStates.Add(host, state);
 
@@ -321,12 +336,16 @@ public static class Md3SurfaceHelper
         {
             if (!state.EnableHoverElevation || state.IsHovered) return;
             state.IsHovered = true;
+            if (state.HoverFillBrush != null) state.SurfacePath.Fill = state.HoverFillBrush;
+            if (state.HoverStrokeBrush != null) state.SurfacePath.Stroke = state.HoverStrokeBrush;
             ApplyShadowOpacities(host, state, hovered: true, animate: true);
         }
         void OnExited(object s, PointerRoutedEventArgs e)
         {
             if (!state.EnableHoverElevation || !state.IsHovered) return;
             state.IsHovered = false;
+            if (state.IdleFillBrush != null) state.SurfacePath.Fill = state.IdleFillBrush;
+            state.SurfacePath.Stroke = state.IdleStrokeBrush;
             ApplyShadowOpacities(host, state, hovered: false, animate: true);
         }
         void OnUnloaded(object s, RoutedEventArgs e)

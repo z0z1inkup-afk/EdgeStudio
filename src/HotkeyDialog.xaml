@@ -46,11 +46,11 @@
             VerticalScrollBarVisibility="Auto"
             HorizontalScrollBarVisibility="Disabled"
             Padding="0,0,18,0">
-        <StackPanel Spacing="12">
+        <StackPanel Spacing="12" Padding="0,0,2,8">
         <!-- Card 1: 窗口贴边与置顶 -->
         <Border
-            Background="{StaticResource SubtleSurfaceBrush}"
-            BorderBrush="{StaticResource HairlineBorderBrush}"
+            Background="{StaticResource ElevatedCardSurfaceBrush}"
+            BorderBrush="{StaticResource ContainerSubtleBorderBrush}"
             BorderThickness="1"
             CornerRadius="12"
             Padding="16,14">
@@ -69,8 +69,8 @@
                         <ColumnDefinition Width="56" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="手动呼出 / 收起窗口" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
-                    <TextBox x:Name="BoxSlide" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
-                    <Button x:Name="BtnClearSlide" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" Tag="Slide" Click="OnClearHotkeyClick" />
+                    <TextBox x:Name="BoxSlide" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" AutomationProperties.Name="手动呼出/收起窗口快捷键" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button x:Name="BtnClearSlide" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" AutomationProperties.Name="清除手动呼出快捷键" Tag="Slide" Click="OnClearHotkeyClick" />
                 </Grid>
 
                 <Grid ColumnSpacing="8">
@@ -80,8 +80,8 @@
                         <ColumnDefinition Width="56" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="绑定 / 解绑指向窗口" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
-                    <TextBox x:Name="BoxBind" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
-                    <Button x:Name="BtnClearBind" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" Tag="Bind" Click="OnClearHotkeyClick" />
+                    <TextBox x:Name="BoxBind" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" AutomationProperties.Name="绑定/解绑指向窗口快捷键" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button x:Name="BtnClearBind" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" AutomationProperties.Name="清除绑定窗口快捷键" Tag="Bind" Click="OnClearHotkeyClick" />
                 </Grid>
 
                 <Grid ColumnSpacing="8">
@@ -91,8 +91,8 @@
                         <ColumnDefinition Width="56" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="钉在最前端 / 取消置顶" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
-                    <TextBox x:Name="BoxPin" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
-                    <Button x:Name="BtnClearPin" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" Tag="Pin" Click="OnClearHotkeyClick" />
+                    <TextBox x:Name="BoxPin" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" AutomationProperties.Name="钉在最前端/取消置顶快捷键" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button x:Name="BtnClearPin" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" AutomationProperties.Name="清除置顶窗口快捷键" Tag="Pin" Click="OnClearHotkeyClick" />
                 </Grid>
 
                 <Grid ColumnSpacing="8">
@@ -102,8 +102,8 @@
                         <ColumnDefinition Width="56" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="暂停 / 恢复贴边隐藏" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
-                    <TextBox x:Name="BoxPause" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
-                    <Button x:Name="BtnClearPause" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" Tag="Pause" Click="OnClearHotkeyClick" />
+                    <TextBox x:Name="BoxPause" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" AutomationProperties.Name="暂停/恢复贴边隐藏快捷键" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button x:Name="BtnClearPause" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" AutomationProperties.Name="清除暂停引擎快捷键" Tag="Pause" Click="OnClearHotkeyClick" />
                 </Grid>
 
                 <Grid ColumnSpacing="8">
@@ -113,8 +113,8 @@
                         <ColumnDefinition Width="56" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="快捷选取槽位软件 (1~0)" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
-                    <TextBox x:Name="BoxSlotModifiers" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" PreviewKeyDown="OnSlotModifierPreviewKeyDown" PreviewKeyUp="OnSlotModifierPreviewKeyUp" GotFocus="OnSlotModifierGotFocus" LostFocus="OnSlotModifierLostFocus" />
-                    <Button x:Name="BtnClearSlotModifiers" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" Tag="SlotModifiers" Click="OnClearHotkeyClick" />
+                    <TextBox x:Name="BoxSlotModifiers" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" AutomationProperties.Name="快捷选取槽位修饰键" PreviewKeyDown="OnSlotModifierPreviewKeyDown" PreviewKeyUp="OnSlotModifierPreviewKeyUp" GotFocus="OnSlotModifierGotFocus" LostFocus="OnSlotModifierLostFocus" />
+                    <Button x:Name="BtnClearSlotModifiers" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" AutomationProperties.Name="清除槽位修饰键" Tag="SlotModifiers" Click="OnClearHotkeyClick" />
                 </Grid>
 
                 <Border Height="1" Background="{StaticResource SoftDividerBrush}" Margin="0,2" />
@@ -130,7 +130,7 @@
                             <TextBlock Text="全屏穿透唤出槽位 (1~0)" FontSize="13" Foreground="{StaticResource InkPrimaryBrush}" />
                             <TextBlock Text="在全屏视频或无边框全屏游戏中穿透唤出窗口，需选择 2 个修饰键" FontSize="11.5" TextWrapping="Wrap" Foreground="{StaticResource InkMutedBrush}" />
                         </StackPanel>
-                        <ToggleSwitch x:Name="TglFullscreenSlot" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnFullscreenSlotToggled" />
+                        <ToggleSwitch x:Name="TglFullscreenSlot" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="全屏穿透唤出槽位" Toggled="OnFullscreenSlotToggled" />
                     </Grid>
 
                     <Grid x:Name="PanelFullscreenSlotMods" ColumnSpacing="8">
@@ -145,15 +145,15 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <ToggleButton x:Name="BtnFsCtrl" Grid.Column="0" Content="Ctrl" Height="32" Padding="0" HorizontalAlignment="Stretch" CornerRadius="8" FontSize="12" Click="OnFullscreenModToggleClick" />
-                            <ToggleButton x:Name="BtnFsAlt" Grid.Column="1" Content="Alt" Height="32" Padding="0" HorizontalAlignment="Stretch" CornerRadius="8" FontSize="12" Click="OnFullscreenModToggleClick" />
-                            <ToggleButton x:Name="BtnFsShift" Grid.Column="2" Content="Shift" Height="32" Padding="0" HorizontalAlignment="Stretch" CornerRadius="8" FontSize="12" Click="OnFullscreenModToggleClick" />
-                            <ToggleButton x:Name="BtnFsWin" Grid.Column="3" Content="Win" Height="32" Padding="0" HorizontalAlignment="Stretch" CornerRadius="8" FontSize="12" Click="OnFullscreenModToggleClick" />
+                            <ToggleButton x:Name="BtnFsCtrl" Grid.Column="0" Content="Ctrl" Height="32" Padding="0" HorizontalAlignment="Stretch" CornerRadius="8" FontSize="12" AutomationProperties.Name="全屏槽位修饰键 Ctrl" Click="OnFullscreenModToggleClick" />
+                            <ToggleButton x:Name="BtnFsAlt" Grid.Column="1" Content="Alt" Height="32" Padding="0" HorizontalAlignment="Stretch" CornerRadius="8" FontSize="12" AutomationProperties.Name="全屏槽位修饰键 Alt" Click="OnFullscreenModToggleClick" />
+                            <ToggleButton x:Name="BtnFsShift" Grid.Column="2" Content="Shift" Height="32" Padding="0" HorizontalAlignment="Stretch" CornerRadius="8" FontSize="12" AutomationProperties.Name="全屏槽位修饰键 Shift" Click="OnFullscreenModToggleClick" />
+                            <ToggleButton x:Name="BtnFsWin" Grid.Column="3" Content="Win" Height="32" Padding="0" HorizontalAlignment="Stretch" CornerRadius="8" FontSize="12" AutomationProperties.Name="全屏槽位修饰键 Win" Click="OnFullscreenModToggleClick" />
                         </Grid>
                         <Border
                             Grid.Column="1"
-                            Background="{StaticResource CardSurfaceBrush}"
-                            BorderBrush="{StaticResource HairlineBorderBrush}"
+                            Background="{StaticResource SubtleSurfaceBrush}"
+                            BorderBrush="{StaticResource ContainerSubtleBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="8"
                             Height="32"
@@ -181,8 +181,8 @@
 
         <!-- Card 2: 面板与隐私控制 -->
         <Border
-            Background="{StaticResource SubtleSurfaceBrush}"
-            BorderBrush="{StaticResource HairlineBorderBrush}"
+            Background="{StaticResource ElevatedCardSurfaceBrush}"
+            BorderBrush="{StaticResource ContainerSubtleBorderBrush}"
             BorderThickness="1"
             CornerRadius="12"
             Padding="16,14">
@@ -201,8 +201,8 @@
                         <ColumnDefinition Width="56" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="唤出 / 隐藏 EdgeStudio" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
-                    <TextBox x:Name="BoxMainWindow" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
-                    <Button x:Name="BtnClearMainWindow" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" Tag="MainWindow" Click="OnClearHotkeyClick" />
+                    <TextBox x:Name="BoxMainWindow" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" AutomationProperties.Name="唤出/隐藏 EdgeStudio 快捷键" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button x:Name="BtnClearMainWindow" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" AutomationProperties.Name="清除主界面快捷键" Tag="MainWindow" Click="OnClearHotkeyClick" />
                 </Grid>
 
                 <Grid ColumnSpacing="8">
@@ -212,8 +212,8 @@
                         <ColumnDefinition Width="56" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="隐藏 / 恢复选中托盘图标" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
-                    <TextBox x:Name="BoxDeepHide" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
-                    <Button x:Name="BtnClearDeepHide" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" Tag="DeepHide" Click="OnClearHotkeyClick" />
+                    <TextBox x:Name="BoxDeepHide" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" AutomationProperties.Name="隐藏/恢复选中托盘图标快捷键" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button x:Name="BtnClearDeepHide" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" AutomationProperties.Name="清除托盘深隐快捷键" Tag="DeepHide" Click="OnClearHotkeyClick" />
                 </Grid>
 
                 <Grid ColumnSpacing="8">
@@ -223,8 +223,8 @@
                         <ColumnDefinition Width="56" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="呼出 / 收起二级托盘区" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource InkPrimaryBrush}" />
-                    <TextBox x:Name="BoxSecondaryTray" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
-                    <Button x:Name="BtnClearSecondaryTray" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" Tag="SecondaryTray" Click="OnClearHotkeyClick" />
+                    <TextBox x:Name="BoxSecondaryTray" Grid.Column="1" IsReadOnly="True" TextAlignment="Center" CornerRadius="8" FontSize="13" Language="zh-CN" AutomationProperties.Name="呼出/收起二级托盘区快捷键" PreviewKeyDown="OnCapturePreviewKeyDown" PreviewKeyUp="OnCapturePreviewKeyUp" GotFocus="OnCaptureGotFocus" LostFocus="OnCaptureLostFocus" />
+                    <Button x:Name="BtnClearSecondaryTray" Grid.Column="2" Content="清除" Style="{StaticResource SubtleGhostButtonStyle}" Height="32" Padding="0" CornerRadius="8" FontSize="12" HorizontalAlignment="Stretch" AutomationProperties.Name="清除二级托盘快捷键" Tag="SecondaryTray" Click="OnClearHotkeyClick" />
                 </Grid>
             </StackPanel>
         </Border>

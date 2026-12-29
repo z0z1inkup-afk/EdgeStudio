@@ -47,7 +47,16 @@ internal static class NativeMethods
     public const int WS_MAXIMIZEBOX = 0x00010000;
     public const int WS_MAXIMIZE = 0x01000000;
     public const int WS_DISABLED = 0x08000000;
+    public const int WS_VISIBLE = 0x10000000;
+    public const int WS_MINIMIZE = 0x20000000;
     public const uint WS_POPUP = 0x80000000;
+
+    /// <summary>
+    /// 仅保留决定窗口可缩放形态的结构样式位，剔除 WS_VISIBLE / WS_MINIMIZE / WS_MAXIMIZE / WS_DISABLED 等瞬态显示位，
+    /// 防止窗口在 SW_HIDE 与可见态切换时误判为形态改变。
+    /// </summary>
+    public static int NormalizeWindowFormStyle(int style) =>
+        style & ~(WS_VISIBLE | WS_MINIMIZE | WS_MAXIMIZE | WS_DISABLED);
     public const int WS_EX_TOPMOST = 0x00000008;
     public const int WS_EX_TRANSPARENT = 0x00000020;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
@@ -55,6 +64,8 @@ internal static class NativeMethods
     public const int WS_EX_NOACTIVATE = 0x08000000;
 
     public const int WH_MOUSE_LL = 14;
+    public const int SM_CXICON = 11;
+    public const int SM_CXSMICON = 49;
     public const int SM_CXDOUBLECLK = 36;
     public const int SM_CYDOUBLECLK = 37;
     public const uint LVM_GETSELECTEDCOUNT = 0x1032;
@@ -710,6 +721,9 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool UpdateLayeredWindow(
@@ -1439,7 +1453,9 @@ internal static class NativeMethods
         if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
             return new WindowResizabilityProbe(false, false, false, 0, 0, 0, 0, 0, null, "invalid");
 
-        int style = GetWindowLong(hwnd, GWL_STYLE);
+        int rawStyle = GetWindowLong(hwnd, GWL_STYLE);
+        int style = NormalizeWindowFormStyle(rawStyle);
+        int normCachedStyle = NormalizeWindowFormStyle(cachedStyle);
         bool hasThickFrame = (style & WS_THICKFRAME) != 0;
         bool hasMaxBox = (style & WS_MAXIMIZEBOX) != 0;
 
@@ -1472,6 +1488,13 @@ internal static class NativeMethods
         }
         catch
         {
+        }
+
+        // 具备 WS_THICKFRAME 且有 WS_MAXIMIZEBOX 且未被 MINMAXINFO 锁死的主窗口直接视为可缩放，
+        // 避免 CEF/Electron/自绘无边框窗口（如网易云音乐 OrpheusBrowserHost）对 WM_NCHITTEST 返回 HTCLIENT 时被误判为固定弹窗。
+        if (hasMaxBox)
+        {
+            return new WindowResizabilityProbe(true, hasThickFrame, true, style, minW, minH, maxW, maxH, null, "thickframe-maxbox");
         }
 
         bool isVisible = IsWindowVisible(hwnd);
@@ -1517,17 +1540,12 @@ internal static class NativeMethods
             }
         }
 
-        if (!isVisible && cachedVisibleResizable.HasValue && cachedStyle == style)
+        if (!isVisible && cachedVisibleResizable.HasValue && normCachedStyle == style)
         {
             return new WindowResizabilityProbe(cachedVisibleResizable.Value, hasThickFrame, hasMaxBox, style, minW, minH, maxW, maxH, null, "cached-visible");
         }
 
-        if (!hasMaxBox)
-        {
-            return new WindowResizabilityProbe(false, hasThickFrame, false, style, minW, minH, maxW, maxH, null, "no-maxbox");
-        }
-
-        return new WindowResizabilityProbe(true, hasThickFrame, hasMaxBox, style, minW, minH, maxW, maxH, null, "thickframe-maxbox");
+        return new WindowResizabilityProbe(false, hasThickFrame, false, style, minW, minH, maxW, maxH, null, "no-maxbox");
     }
 
     [DllImport("kernel32.dll")]

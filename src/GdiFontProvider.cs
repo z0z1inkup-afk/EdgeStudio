@@ -268,13 +268,9 @@ internal static class GdiFontProvider
 
         try
         {
-            int renderHint = dpiScale <= 1.25f
-                ? TextRenderingHintAntiAliasGridFit
-                : TextRenderingHintAntiAlias;
-
             BookmarkGdiPlus.GdipSetPixelOffsetMode(g, PixelOffsetModeDefault);
-            BookmarkGdiPlus.GdipSetTextRenderingHint(g, renderHint);
-            BookmarkGdiPlus.GdipSetTextContrast(g, 0);
+            BookmarkGdiPlus.GdipSetTextRenderingHint(g, TextRenderingHintAntiAlias);
+            BookmarkGdiPlus.GdipSetTextContrast(g, 4);
 
             var rect = typographic
                 ? new BookmarkGdiPlus.RectF

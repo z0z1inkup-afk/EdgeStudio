@@ -47,6 +47,8 @@ internal sealed class BookmarkRenderContext
     public int DragSourceSlotIndex { get; set; } = -1;
     public int DragInsertSlotIndex { get; set; } = -1;
     public bool IsDraggingPosition { get; set; }
+    public bool ShowQuickButton { get; set; }
+    public bool IsQuickButtonHovered { get; set; }
 }
 
 internal interface IBookmarkRenderer
@@ -228,7 +230,8 @@ internal static class BookmarkGdiPlus
         BookmarkSlotState state,
         bool isPinnedCompare = false,
         string? unreadSummary = null,
-        bool isMediaPlaying = false)
+        bool isMediaPlaying = false,
+        bool isHoverTrigger = false)
     {
         string pinTag = isPinnedCompare ? LocalizationService.Tr("[钉住] ", "[Pinned] ") : "";
         string playTag = isMediaPlaying ? "♪ " : "";
@@ -236,8 +239,12 @@ internal static class BookmarkGdiPlus
         string stateText = state switch
         {
             BookmarkSlotState.Visible => LocalizationService.Tr($"{baseName}（已展开）", $"{baseName} (Expanded)"),
-            BookmarkSlotState.Minimized => LocalizationService.Tr($"{baseName}（已最小化 · 点击恢复）", $"{baseName} (Minimized · Click to restore)"),
-            BookmarkSlotState.TrayResident => LocalizationService.Tr($"{baseName}（后台驻留 · 点击唤回）", $"{baseName} (In Tray · Click to open)"),
+            BookmarkSlotState.Minimized => isHoverTrigger
+                ? LocalizationService.Tr($"{baseName}（已最小化 · 悬停恢复）", $"{baseName} (Minimized · Hover to restore)")
+                : LocalizationService.Tr($"{baseName}（已最小化 · 点击恢复）", $"{baseName} (Minimized · Click to restore)"),
+            BookmarkSlotState.TrayResident => isHoverTrigger
+                ? LocalizationService.Tr($"{baseName}（后台驻留 · 悬停唤回）", $"{baseName} (In Tray · Hover to open)")
+                : LocalizationService.Tr($"{baseName}（后台驻留 · 点击唤回）", $"{baseName} (In Tray · Click to open)"),
             _ => baseName
         };
         return !string.IsNullOrWhiteSpace(unreadSummary)
@@ -1089,6 +1096,11 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
     public const int SlotExtentDip = 36;
     public const int SlotDividerDip = 2;
     public const int DockPaddingDip = 4;
+    public const int QuickButtonExtentDip = 20;
+    public const int QuickButtonDividerDip = 2;
+
+    public static int ResolveSlotStartOffsetDip(bool showQuickButton) =>
+        DockPaddingDip + (showQuickButton ? QuickButtonExtentDip + QuickButtonDividerDip : 0);
 
     public static (int ThicknessDip, int SlotExtentDip) ResolveSlotMetrics(BookmarkStyleSettings style, DockEdge edge)
     {
@@ -1109,7 +1121,8 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
     {
         int count = Math.Max(1, ctx.Slots.Count);
         var (thick, slotExt) = ResolveSlotMetrics(ctx.Style, ctx.DockEdge);
-        int length = DockPaddingDip * 2 + count * slotExt + Math.Max(0, count - 1) * SlotDividerDip;
+        int extraQuick = ctx.ShowQuickButton ? QuickButtonExtentDip + QuickButtonDividerDip : 0;
+        int length = DockPaddingDip * 2 + extraQuick + count * slotExt + Math.Max(0, count - 1) * SlotDividerDip;
         return ctx.DockEdge is DockEdge.Top or DockEdge.Bottom
             ? (length, thick)
             : (thick, length);
@@ -1152,11 +1165,66 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
         float slotExtPx = slotExtDip * sc;
         float divPx = SlotDividerDip * sc;
         float padPx = DockPaddingDip * sc;
+        float slotStartPx = ResolveSlotStartOffsetDip(ctx.ShowQuickButton) * sc;
+
+        if (ctx.ShowQuickButton)
+        {
+            float qx = horizontal ? padPx : 2f * sc;
+            float qy = horizontal ? 2f * sc : padPx;
+            float qw = horizontal ? QuickButtonExtentDip * sc : widthPx - 4f * sc;
+            float qh = horizontal ? heightPx - 4f * sc : QuickButtonExtentDip * sc;
+
+            if (ctx.IsQuickButtonHovered)
+            {
+                IntPtr qHi = BookmarkGdiPlus.CreateDockedRoundedPath(qx + 1 * sc, qy + 1 * sc, qw - 2 * sc, qh - 2 * sc, 6 * sc, 6 * sc, 6 * sc, 6 * sc);
+                if (qHi != IntPtr.Zero)
+                {
+                    if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(56, themeBarR, themeBarG, themeBarB), out IntPtr qb) == 0 && qb != IntPtr.Zero)
+                    {
+                        BookmarkGdiPlus.GdipFillPath(g, qb, qHi);
+                        BookmarkGdiPlus.GdipDeleteBrush(qb);
+                    }
+                    BookmarkGdiPlus.GdipDeletePath(qHi);
+                }
+            }
+            else
+            {
+                // 静默态微弱底托暗示快调区域可交互
+                uint idleTrayBg = ctx.IsDarkTheme
+                    ? BookmarkGdiPlus.ToArgb(26, 255, 255, 255)
+                    : BookmarkGdiPlus.ToArgb(18, 15, 23, 42);
+                IntPtr qIdle = BookmarkGdiPlus.CreateDockedRoundedPath(qx + 2 * sc, qy + 2 * sc, qw - 4 * sc, qh - 4 * sc, 5 * sc, 5 * sc, 5 * sc, 5 * sc);
+                if (qIdle != IntPtr.Zero)
+                {
+                    if (BookmarkGdiPlus.GdipCreateSolidFill(idleTrayBg, out IntPtr qib) == 0 && qib != IntPtr.Zero)
+                    {
+                        BookmarkGdiPlus.GdipFillPath(g, qib, qIdle);
+                        BookmarkGdiPlus.GdipDeleteBrush(qib);
+                    }
+                    BookmarkGdiPlus.GdipDeletePath(qIdle);
+                }
+            }
+
+            DrawQuickSliderIcon(g, qx, qy, qw, qh, sc, ctx.IsQuickButtonHovered, ctx.IsDarkTheme, themeBarR, themeBarG, themeBarB, horizontal);
+
+            // 顶帽与应用槽位之间的分隔线
+            byte qDivA = ctx.IsDarkTheme ? (byte)42 : (byte)34;
+            byte qDivC = ctx.IsDarkTheme ? (byte)255 : (byte)0;
+            if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(qDivA, qDivC, qDivC, qDivC), out IntPtr qDivBrush) == 0 && qDivBrush != IntPtr.Zero)
+            {
+                float qDivPos = padPx + QuickButtonExtentDip * sc;
+                if (horizontal)
+                    BookmarkGdiPlus.GdipFillRectangle(g, qDivBrush, qDivPos, 7 * sc, divPx, heightPx - 14 * sc);
+                else
+                    BookmarkGdiPlus.GdipFillRectangle(g, qDivBrush, 7 * sc, qDivPos, widthPx - 14 * sc, divPx);
+                BookmarkGdiPlus.GdipDeleteBrush(qDivBrush);
+            }
+        }
 
         for (int i = 0; i < ctx.Slots.Count; i++)
         {
             var slot = ctx.Slots[i];
-            float offset = padPx + i * (slotExtPx + divPx);
+            float offset = slotStartPx + i * (slotExtPx + divPx);
             float sx = horizontal ? offset : 2f * sc;
             float sy = horizontal ? 2f * sc : offset;
             float sw = horizontal ? slotExtPx : widthPx - 4f * sc;
@@ -1294,7 +1362,7 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
         // 拖拽重排插槽线
         if (ctx.DragInsertSlotIndex >= 0 && ctx.DragInsertSlotIndex <= ctx.Slots.Count)
         {
-            float linePos = padPx + ctx.DragInsertSlotIndex * (slotExtPx + divPx) - divPx * 0.5f;
+            float linePos = slotStartPx + ctx.DragInsertSlotIndex * (slotExtPx + divPx) - divPx * 0.5f;
             if (BookmarkGdiPlus.GdipCreatePen1(BookmarkGdiPlus.ToArgb(245, themeBarR, themeBarG, themeBarB), 2.5f * sc, 2, out IntPtr dragPen) == 0 && dragPen != IntPtr.Zero)
             {
                 if (horizontal)
@@ -1317,9 +1385,21 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
         bool isPinnedCompare,
         BookmarkSlotState slotState = BookmarkSlotState.Hidden,
         string? unreadSummary = null,
-        bool isMediaPlaying = false)
+        bool isMediaPlaying = false,
+        bool isHoverTrigger = false)
     {
-        _ = accentRgb;
+        string label = BookmarkGdiPlus.FormatSlotTooltip(title, slotState, isPinnedCompare, unreadSummary, isMediaPlaying, isHoverTrigger);
+        RenderPlainBubble(g, widthPx, heightPx, scale, label, isDark);
+    }
+
+    public static void RenderPlainBubble(
+        IntPtr g,
+        int widthPx,
+        int heightPx,
+        double scale,
+        string label,
+        bool isDark)
+    {
         float sc = (float)scale;
         byte bgR = isDark ? (byte)24 : (byte)249;
         byte bgG = isDark ? (byte)28 : (byte)250;
@@ -1343,11 +1423,127 @@ internal sealed class MiniDockRenderer : IBookmarkRenderer
         }
         if (inner != IntPtr.Zero) BookmarkGdiPlus.GdipDeletePath(inner);
 
-        string label = BookmarkGdiPlus.FormatSlotTooltip(title, slotState, isPinnedCompare, unreadSummary, isMediaPlaying);
         BookmarkGdiPlus.DrawSingleLineText(
             g, label,
             8f * sc, 0f, Math.Max(8f, widthPx - 16f * sc), heightPx,
             12f * sc, BookmarkGdiPlus.ToArgb(255, txtR, txtG, txtB), centerAlign: true, dpiScale: sc);
+    }
+
+    private static void DrawQuickSliderIcon(
+        IntPtr g,
+        float qx, float qy, float qw, float qh,
+        float sc,
+        bool isHovered,
+        bool isDark,
+        byte themeBarR, byte themeBarG, byte themeBarB,
+        bool horizontalEdge = false)
+    {
+        byte icA = isHovered ? (byte)245 : (byte)195;
+        byte icR = isHovered ? themeBarR : (isDark ? (byte)228 : (byte)64);
+        byte icG = isHovered ? themeBarG : (isDark ? (byte)234 : (byte)72);
+        byte icB = isHovered ? themeBarB : (isDark ? (byte)242 : (byte)86);
+        uint icArgb = BookmarkGdiPlus.ToArgb(icA, icR, icG, icB);
+        float cx = qx + qw * 0.5f;
+        float cy = qy + qh * 0.5f;
+        float halfW = 5.5f * sc;
+        float dyLine = 2.6f * sc;
+        float knobR = 1.7f * sc;
+        float penW = Math.Max(1.2f, 1.3f * sc);
+
+        // 微弱三点抓手暗示（自适应水平/垂直贴边朝向，避免方向错位）
+        byte gripA = isHovered ? (byte)175 : (byte)120;
+        uint gripArgb = BookmarkGdiPlus.ToArgb(gripA, icR, icG, icB);
+        float dotD = Math.Max(1.8f, 1.9f * sc);
+        float dotGap = 3.6f * sc;
+        if (BookmarkGdiPlus.GdipCreateSolidFill(gripArgb, out IntPtr gripFill) == 0 && gripFill != IntPtr.Zero)
+        {
+            if (horizontalEdge)
+            {
+                float gx = qx + 4.2f * sc - dotD * 0.5f;
+                for (int d = -1; d <= 1; d++)
+                    BookmarkGdiPlus.GdipFillEllipse(g, gripFill, gx, cy + d * dotGap - dotD * 0.5f, dotD, dotD);
+                cx += 2.2f * sc;
+            }
+            else
+            {
+                float gy = qy + 3.6f * sc - dotD * 0.5f;
+                for (int d = -1; d <= 1; d++)
+                    BookmarkGdiPlus.GdipFillEllipse(g, gripFill, cx + d * dotGap - dotD * 0.5f, gy, dotD, dotD);
+                cy += 2.0f * sc;
+            }
+            BookmarkGdiPlus.GdipDeleteBrush(gripFill);
+        }
+
+        if (BookmarkGdiPlus.GdipCreatePen1(icArgb, penW, 2, out IntPtr sPen) == 0 && sPen != IntPtr.Zero)
+        {
+            BookmarkGdiPlus.GdipDrawLine(g, sPen, cx - halfW, cy - dyLine, cx + halfW, cy - dyLine);
+            BookmarkGdiPlus.GdipDrawLine(g, sPen, cx - halfW, cy + dyLine, cx + halfW, cy + dyLine);
+            BookmarkGdiPlus.GdipDeletePen(sPen);
+        }
+        if (BookmarkGdiPlus.GdipCreateSolidFill(icArgb, out IntPtr sFill) == 0 && sFill != IntPtr.Zero)
+        {
+            float k1x = cx - 2.2f * sc;
+            float k2x = cx + 2.2f * sc;
+            BookmarkGdiPlus.GdipFillEllipse(g, sFill, k1x - knobR, (cy - dyLine) - knobR, knobR * 2f, knobR * 2f);
+            BookmarkGdiPlus.GdipFillEllipse(g, sFill, k2x - knobR, (cy + dyLine) - knobR, knobR * 2f, knobR * 2f);
+            BookmarkGdiPlus.GdipDeleteBrush(sFill);
+        }
+    }
+
+    /// <summary>
+    /// 独立书签模式下紧贴该侧最顶部书签上方的微缩快调胶囊按钮。
+    /// </summary>
+    public static void RenderStandaloneQuickButton(
+        IntPtr g,
+        int widthPx,
+        int heightPx,
+        DockEdge edge,
+        double scale,
+        BookmarkStyleSettings style,
+        bool isDark,
+        (byte R, byte G, byte B) themeAccent,
+        int opacityPercent,
+        bool isHovered)
+    {
+        float sc = (float)scale;
+        var (bgR, bgG, bgB, bgA, _, _, _, themeBarR, themeBarG, themeBarB) =
+            BookmarkGdiPlus.ResolveSurfacePalette(style, null, isDark, themeAccent, opacityPercent);
+
+        float rad = 10f * sc;
+        float rTL = edge is DockEdge.Left or DockEdge.Top ? 0f : rad;
+        float rTR = edge is DockEdge.Right or DockEdge.Top ? 0f : rad;
+        float rBR = edge is DockEdge.Right or DockEdge.Bottom ? 0f : rad;
+        float rBL = edge is DockEdge.Left or DockEdge.Bottom ? 0f : rad;
+
+        IntPtr outer = BookmarkGdiPlus.CreateDockedRoundedPath(0.6f, 0.6f, widthPx - 1.2f, heightPx - 1.2f, rTL, rTR, rBR, rBL);
+        IntPtr inner = BookmarkGdiPlus.CreateDockedRoundedPath(1.6f, 1.6f, widthPx - 3.2f, heightPx - 3.2f, Math.Max(0, rTL - 1f), Math.Max(0, rTR - 1f), Math.Max(0, rBR - 1f), Math.Max(0, rBL - 1f));
+        if (outer != IntPtr.Zero)
+        {
+            if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(bgA, bgR, bgG, bgB), out IntPtr bgBrush) == 0 && bgBrush != IntPtr.Zero)
+            {
+                BookmarkGdiPlus.GdipFillPath(g, bgBrush, outer);
+                BookmarkGdiPlus.GdipDeleteBrush(bgBrush);
+            }
+            BookmarkGdiPlus.DrawDualStrokePath(g, outer, inner, Math.Max(1f, sc), isHovered ? 1.22f : 1f);
+            BookmarkGdiPlus.GdipDeletePath(outer);
+        }
+        if (inner != IntPtr.Zero) BookmarkGdiPlus.GdipDeletePath(inner);
+
+        if (isHovered)
+        {
+            IntPtr hi = BookmarkGdiPlus.CreateDockedRoundedPath(2.5f * sc, 2.5f * sc, widthPx - 5f * sc, heightPx - 5f * sc, 6f * sc, 6f * sc, 6f * sc, 6f * sc);
+            if (hi != IntPtr.Zero)
+            {
+                if (BookmarkGdiPlus.GdipCreateSolidFill(BookmarkGdiPlus.ToArgb(56, themeBarR, themeBarG, themeBarB), out IntPtr hb) == 0 && hb != IntPtr.Zero)
+                {
+                    BookmarkGdiPlus.GdipFillPath(g, hb, hi);
+                    BookmarkGdiPlus.GdipDeleteBrush(hb);
+                }
+                BookmarkGdiPlus.GdipDeletePath(hi);
+            }
+        }
+
+        DrawQuickSliderIcon(g, 0, 0, widthPx, heightPx, sc, isHovered, isDark, themeBarR, themeBarG, themeBarB, edge is DockEdge.Top or DockEdge.Bottom);
     }
 }
 

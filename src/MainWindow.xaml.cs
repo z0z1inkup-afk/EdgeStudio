@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
@@ -51,15 +52,21 @@ public sealed class WorkspaceAppRowViewModel : INotifyPropertyChanged
     private bool _hasRule;
     private Brush _deleteIconForeground = null!;
     private string _deleteTooltip = "";
-    private double _deleteGhostOpacity = 0.42;
+    private double _deleteGhostOpacity = 0.68;
     private double _pinGhostOpacity = 0.42;
     private double _hideGhostOpacity = 0.42;
+    private ImageSource? _appIconSource;
+    private Visibility _appIconVisibility = Visibility.Collapsed;
+    private Visibility _fallbackMonogramVisibility = Visibility.Visible;
+    private string _fallbackMonogram = "";
+    private bool _isRowHovered;
 
     public required string RowKey { get; init; }
     public string ProcessName { get; set; } = "";
     public BindTargetRule? Rule { get; set; }
     public DesktopWindowCandidate? PrimaryWindow { get; set; }
 
+    internal string AppIconKey { get; set; } = "";
     internal IntPtr LastWindowHwnd { get; set; }
     internal string LastWindowTitle { get; set; } = "";
     internal int LastWindowWidth { get; set; }
@@ -100,6 +107,49 @@ public sealed class WorkspaceAppRowViewModel : INotifyPropertyChanged
     public double DeleteGhostOpacity { get => _deleteGhostOpacity; set => SetField(ref _deleteGhostOpacity, value); }
     public double PinGhostOpacity { get => _pinGhostOpacity; set => SetField(ref _pinGhostOpacity, value); }
     public double HideGhostOpacity { get => _hideGhostOpacity; set => SetField(ref _hideGhostOpacity, value); }
+    public ImageSource? AppIconSource { get => _appIconSource; set => SetField(ref _appIconSource, value); }
+    public Visibility AppIconVisibility { get => _appIconVisibility; set => SetField(ref _appIconVisibility, value); }
+    public Visibility FallbackMonogramVisibility { get => _fallbackMonogramVisibility; set => SetField(ref _fallbackMonogramVisibility, value); }
+    public string FallbackMonogram { get => _fallbackMonogram; set => SetField(ref _fallbackMonogram, value); }
+
+    public bool IsRowHovered
+    {
+        get => _isRowHovered;
+        set
+        {
+            if (_isRowHovered == value) return;
+            _isRowHovered = value;
+            RefreshDeleteIconVisual();
+        }
+    }
+
+    public void SetAppIcon(ImageSource? source)
+    {
+        AppIconSource = source;
+        AppIconVisibility = source != null ? Visibility.Visible : Visibility.Collapsed;
+        FallbackMonogramVisibility = source != null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    public void RefreshDeleteIconVisual()
+    {
+        if (!_hasRule)
+        {
+            DeleteIconForeground = ThemeManager.GetBrush("InkSubtleBrush", Color.FromArgb(255, 161, 161, 170));
+            DeleteGhostOpacity = 0.36;
+            return;
+        }
+
+        if (_isRowHovered)
+        {
+            DeleteIconForeground = ThemeManager.GetBrush("DangerTextBrush", Color.FromArgb(255, 220, 38, 38));
+            DeleteGhostOpacity = 0.94;
+        }
+        else
+        {
+            DeleteIconForeground = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122));
+            DeleteGhostOpacity = 0.68;
+        }
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -140,7 +190,11 @@ public sealed partial class MainWindow : Window
     private bool _pendingForceRefresh;
     private bool _pendingForceRefreshGlobals;
     private int _themeEpoch;
+    private bool _lastHighContrast = ThemeManager.IsHighContrast();
     private List<DesktopWindowCandidate>? _lastCandidates;
+    private readonly Dictionary<string, ImageSource> _appIconImageCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _appIconMissUntilTick = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _inFlightIconKeys = new(StringComparer.OrdinalIgnoreCase);
 
     private bool ShouldRunAutoRefresh =>
         !_allowRealClose &&
@@ -152,7 +206,7 @@ public sealed partial class MainWindow : Window
 
     private static SolidColorBrush s_textInkBrush => ThemeManager.GetBrush("InkPrimaryBrush", Color.FromArgb(255, 9, 9, 11));
     private static readonly SolidColorBrush s_dotActiveBrush = new(Color.FromArgb(255, 16, 185, 129));
-    private static readonly SolidColorBrush s_dotInactiveBrush = new(Color.FromArgb(255, 203, 213, 225));
+    private static readonly SolidColorBrush s_dotInactiveBrush = new(Color.FromArgb(255, 148, 163, 184));
     private static readonly StringComparer s_zhAlphaComparer =
         StringComparer.Create(CultureInfo.GetCultureInfo("zh-CN"), CompareOptions.IgnoreCase);
 
@@ -173,27 +227,28 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         ApplyCurrentTheme();
+        SyncTitleBarRightPadding();
 
-        // Attach MD3 Squircle & Dual-Layer Elevation Shadows (Win10 compatible, subtle 1px border + major panel elevation)
+        // Attach MD3 Squircle & Dual-Layer Elevation Shadows (Surface Elevation hierarchy + <=0.06 subtle container border)
         Md3SurfaceHelper.AttachToGrid(
             BrandHeroCard,
             cornerRadius: 20,
-            fillBrush: ThemeManager.GetBrush("GlassCardBrush", Color.FromArgb(240, 249, 250, 252)),
-            strokeBrush: ThemeManager.GetBrush("PanelBorderBrush", Color.FromArgb(255, 201, 211, 223)),
+            fillBrush: ThemeManager.GetBrush("GlassCardBrush", Color.FromArgb(240, 244, 247, 251)),
+            strokeBrush: ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
             strokeThickness: 1.0,
             isMajorPanel: false);
         Md3SurfaceHelper.AttachToGrid(
             LeftControlCard,
             cornerRadius: 20,
-            fillBrush: ThemeManager.GetBrush("GlassCardBrush", Color.FromArgb(240, 249, 250, 252)),
-            strokeBrush: ThemeManager.GetBrush("PanelBorderBrush", Color.FromArgb(255, 201, 211, 223)),
+            fillBrush: ThemeManager.GetBrush("GlassCardBrush", Color.FromArgb(240, 244, 247, 251)),
+            strokeBrush: ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
             strokeThickness: 1.0,
             isMajorPanel: true);
         Md3SurfaceHelper.AttachToGrid(
             WorkspaceCard,
             cornerRadius: 20,
-            fillBrush: ThemeManager.GetBrush("WorkspaceCardBrush", Color.FromArgb(255, 249, 250, 252)),
-            strokeBrush: ThemeManager.GetBrush("PanelBorderBrush", Color.FromArgb(255, 201, 211, 223)),
+            fillBrush: ThemeManager.GetBrush("WorkspaceCardBrush", Color.FromArgb(255, 244, 247, 251)),
+            strokeBrush: ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
             strokeThickness: 1.0,
             isMajorPanel: true);
 
@@ -293,6 +348,37 @@ public sealed partial class MainWindow : Window
         _themeEpoch++;
         var p = overrideSettings ?? App.Current.Config.Personalization;
         ThemeManager.ApplyToWindow(this, _hwnd, _appWindow, p, customizeTitleBar: true);
+        SyncBrandHeroThemeVisual(ThemeManager.ResolveIsDark(p));
+        SyncTitleBarRightPadding();
+    }
+
+    private void SyncTitleBarRightPadding()
+    {
+        if (TitleBarHostGrid == null) return;
+        double rightDip = 138.0;
+        try
+        {
+            if (AppWindowTitleBar.IsCustomizationSupported() && _appWindow.TitleBar.RightInset > 0)
+            {
+                uint dpi = NativeMethods.GetDpiForWindow(_hwnd);
+                double scale = dpi > 0 ? dpi / 96.0 : 1.0;
+                rightDip = Math.Clamp(Math.Ceiling(_appWindow.TitleBar.RightInset / scale) + 6.0, 128.0, 184.0);
+            }
+        }
+        catch
+        {
+            // Keep safe 138 DIP fallback on older Win10 builds
+        }
+        TitleBarHostGrid.Padding = new Thickness(36, 0, rightDip, 0);
+    }
+
+    private void SyncBrandHeroThemeVisual(bool isDark)
+    {
+        if (BrandHero3dImage == null || BrandHeroDarkVector == null)
+            return;
+
+        BrandHero3dImage.Visibility = isDark ? Visibility.Collapsed : Visibility.Visible;
+        BrandHeroDarkVector.Visibility = isDark ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ApplyWindowTaskbarIcon()
@@ -310,8 +396,37 @@ public sealed partial class MainWindow : Window
         }
         catch { }
 
-        _hIconBig = NativeMethods.LoadImageW(IntPtr.Zero, icoPath, NativeMethods.IMAGE_ICON, 48, 48, NativeMethods.LR_LOADFROMFILE);
-        _hIconSmall = NativeMethods.LoadImageW(IntPtr.Zero, icoPath, NativeMethods.IMAGE_ICON, 16, 16, NativeMethods.LR_LOADFROMFILE);
+        uint dpi = NativeMethods.GetDpiForWindow(_hwnd);
+        if (dpi == 0) dpi = 96;
+
+        int bigSize;
+        int smallSize;
+        try
+        {
+            bigSize = NativeMethods.GetSystemMetricsForDpi(NativeMethods.SM_CXICON, dpi);
+            smallSize = NativeMethods.GetSystemMetricsForDpi(NativeMethods.SM_CXSMICON, dpi);
+        }
+        catch
+        {
+            bigSize = 0;
+            smallSize = 0;
+        }
+        if (bigSize <= 0) bigSize = (int)Math.Round(32 * dpi / 96.0);
+        if (smallSize <= 0) smallSize = (int)Math.Round(16 * dpi / 96.0);
+
+        if (_hIconBig != IntPtr.Zero)
+        {
+            NativeMethods.DestroyIcon(_hIconBig);
+            _hIconBig = IntPtr.Zero;
+        }
+        if (_hIconSmall != IntPtr.Zero)
+        {
+            NativeMethods.DestroyIcon(_hIconSmall);
+            _hIconSmall = IntPtr.Zero;
+        }
+
+        _hIconBig = NativeMethods.LoadImageW(IntPtr.Zero, icoPath, NativeMethods.IMAGE_ICON, bigSize, bigSize, NativeMethods.LR_LOADFROMFILE);
+        _hIconSmall = NativeMethods.LoadImageW(IntPtr.Zero, icoPath, NativeMethods.IMAGE_ICON, smallSize, smallSize, NativeMethods.LR_LOADFROMFILE);
         if (_hIconBig != IntPtr.Zero)
         {
             NativeMethods.SendMessageW(_hwnd, NativeMethods.WM_SETICON, new IntPtr(1), _hIconBig); // ICON_BIG
@@ -361,15 +476,24 @@ public sealed partial class MainWindow : Window
         }
         if (msg is NativeMethods.WM_SETTINGCHANGE or NativeMethods.WM_DWMCOLORIZATIONCOLORCHANGED)
         {
+            bool hc = ThemeManager.IsHighContrast();
+            bool hcChanged = hc != _lastHighContrast;
+            if (hcChanged)
+                _lastHighContrast = hc;
+
             var p = App.Current.Config.Personalization;
-            if (p.ThemeMode == AppThemeMode.System || p.UseSystemAccent)
+            if (hcChanged || p.ThemeMode == AppThemeMode.System || p.UseSystemAccent)
             {
                 DispatcherQueue.TryEnqueue(() => App.Current.ApplyThemeSettings(App.Current.Config.Personalization));
             }
         }
         else if (msg is NativeMethods.WM_SIZE or NativeMethods.WM_SHOWWINDOW)
         {
-            DispatcherQueue.TryEnqueue(() => UpdateAutoRefreshTimerState(triggerImmediateRefresh: true));
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                SyncTitleBarRightPadding();
+                UpdateAutoRefreshTimerState(triggerImmediateRefresh: true);
+            });
         }
         return NativeMethods.CallWindowProc(_prevWndProc, hWnd, msg, wParam, lParam);
     }
@@ -377,7 +501,6 @@ public sealed partial class MainWindow : Window
     public void ShowAndActivate()
     {
         LoadBrandHeroIllustration();
-        RefreshAllViews();
         LocalizationService.ApplyToVisualTree(RootCanvasGrid);
         if (!_appWindow.IsVisible)
         {
@@ -390,6 +513,12 @@ public sealed partial class MainWindow : Window
         Activate();
         NativeMethods.SetForegroundWindow(_hwnd);
         UpdateAutoRefreshTimerState(triggerImmediateRefresh: false);
+        _ = RefreshWorkspaceListAsync(force: true, refreshGlobalSwitches: true);
+        _ = Task.Delay(2500).ContinueWith(_ =>
+        {
+            if (!_allowRealClose && !App.Current.IsExiting)
+                SystemTrayManager.TriggerBackgroundIconCacheWarmup(minIntervalMs: 8000);
+        });
         _ = TryPresentFirstRunGuideAsync();
     }
 
@@ -736,13 +865,31 @@ public sealed partial class MainWindow : Window
             Md3SurfaceHelper.AttachToGrid(
                 rowGrid,
                 cornerRadius: 16,
-                fillBrush: ThemeManager.GetBrush("HoverSurfaceBrush", Color.FromArgb(255, 240, 243, 247)),
+                fillBrush: ThemeManager.GetBrush("ElevatedCardSurfaceBrush", Color.FromArgb(255, 255, 255, 255)),
                 enableHoverElevation: true,
                 enableSpring: true,
                 hoverLiftY: -2.0f,
-                strokeBrush: ThemeManager.GetBrush("SoftDividerBrush", Color.FromArgb(255, 223, 229, 238)),
+                strokeBrush: ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
                 strokeThickness: 1.0,
-                isMajorPanel: false);
+                isMajorPanel: false,
+                hoverFillBrush: ThemeManager.GetBrush("ElevatedCardHoverBrush", Color.FromArgb(255, 248, 250, 253)),
+                hoverStrokeBrush: ThemeManager.GetBrush("RowHoverBorderBrush", Color.FromArgb(52, 15, 23, 42)));
+        }
+    }
+
+    private void OnWorkspaceRowPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: WorkspaceAppRowViewModel vm })
+        {
+            vm.IsRowHovered = true;
+        }
+    }
+
+    private void OnWorkspaceRowPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: WorkspaceAppRowViewModel vm })
+        {
+            vm.IsRowHovered = false;
         }
     }
 
@@ -795,9 +942,9 @@ public sealed partial class MainWindow : Window
             if (TglFullscreen.IsOn != cfg.BlockOnFullscreen) TglFullscreen.IsOn = cfg.BlockOnFullscreen;
 
             string shapeLabel = cfg.Bookmark.DefaultStyle.ShapeStyle == BookmarkShapeStyle.LuminousThread
-                ? (cfg.Bookmark.LuminousDisplayMode == LuminousDisplayMode.ExpandedList
-                    ? LocalizationService.Tr("常驻罗列", "Expanded List")
-                    : LocalizationService.Tr("彩色细条", "Color Strip"))
+                ? (cfg.Bookmark.LuminousDisplayMode == LuminousDisplayMode.EdgeSliver
+                    ? LocalizationService.Tr("独立书签 · 细条", "Individual · Strip")
+                    : LocalizationService.Tr("独立书签", "Individual Tabs"))
                 : LocalizationService.Tr("多窗底座", "Multi-App Dock");
 
             bool engineRunning = !app.Controller.IsPaused;
@@ -814,11 +961,10 @@ public sealed partial class MainWindow : Window
 
             string bmModeHint = cfg.Bookmark.TriggerMode switch
             {
-                BookmarkTriggerMode.EdgeBump => LocalizationService.Tr("极速甩边 · 高速撞击中段唤出", "Edge Bump · Fast flick to edge"),
                 BookmarkTriggerMode.HoverClassic => en
-                    ? $"Classic Hover ({cfg.Bookmark.HoverDelayMs}ms)"
-                    : $"传统悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出",
-                _ => LocalizationService.Tr("点击直出 · 失焦自动藏回", "Click to Open · Auto-hide on blur")
+                    ? $"Hover ({cfg.Bookmark.HoverDelayMs}ms)"
+                    : $"悬停 {cfg.Bookmark.HoverDelayMs}ms 唤出",
+                _ => LocalizationService.Tr("点击 · 失焦自动藏回", "Click · Auto-hide on blur")
             };
             string baseBookmarkHint = $"{shapeLabel} · {bmModeHint}";
             TxtEdgeBookmarkHint.Text = cfg.Bookmark.IsBookmarkTopmost
@@ -1196,7 +1342,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static void UpsertAndOrderRows(
+    private void UpsertAndOrderRows(
         ObservableCollection<WorkspaceAppRowViewModel> target,
         List<WorkspaceEntrySpec> entries,
         AppConfig cfg,
@@ -1280,7 +1426,7 @@ public sealed partial class MainWindow : Window
             .FirstOrDefault();
     }
 
-    private static void ApplyWorkspaceRow(
+    private void ApplyWorkspaceRow(
         WorkspaceAppRowViewModel vm,
         string processName,
         BindTargetRule? rule,
@@ -1300,11 +1446,12 @@ public sealed partial class MainWindow : Window
         bool elevatedBlocked = canPinWindow && NativeMethods.IsTargetWindowElevatedBlocked(win!.Hwnd);
 
         IntPtr winHwnd = win?.Hwnd ?? IntPtr.Zero;
+        uint winPid = win?.Pid ?? 0;
         string winTitle = win?.Title ?? "";
         int winWidth = win?.Width ?? 0;
         int winHeight = win?.Height ?? 0;
         string filterSummary = rule != null
-            ? rule.DescribeFilter(cfg.PeekPixels, cfg.GlobalEdgeGap)
+            ? $"{rule.LastEdge}|{rule.AutoRedock}|{rule.HideFromTaskbar}"
             : string.Empty;
 
         AppLanguage curLang = LocalizationService.CurrentLanguage;
@@ -1331,6 +1478,10 @@ public sealed partial class MainWindow : Window
             string.Equals(vm.LastRuleFilterSignature, filterSummary, StringComparison.Ordinal))
         {
             vm.PrimaryWindow = win;
+            if (vm.AppIconSource == null)
+            {
+                ResolveOrQueueRowAppIcon(vm, processName, winHwnd, winPid, win?.ExecutablePath, cfg);
+            }
             return;
         }
 
@@ -1341,41 +1492,17 @@ public sealed partial class MainWindow : Window
                 : NativeMethods.ResolveAppFriendlyName(processName, win?.ExecutablePath, win?.Title));
 
         bool anyIconHidden = taskHidden || trayHidden;
-
-        string summary;
-        if (rule != null)
-        {
-            string suffix = string.IsNullOrWhiteSpace(filterSummary) ? $"{processName}.exe" : filterSummary;
-            summary = runState switch
-            {
-                WorkspaceRunState.DockedHidden => $"{LocalizationService.Tr("贴边隐藏中", "Docked & Hidden")}  ·  {suffix}",
-                WorkspaceRunState.Minimized => $"{LocalizationService.Tr("已最小化", "Minimized")}  ·  {suffix}",
-                WorkspaceRunState.TrayBackground => $"{LocalizationService.Tr("后台运行中", "In Background")}  ·  {suffix}",
-                WorkspaceRunState.Offline => $"{LocalizationService.Tr("未运行", "Not Running")}  ·  {suffix}",
-                _ => (win != null && !IsWindowTitleRedundantWithAppTitle(win.Title, primaryTitle, processName))
-                    ? $"{win.Title}  ·  {suffix}"
-                    : $"{processName}.exe  ·  {suffix}"
-            };
-        }
-        else if (win != null)
-        {
-            summary = runState == WorkspaceRunState.Minimized
-                ? $"{LocalizationService.Tr("已最小化", "Minimized")}  ·  {processName}.exe · {win.Width}×{win.Height}"
-                : (IsWindowTitleRedundantWithAppTitle(win.Title, primaryTitle, processName)
-                    ? $"{processName}.exe  ·  {win.Width}×{win.Height}"
-                    : $"{win.Title}  ·  {processName}.exe · {win.Width}×{win.Height}");
-        }
-        else
-        {
-            summary = $"{processName}.exe";
-        }
-
-        if (elevatedBlocked)
-        {
-            summary = en
-                ? $"Admin Window (Run EdgeStudio as Admin to control) · {summary}"
-                : $"管理员权限窗口（需以管理员运行 EdgeStudio 控制） · {summary}";
-        }
+        string summary = BuildCompactRowSummary(
+            processName,
+            primaryTitle,
+            rule,
+            runState,
+            isEdgeEnabled,
+            isPinned,
+            taskHidden,
+            trayHidden,
+            elevatedBlocked,
+            en);
 
         bool isActive = (isEdgeEnabled && isRunning) || isPinned;
         string dotTip = elevatedBlocked
@@ -1399,15 +1526,14 @@ public sealed partial class MainWindow : Window
         vm.Rule = rule;
         vm.PrimaryWindow = win;
         vm.DisplayName = primaryTitle;
+        vm.FallbackMonogram = ResolveMonogram(primaryTitle, processName);
         vm.Summary = summary;
         vm.IsRunning = isRunning;
         vm.CanPin = canPinWindow;
         vm.LastIsElevatedBlocked = elevatedBlocked;
         vm.RowOpacity = isRunning ? 1.0 : 0.78;
         vm.HasRule = rule != null;
-        vm.DeleteIconForeground = rule != null
-            ? ThemeManager.GetBrush("DangerTextBrush", Color.FromArgb(255, 220, 38, 38))
-            : ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122));
+        vm.RefreshDeleteIconVisual();
         vm.DeleteTooltip = rule != null
             ? LocalizationService.Tr("移除此软件的贴边规则（不会关闭软件，窗口自动还原）", "Remove dock rule for this app (app stays open and restores cleanly)")
             : LocalizationService.Tr("此软件还没开启贴边规则，打开右侧开关或点「配置」即可添加", "No dock rule yet. Toggle the switch or click Configure to add one.");
@@ -1423,12 +1549,12 @@ public sealed partial class MainWindow : Window
             : (canPinWindow ? s_textInkBrush : ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 113, 113, 122)));
         vm.PinBtnBorder = new SolidColorBrush(Colors.Transparent);
         vm.PinTooltip = !isRunning
-            ? LocalizationService.Tr("软件还没启动，打开窗口后才能置顶", "App is not running. Launch its window first to pin.")
+            ? LocalizationService.Tr("置顶窗口（软件未运行，打开窗口后可置顶）", "Pin Window (App is not running; open its window first)")
             : (!canPinWindow
-                ? LocalizationService.Tr("软件在后台运行，先打开主窗口再置顶", "App is running in background. Open its main window first to pin.")
+                ? LocalizationService.Tr("置顶窗口（当前仅在后台驻留，打开主窗口后可置顶）", "Pin Window (App is in background; open its main window first)")
                 : (isPinned
-                    ? LocalizationService.Tr("已置顶在最前面，点击取消", "Pinned on top. Click to unpin.")
-                    : LocalizationService.Tr("点击让此窗口保持在最前面", "Click to keep this window always on top")));
+                    ? LocalizationService.Tr("取消置顶窗口（当前已固定在屏幕最前端）", "Unpin Window (Currently pinned always on top)")
+                    : LocalizationService.Tr("置顶窗口（将此窗口固定在屏幕最前端）", "Pin Window (Keep this window always on top)")));
 
         vm.HideIconBtnBackground = new SolidColorBrush(Colors.Transparent);
         vm.HideIconBtnForeground = anyIconHidden ? accentBrush : s_textInkBrush;
@@ -1437,15 +1563,16 @@ public sealed partial class MainWindow : Window
         vm.EyeClosedVisibility = anyIconHidden ? Visibility.Visible : Visibility.Collapsed;
         vm.HideIconTooltip = (taskHidden, trayHidden) switch
         {
-            (true, true) => LocalizationService.Tr("已隐藏任务栏和托盘图标，点击立即恢复显示", "Taskbar & tray icons hidden. Click to restore."),
-            (true, false) => LocalizationService.Tr("已隐藏任务栏图标，点击切换隐身/恢复", "Taskbar icon hidden. Click to toggle."),
-            (false, true) => LocalizationService.Tr("已隐藏托盘图标，点击切换隐身/恢复", "Tray icon hidden. Click to toggle."),
-            _ => LocalizationService.Tr("点击一键隐藏该软件的任务栏与托盘图标", "Click to hide taskbar & system tray icons for this app")
+            (true, true) => LocalizationService.Tr("显示任务栏图标（当前任务栏与系统托盘图标均已隐藏，点击恢复显示）", "Show Taskbar & Tray Icons (Currently hidden; click to restore)"),
+            (true, false) => LocalizationService.Tr("显示任务栏图标（当前任务栏图标已隐藏，点击恢复显示）", "Show Taskbar Icon (Currently hidden; click to restore)"),
+            (false, true) => LocalizationService.Tr("显示系统托盘图标 / 隐藏任务栏图标（当前托盘图标已隐，点击恢复显示）", "Show Tray Icon (Currently hidden; click to restore)"),
+            _ => LocalizationService.Tr("隐藏任务栏图标（一键隐藏该软件的任务栏与系统托盘图标）", "Hide Taskbar Icon (Hide taskbar & system tray icons for this app)")
         };
 
-        vm.DeleteGhostOpacity = rule != null ? 0.95 : 0.58;
         vm.PinGhostOpacity = isPinned ? 1.0 : (canPinWindow ? 0.92 : 0.62);
         vm.HideGhostOpacity = anyIconHidden ? 1.0 : 0.88;
+
+        ResolveOrQueueRowAppIcon(vm, processName, winHwnd, winPid, win?.ExecutablePath, cfg);
 
         vm.LastWindowHwnd = winHwnd;
         vm.LastWindowTitle = winTitle;
@@ -1460,6 +1587,300 @@ public sealed partial class MainWindow : Window
         vm.LastThemeEpoch = themeEpoch;
         vm.LastLanguage = curLang;
         vm.IsInitialized = true;
+    }
+
+    private static string ResolveMonogram(string displayName, string processName)
+    {
+        string src = !string.IsNullOrWhiteSpace(displayName) ? displayName.Trim() : processName.Trim();
+        return string.IsNullOrEmpty(src) ? "•" : src[..1].ToUpperInvariant();
+    }
+
+    private static string BuildCompactRowSummary(
+        string processName,
+        string primaryTitle,
+        BindTargetRule? rule,
+        WorkspaceRunState runState,
+        bool isEdgeEnabled,
+        bool isPinned,
+        bool taskHidden,
+        bool trayHidden,
+        bool elevatedBlocked,
+        bool en)
+    {
+        var tags = new List<string>(3);
+
+        string edgeShort = (rule?.LastEdge ?? DockEdge.None) switch
+        {
+            DockEdge.Right => en ? "Right" : "右侧",
+            DockEdge.Left => en ? "Left" : "左侧",
+            DockEdge.Top => en ? "Top" : "顶部",
+            DockEdge.Bottom => en ? "Bottom" : "底部",
+            _ => ""
+        };
+
+        switch (runState)
+        {
+            case WorkspaceRunState.DockedHidden:
+                tags.Add(en ? "Docked" : "贴边隐藏中");
+                if (edgeShort.Length > 0) tags.Add(edgeShort);
+                break;
+            case WorkspaceRunState.Minimized:
+                tags.Add(en ? "Minimized" : "已最小化");
+                if (isEdgeEnabled && edgeShort.Length > 0) tags.Add(edgeShort);
+                break;
+            case WorkspaceRunState.TrayBackground:
+                tags.Add(en ? "In tray" : "后台驻留");
+                if (isEdgeEnabled && edgeShort.Length > 0) tags.Add(edgeShort);
+                break;
+            case WorkspaceRunState.Offline:
+                tags.Add(en ? "Offline" : "未运行");
+                if (isEdgeEnabled && edgeShort.Length > 0) tags.Add(edgeShort);
+                break;
+            default:
+                if (isEdgeEnabled)
+                {
+                    tags.Add(en ? "Expanded" : "已展开");
+                    if (edgeShort.Length > 0) tags.Add(edgeShort);
+                }
+                else
+                {
+                    tags.Add(en ? "Running" : "运行中");
+                }
+                break;
+        }
+
+        void TryAddTag(string tag)
+        {
+            if (tags.Count < 3 && !string.IsNullOrWhiteSpace(tag))
+                tags.Add(tag);
+        }
+
+        if (elevatedBlocked)
+            TryAddTag(en ? "Admin required" : "需管理员权限");
+        if (isPinned)
+            TryAddTag(en ? "Pinned" : "已置顶");
+
+        if (taskHidden && trayHidden)
+            TryAddTag(en ? "Icons hidden" : "双图标已隐");
+        else if (taskHidden)
+            TryAddTag(en ? "Taskbar hidden" : "任务栏已隐");
+        else if (trayHidden)
+            TryAddTag(en ? "Tray hidden" : "托盘已隐");
+
+        if (tags.Count < 2 &&
+            !string.IsNullOrWhiteSpace(processName) &&
+            processName.Length <= 18 &&
+            !string.Equals(primaryTitle, processName, StringComparison.OrdinalIgnoreCase))
+        {
+            TryAddTag($"{processName}.exe");
+        }
+
+        return string.Join(" · ", tags);
+    }
+
+    private void ResolveOrQueueRowAppIcon(
+        WorkspaceAppRowViewModel vm,
+        string processName,
+        IntPtr winHwnd,
+        uint winPid,
+        string? candidateExePath,
+        AppConfig cfg)
+    {
+        string? effectiveExePath = !string.IsNullOrWhiteSpace(candidateExePath)
+            ? candidateExePath
+            : (!string.IsNullOrWhiteSpace(vm.Rule?.ExePath)
+                ? vm.Rule!.ExePath
+                : (cfg.TrayDeepHide.KnownExePaths.TryGetValue(processName, out var knownTrayExe) && !string.IsNullOrWhiteSpace(knownTrayExe)
+                    ? knownTrayExe
+                    : null));
+
+        bool isUwpHost = string.Equals(processName, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
+        string iconKey = isUwpHost && winHwnd != IntPtr.Zero
+            ? $"hwnd:{winHwnd.ToInt64()}"
+            : (!string.IsNullOrWhiteSpace(effectiveExePath)
+                ? $"exe:{effectiveExePath.Trim().ToLowerInvariant()}"
+                : $"proc:{processName.Trim().ToLowerInvariant()}");
+
+        vm.AppIconKey = iconKey;
+
+        if (_appIconImageCache.TryGetValue(iconKey, out var cachedImg))
+        {
+            vm.SetAppIcon(cachedImg);
+            return;
+        }
+
+        // 1. 优先零 I/O 复用书签缓存与托盘缓存中已提取的图标像素
+        if (AppIconColorExtractor.TryPeekCachedVisual(winHwnd, processName, effectiveExePath, out var cachedVis, out bool negCached) &&
+            cachedVis != null &&
+            cachedVis.IconBgraPixels.Length > 0)
+        {
+            if (_inFlightIconKeys.Add(iconKey))
+            {
+                BuildAndCacheIconSourceOnUi(iconKey, processName, cachedVis.IconBgraPixels, cachedVis.IconWidth, cachedVis.IconHeight, isPremultiplied: false);
+            }
+            return;
+        }
+
+        if (SystemTrayManager.TryPeekCachedProcessIcon(processName, out int tw, out int th, out byte[]? tBgra, out string? trayExe))
+        {
+            if (tBgra != null && tw > 0 && th > 0)
+            {
+                if (_inFlightIconKeys.Add(iconKey))
+                {
+                    BuildAndCacheIconSourceOnUi(iconKey, processName, tBgra, tw, th, isPremultiplied: true);
+                }
+                return;
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(effectiveExePath) && !string.IsNullOrWhiteSpace(trayExe))
+        {
+            effectiveExePath = trayExe;
+        }
+
+        long now = Environment.TickCount64;
+        if (negCached || (_appIconMissUntilTick.TryGetValue(iconKey, out long missUntil) && now < missUntil))
+        {
+            if (vm.AppIconSource == null)
+                vm.SetAppIcon(null);
+            return;
+        }
+
+        if (!_inFlightIconKeys.Add(iconKey))
+            return;
+
+        string? capturedExe = effectiveExePath;
+        _ = Task.Run(() =>
+        {
+            byte[]? pixels = null;
+            int w = 0, h = 0;
+            bool premul = false;
+
+            var vis = AppIconColorExtractor.GetVisual(winHwnd, winPid, processName, capturedExe);
+            if (vis != null && vis.IconBgraPixels.Length > 0 && vis.IconWidth > 0 && vis.IconHeight > 0)
+            {
+                pixels = vis.IconBgraPixels;
+                w = vis.IconWidth;
+                h = vis.IconHeight;
+                premul = false;
+            }
+            else if (!string.IsNullOrWhiteSpace(capturedExe) &&
+                     SystemTrayManager.TryGetExeIconPixels(capturedExe, out int ew, out int eh, out byte[]? eBgra) &&
+                     eBgra != null && ew > 0 && eh > 0)
+            {
+                pixels = eBgra;
+                w = ew;
+                h = eh;
+                premul = true;
+            }
+
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_allowRealClose || App.Current.IsExiting)
+                {
+                    _inFlightIconKeys.Remove(iconKey);
+                    return;
+                }
+                if (pixels != null && w > 0 && h > 0)
+                {
+                    BuildAndCacheIconSourceOnUi(iconKey, processName, pixels, w, h, premul);
+                }
+                else
+                {
+                    _appIconMissUntilTick[iconKey] = Environment.TickCount64 + 20_000;
+                    _inFlightIconKeys.Remove(iconKey);
+                }
+            });
+        });
+    }
+
+    private void BuildAndCacheIconSourceOnUi(
+        string iconKey,
+        string processName,
+        byte[] bgraPixels,
+        int width,
+        int height,
+        bool isPremultiplied)
+    {
+        try
+        {
+            int expectedBytes = width * height * 4;
+            if (width <= 0 || height <= 0 || bgraPixels.Length < expectedBytes)
+            {
+                _appIconMissUntilTick[iconKey] = Environment.TickCount64 + 20_000;
+                return;
+            }
+
+            // Use WriteableBitmap directly instead of SoftwareBitmap + SoftwareBitmapSource:
+            // disposing SoftwareBitmap after SetBitmapAsync leaves collapsed/offscreen Image controls
+            // holding a closed WinRT bitmap, which crashes WinUI's render worker with RO_E_CLOSED (0x80000013).
+            byte[] premulPixels;
+            if (isPremultiplied)
+            {
+                premulPixels = bgraPixels;
+            }
+            else
+            {
+                premulPixels = new byte[expectedBytes];
+                for (int i = 0; i < expectedBytes; i += 4)
+                {
+                    byte a = bgraPixels[i + 3];
+                    if (a == 255)
+                    {
+                        premulPixels[i] = bgraPixels[i];
+                        premulPixels[i + 1] = bgraPixels[i + 1];
+                        premulPixels[i + 2] = bgraPixels[i + 2];
+                        premulPixels[i + 3] = 255;
+                    }
+                    else if (a != 0)
+                    {
+                        premulPixels[i] = (byte)((bgraPixels[i] * a + 127) / 255);
+                        premulPixels[i + 1] = (byte)((bgraPixels[i + 1] * a + 127) / 255);
+                        premulPixels[i + 2] = (byte)((bgraPixels[i + 2] * a + 127) / 255);
+                        premulPixels[i + 3] = a;
+                    }
+                }
+            }
+
+            var source = new WriteableBitmap(width, height);
+            using (var stream = source.PixelBuffer.AsStream())
+            {
+                stream.Write(premulPixels, 0, expectedBytes);
+            }
+            source.Invalidate();
+
+            if (_appIconImageCache.Count >= 192)
+            {
+                string? firstKey = _appIconImageCache.Keys.FirstOrDefault();
+                if (firstKey != null) _appIconImageCache.Remove(firstKey);
+            }
+            _appIconImageCache[iconKey] = source;
+            _appIconMissUntilTick.Remove(iconKey);
+
+            foreach (var row in _workspaceRows)
+            {
+                if (string.Equals(row.AppIconKey, iconKey, StringComparison.OrdinalIgnoreCase) ||
+                    (row.AppIconSource == null && string.Equals(row.ProcessName, processName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    row.SetAppIcon(source);
+                }
+            }
+            foreach (var row in _offlineRuleRows)
+            {
+                if (string.Equals(row.AppIconKey, iconKey, StringComparison.OrdinalIgnoreCase) ||
+                    (row.AppIconSource == null && string.Equals(row.ProcessName, processName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    row.SetAppIcon(source);
+                }
+            }
+        }
+        catch
+        {
+            _appIconMissUntilTick[iconKey] = Environment.TickCount64 + 20_000;
+        }
+        finally
+        {
+            _inFlightIconKeys.Remove(iconKey);
+        }
     }
 
     private void OnAutoStartToggled(object sender, RoutedEventArgs e)
@@ -1740,13 +2161,15 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            var confirmDlg = PreferenceDialogs.CreateStyledDialog(root, primaryText: $"确认清理 ({staleRules.Count})");
-            confirmDlg.CloseButtonText = "取消";
+            var confirmDlg = PreferenceDialogs.CreateStyledDialog(root, primaryText: LocalizationService.Tr($"确认清理 ({staleRules.Count})", $"Clean ({staleRules.Count})"));
+            confirmDlg.CloseButtonText = LocalizationService.Tr("取消", "Cancel");
             SettingsUiKit.ConfigureDialog(confirmDlg, targetWidth: 460, minWidth: 380, maxWidth: 500, maxHeight: 380, xamlRoot: root);
             var body = new StackPanel { Width = SettingsUiKit.ComputeResponsiveContentWidth(root, 420, 320), Spacing = 10 };
             body.Children.Add(SettingsUiKit.CreateDialogHeader(
-                "清理失效离线规则",
-                $"检测到 {staleRules.Count} 条离线软件的本地 .exe 文件已不存在（可能已卸载或移动）："));
+                LocalizationService.Tr("清理失效离线规则", "Clean Stale Offline Rules"),
+                LocalizationService.Tr(
+                    $"检测到 {staleRules.Count} 条离线软件的本地 .exe 文件已不存在（可能已卸载或移动）：",
+                    $"Found {staleRules.Count} offline rule(s) whose local .exe file no longer exists (uninstalled or moved):")));
             body.Children.Add(new TextBlock
             {
                 Text = string.Join("、", staleRules.Take(10).Select(r => r.DisplayName)) + (staleRules.Count > 10 ? " ..." : ""),
@@ -1788,7 +2211,13 @@ public sealed partial class MainWindow : Window
             dlg.DefaultButton = ContentDialogButton.Close;
             SettingsUiKit.ConfigureDialog(dlg, targetWidth: 590, minWidth: 480, maxWidth: 630, maxHeight: 650, xamlRoot: root);
 
-            var body = new StackPanel { Width = SettingsUiKit.ComputeResponsiveContentWidth(root, 548, 380), Spacing = 12 };
+            double presetsOuterScrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(root, chromeOverhead: 148, minHeight: 220, maxHeight: 500, maxDialogHeight: 650);
+            var body = new StackPanel
+            {
+                Width = SettingsUiKit.ComputeResponsiveContentWidth(root, 548, 380),
+                Spacing = 12,
+                Padding = new Thickness(0, 2, 4, 6)
+            };
             body.Children.Add(SettingsUiKit.CreateDialogHeader(
                 LocalizationService.Tr("全栈场景预设 2.0", "Full-Stack Workspace Presets 2.0"),
                 LocalizationService.Tr(
@@ -2128,7 +2557,21 @@ public sealed partial class MainWindow : Window
                     row.Children.Add(btnUpdate);
                     row.Children.Add(btnRename);
                     row.Children.Add(btnDel);
-                    listHost.Children.Add(row);
+
+                    var presetItemCard = new Border
+                    {
+                        CornerRadius = new CornerRadius(9),
+                        Padding = new Thickness(10, 8, 8, 8),
+                        Background = isActive
+                            ? ThemeManager.GetBrush("TonalBgBrush", Color.FromArgb(26, 37, 99, 235))
+                            : ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
+                        BorderBrush = isActive
+                            ? ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 37, 99, 235))
+                            : new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
+                        BorderThickness = new Thickness(1),
+                        Child = row
+                    };
+                    listHost.Children.Add(presetItemCard);
                 }
             }
 
@@ -2190,9 +2633,23 @@ public sealed partial class MainWindow : Window
             RebuildPresetsList();
             body.Children.Add(SettingsUiKit.CreateCard(
                 LocalizationService.Tr("已保存的场景方案", "Saved Workspace Presets"),
-                new ScrollViewer { MaxHeight = 250, Content = listHost },
+                new ScrollViewer
+                {
+                    MaxHeight = Math.Clamp(presetsOuterScrollMaxH - 220, 140, 240),
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    Padding = new Thickness(0, 0, 8, 0),
+                    Content = listHost
+                },
                 new Thickness(12, 10, 12, 10)));
-            dlg.Content = body;
+            dlg.Content = new ScrollViewer
+            {
+                MaxHeight = presetsOuterScrollMaxH,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Padding = new Thickness(0, 0, 12, 0),
+                Content = body
+            };
             LocalizationService.ApplyToDialog(dlg);
             await dlg.ShowAsync();
         }
@@ -2218,7 +2675,13 @@ public sealed partial class MainWindow : Window
             dlg.DefaultButton = ContentDialogButton.Close;
             SettingsUiKit.ConfigureDialog(dlg, targetWidth: 580, minWidth: 480, maxWidth: 620, maxHeight: 580, xamlRoot: root);
 
-            var body = new StackPanel { Width = SettingsUiKit.ComputeResponsiveContentWidth(root, 540, 380), Spacing = 12 };
+            double backupScrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(root, chromeOverhead: 148, minHeight: 200, maxHeight: 430, maxDialogHeight: 580);
+            var body = new StackPanel
+            {
+                Width = SettingsUiKit.ComputeResponsiveContentWidth(root, 540, 380),
+                Spacing = 12,
+                Padding = new Thickness(0, 2, 4, 6)
+            };
             body.Children.Add(SettingsUiKit.CreateDialogHeader(
                 "配置备份迁移与真便携模式",
                 "支持导入/导出脱敏 JSON 配置文件，或启用软件目录随 U 盘/同步盘漫游的真便携模式"));
@@ -2330,13 +2793,17 @@ public sealed partial class MainWindow : Window
                 if (cfg.ExportToFile(savePath, chkIncludePaths.IsChecked == true, includeTray, out string? err))
                 {
                     statusMsg.Text = includeTray
-                        ? $"配置已成功导出至：{savePath}（已自动剥离机器码与隐私哈希）"
-                        : $"配置已成功导出至：{savePath}（因开启托盘隐私锁，已自动脱敏隐藏托盘名单）";
+                        ? LocalizationService.Tr(
+                            $"配置已成功导出至：{savePath}（已自动剥离机器码与隐私哈希）",
+                            $"Configuration exported to: {savePath} (machine ID and privacy hashes stripped)")
+                        : LocalizationService.Tr(
+                            $"配置已成功导出至：{savePath}（因开启托盘隐私锁，已自动脱敏隐藏托盘名单）",
+                            $"Configuration exported to: {savePath} (protected tray list omitted)");
                     statusMsg.Visibility = Visibility.Visible;
                 }
                 else
                 {
-                    statusMsg.Text = $"导出失败：{err}";
+                    statusMsg.Text = LocalizationService.Tr($"导出失败：{err}", $"Export failed: {err}");
                     statusMsg.Visibility = Visibility.Visible;
                 }
             };
@@ -2393,7 +2860,14 @@ public sealed partial class MainWindow : Window
             body.Children.Add(SettingsUiKit.CreateCard("配置导入与导出", backupStack, new Thickness(14, 10, 14, 10)));
             body.Children.Add(statusMsg);
 
-            dlg.Content = body;
+            dlg.Content = new ScrollViewer
+            {
+                MaxHeight = backupScrollMaxH,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Padding = new Thickness(0, 0, 12, 0),
+                Content = body
+            };
             LocalizationService.ApplyToDialog(dlg);
             await dlg.ShowAsync();
         }
@@ -2527,7 +3001,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    public async Task OpenBookmarkSettingsDialogAsync()
+    public async Task OpenBookmarkSettingsDialogAsync(int initialTabIndex = 0, bool scrollToQuickPanel = false)
     {
         if (App.Current.IsModalDialogOpen) return;
         var root = await EnsureXamlRootReadyAsync();
@@ -2539,7 +3013,9 @@ public sealed partial class MainWindow : Window
             if (await PersonalizationDialogs.ShowBookmarkSettingsDialogAsync(
                 root,
                 App.Current.Config,
-                isTopmost => App.Current.Controller.SetBookmarkTopmostPreview(isTopmost)))
+                isTopmost => App.Current.Controller.SetBookmarkTopmostPreview(isTopmost),
+                initialTabIndex,
+                scrollToQuickPanel))
             {
                 App.Current.NotifyRulesMutated();
                 RefreshAllViews();
@@ -2726,22 +3202,7 @@ public sealed partial class MainWindow : Window
         {
             var dlg = PreferenceDialogs.CreateStyledDialog(root, primaryText: "确认删除");
             SettingsUiKit.ConfigureDialog(dlg, targetWidth: 440, minWidth: 380, maxWidth: 480, maxHeight: 360, xamlRoot: root);
-            dlg.Opened += (s, _) =>
-            {
-                // 破坏性确认操作主按钮使用警示红语义
-                if (FindDialogPrimaryButton(s) is { } priBtn)
-                {
-                    SettingsUiKit.ApplyButtonStyle(priBtn, "DangerOutlineButtonStyle");
-                    priBtn.Height = 36;
-                    priBtn.CornerRadius = new CornerRadius(8);
-                    priBtn.Padding = new Thickness(16, 0, 16, 0);
-                    priBtn.FontFamily = SettingsUiKit.FontMedium;
-                    priBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
-                    priBtn.Background = ThemeManager.GetBrush("DangerSurfaceBrush", Color.FromArgb(255, 254, 242, 242));
-                    priBtn.BorderBrush = ThemeManager.GetBrush("DangerBorderBrush", Color.FromArgb(255, 248, 180, 180));
-                    priBtn.Foreground = ThemeManager.GetBrush("DangerTextBrush", Color.FromArgb(255, 220, 38, 38));
-                }
-            };
+            ThemeManager.MarkPrimaryButtonDestructive(dlg);
             var content = new StackPanel
             {
                 Width = SettingsUiKit.ComputeResponsiveContentWidth(root, 400, 320),
@@ -2911,10 +3372,12 @@ public sealed partial class MainWindow : Window
             dlg.DefaultButton = ContentDialogButton.Primary;
             SettingsUiKit.ConfigureDialog(dlg, targetWidth: 460, minWidth: 380, maxWidth: 500, maxHeight: 380, xamlRoot: Content.XamlRoot);
 
+            double warnScrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(Content.XamlRoot, chromeOverhead: 148, minHeight: 140, maxHeight: 240, maxDialogHeight: 380);
             var body = new StackPanel
             {
                 Width = SettingsUiKit.ComputeResponsiveContentWidth(Content.XamlRoot, 420, 320),
-                Spacing = 12
+                Spacing = 12,
+                Padding = new Thickness(0, 2, 4, 4)
             };
             body.Children.Add(SettingsUiKit.CreateDialogHeader(
                 LocalizationService.Tr("需要管理员权限", "Administrator Privileges Required"),
@@ -2933,7 +3396,14 @@ public sealed partial class MainWindow : Window
                 LineHeight = 20,
                 Foreground = ThemeManager.GetBrush("InkSecondaryBrush", Color.FromArgb(255, 39, 39, 42))
             });
-            dlg.Content = body;
+            dlg.Content = new ScrollViewer
+            {
+                MaxHeight = warnScrollMaxH,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Padding = new Thickness(0, 0, 12, 0),
+                Content = body
+            };
             LocalizationService.ApplyToDialog(dlg);
             var res = await dlg.ShowAsync();
             if (res == ContentDialogResult.Primary)
@@ -2951,21 +3421,6 @@ public sealed partial class MainWindow : Window
         {
             App.Current.IsModalDialogOpen = false;
         }
-    }
-
-    private static Button? FindDialogPrimaryButton(DependencyObject root)
-    {
-        int count = VisualTreeHelper.GetChildrenCount(root);
-        for (int i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is Button btn && string.Equals(btn.Name, "PrimaryButton", StringComparison.Ordinal))
-                return btn;
-            var nested = FindDialogPrimaryButton(child);
-            if (nested != null)
-                return nested;
-        }
-        return null;
     }
 
     private static BindTargetRule CreateRuleDraftForRow(WorkspaceAppRowViewModel row, bool enabledByDefault)

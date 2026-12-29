@@ -49,7 +49,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $srcDir "app.ico") -Destination (Join-Path $pkgAppDir "app.ico") -Force
 
     # Strip third-party .pdb/.xml docs, unused locale satellite folders, and unused Windows AI / NPU native payloads (~40 MB savings)
-    Get-ChildItem -LiteralPath $pkgAppDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.pdb', '.xml' } | Remove-Item -Force
+    Get-ChildItem -LiteralPath $pkgAppDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '.pdb' -or ($_.Extension -eq '.xml' -and $_.Name -notlike '*.VisualElementsManifest.xml') } | Remove-Item -Force
     $keepLocales = @("zh-CN", "zh-Hans", "en-US")
     Get-ChildItem -LiteralPath $pkgAppDir -Directory -ErrorAction SilentlyContinue | Where-Object {
         ($_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){1,2}$' -and $keepLocales -notcontains $_.Name) -or ($_.Name -eq "NpuDetect")
@@ -64,6 +64,9 @@ try {
     $outLauncher = Join-Path $pkgFolder "EdgeStudio.exe"
     & $csc /nologo /target:winexe /optimize+ /r:System.Runtime.Serialization.dll /win32icon:"$(Join-Path $srcDir 'app.ico')" /out:"$outLauncher" (Join-Path $srcDir "Launcher\Launcher.cs") (Join-Path $srcDir "RuntimeStateStore.cs") (Join-Path $srcDir "WindowRestoreHelper.cs") $tmpAsmInfo
     if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed" }
+
+    Copy-Item -LiteralPath (Join-Path $srcDir "EdgeStudio.VisualElementsManifest.root.xml") -Destination (Join-Path $pkgFolder "EdgeStudio.VisualElementsManifest.xml") -Force
+    Copy-Item -LiteralPath (Join-Path $srcDir "EdgeStudio.VisualElementsManifest.app.xml") -Destination (Join-Path $pkgAppDir "EdgeStudio.VisualElementsManifest.xml") -Force
 
     $userReadme = @"
 ====================================================================
@@ -136,6 +139,18 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $pkgAppDir "Assets\brand_hero_3d.png"))) {
         throw "Verification failed: Assets\brand_hero_3d.png missing!"
     }
+    if (-not (Test-Path -LiteralPath (Join-Path $pkgFolder "EdgeStudio.VisualElementsManifest.xml"))) {
+        throw "Verification failed: root EdgeStudio.VisualElementsManifest.xml missing!"
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $pkgAppDir "EdgeStudio.VisualElementsManifest.xml"))) {
+        throw "Verification failed: app\EdgeStudio.VisualElementsManifest.xml missing!"
+    }
+    foreach ($tileName in @("Tile150x150.png", "Tile70x70.png")) {
+        $tilePath = Join-Path $pkgAppDir "Assets\$tileName"
+        if (-not (Test-Path -LiteralPath $tilePath)) {
+            throw "Verification failed: Assets\$tileName missing!"
+        }
+    }
     $srcFontsDir = Join-Path $srcDir "Assets\Fonts"
     $srcRegFont  = Join-Path $srcFontsDir "HarmonyOS_Sans_SC_Regular.ttf"
     $srcMedFont  = Join-Path $srcFontsDir "HarmonyOS_Sans_SC_Medium.ttf"
@@ -206,8 +221,10 @@ try {
             if (Test-Path $lPri) { Copy-Item $lPri (Join-Path $liteAppDir "resources.pri") -Force }
             Copy-Item (Join-Path $srcDir "app.ico") (Join-Path $liteAppDir "app.ico") -Force
             Copy-Item $outLauncher (Join-Path $liteFolder "EdgeStudio.exe") -Force
+            Copy-Item (Join-Path $srcDir "EdgeStudio.VisualElementsManifest.root.xml") (Join-Path $liteFolder "EdgeStudio.VisualElementsManifest.xml") -Force
+            Copy-Item (Join-Path $srcDir "EdgeStudio.VisualElementsManifest.app.xml") (Join-Path $liteAppDir "EdgeStudio.VisualElementsManifest.xml") -Force
             Copy-Item (Join-Path $pkgFolder "使用说明（必读）.txt") (Join-Path $liteFolder "使用说明（必读）.txt") -Force
-            Get-ChildItem -LiteralPath $liteAppDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.pdb', '.xml' } | Remove-Item -Force
+            Get-ChildItem -LiteralPath $liteAppDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '.pdb' -or ($_.Extension -eq '.xml' -and $_.Name -notlike '*.VisualElementsManifest.xml') } | Remove-Item -Force
             Get-ChildItem $liteAppDir -Directory -ErrorAction SilentlyContinue | Where-Object {
                 ($_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){1,2}$' -and $keepLocales -notcontains $_.Name)
             } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue

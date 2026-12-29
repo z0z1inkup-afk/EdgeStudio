@@ -108,14 +108,18 @@
             <FontFamily x:Key="AppFontMedium">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Medium.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
             <FontFamily x:Key="MonoFontFamily">ms-appx:///Assets/Fonts/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans SC, Segoe UI Variable, Segoe UI, Microsoft YaHei UI</FontFamily>
 
-            <SolidColorBrush x:Key="CanvasTintBrush" Color="#EEE5EAF0" />
+            <SolidColorBrush x:Key="CanvasTintBrush" Color="#EEE4E9F0" />
             <SolidColorBrush x:Key="CardSurfaceBrush" Color="#F9FAFC" />
-            <SolidColorBrush x:Key="GlassCardBrush" Color="#F0F9FAFC" />
-            <SolidColorBrush x:Key="WorkspaceCardBrush" Color="#F9FAFC" />
+            <SolidColorBrush x:Key="GlassCardBrush" Color="#F0F4F7FB" />
+            <SolidColorBrush x:Key="WorkspaceCardBrush" Color="#F4F7FB" />
+            <SolidColorBrush x:Key="ElevatedCardSurfaceBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="ElevatedCardHoverBrush" Color="#F8FAFD" />
             <SolidColorBrush x:Key="SubtleSurfaceBrush" Color="#EBF0F5" />
             <SolidColorBrush x:Key="HoverSurfaceBrush" Color="#F0F3F7" />
             <SolidColorBrush x:Key="HeroCanvasBgBrush" Color="#E8EDF3" />
             <SolidColorBrush x:Key="PanelBorderBrush" Color="#C9D3DF" />
+            <SolidColorBrush x:Key="ContainerSubtleBorderBrush" Color="#180F172A" />
+            <SolidColorBrush x:Key="RowHoverBorderBrush" Color="#320F172A" />
             <SolidColorBrush x:Key="HairlineBorderBrush" Color="#D0D8E2" />
             <SolidColorBrush x:Key="SoftDividerBrush" Color="#DFE5EE" />
             <SolidColorBrush x:Key="SectionBadgeBgBrush" Color="#EBF2FC" />
@@ -142,6 +146,7 @@
             <SolidColorBrush x:Key="TileHoverBorderBrush" Color="#BAC8D8" />
 
             <SolidColorBrush x:Key="DangerTextBrush" Color="#DC2626" />
+            <SolidColorBrush x:Key="MutedDangerTextBrush" Color="#9E5C62" />
             <SolidColorBrush x:Key="DangerBorderBrush" Color="#F8B4B4" />
             <SolidColorBrush x:Key="DangerSurfaceBrush" Color="#FEF2F2" />
             <SolidColorBrush x:Key="DangerHoverBgBrush" Color="#FEE2E2" />
@@ -169,6 +174,7 @@
             <SolidColorBrush x:Key="SecondaryTrayHintBrush" Color="#64748B" />
             <SolidColorBrush x:Key="SecondaryTrayBadgeBgBrush" Color="#140F172A" />
             <SolidColorBrush x:Key="SecondaryTrayBadgeTextBrush" Color="#475569" />
+            <SolidColorBrush x:Key="SecondaryTraySlotIdleBgBrush" Color="#0B0F172A" />
             <SolidColorBrush x:Key="SecondaryTraySlotHoverBgBrush" Color="#120F172A" />
             <SolidColorBrush x:Key="SecondaryTraySlotHoverBorderBrush" Color="#140F172A" />
             <SolidColorBrush x:Key="SecondaryTraySlotPressedBgBrush" Color="#1E0F172A" />
@@ -782,6 +788,148 @@
                 </Setter>
             </Style>
 
+            <!-- Workspace Row Delete Ghost Button (28px, neutral muted gray at rest, red tint + border on hover) -->
+            <Style x:Key="RowDeleteGhostButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{StaticResource InkMutedBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="7" />
+                <Setter Property="Width" Value="30" />
+                <Setter Property="Height" Value="28" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="RootGrid">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource DangerSurfaceBrush}" />
+                                                <Setter Target="Chrome.BorderBrush" Value="{StaticResource DangerBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{StaticResource DangerTextBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource DangerHoverBgBrush}" />
+                                                <Setter Target="Chrome.BorderBrush" Value="{StaticResource DangerHoverBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{StaticResource DangerTextBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Opacity" Value="0.35" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border
+                                    x:Name="Chrome"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Padding="{TemplateBinding Padding}">
+                                    <Border.BackgroundTransition>
+                                        <BrushTransition Duration="0:0:0.10" />
+                                    </Border.BackgroundTransition>
+                                    <ContentPresenter
+                                        x:Name="ContentPresenter"
+                                        Content="{TemplateBinding Content}"
+                                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                                        ContentTransitions="{TemplateBinding ContentTransitions}"
+                                        Foreground="{TemplateBinding Foreground}"
+                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        AutomationProperties.AccessibilityView="Raw" />
+                                </Border>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- Muted Destructive Footer Ghost Button (34px, low-saturation idle, red tint + border on hover) -->
+            <Style x:Key="MutedDangerGhostButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{StaticResource MutedDangerTextBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Height" Value="34" />
+                <Setter Property="Padding" Value="12,0" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FontFamily" Value="{StaticResource AppFontRegular}" />
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="RootGrid">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource DangerSurfaceBrush}" />
+                                                <Setter Target="Chrome.BorderBrush" Value="{StaticResource DangerBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{StaticResource DangerTextBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{StaticResource DangerHoverBgBrush}" />
+                                                <Setter Target="Chrome.BorderBrush" Value="{StaticResource DangerHoverBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{StaticResource DangerTextBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border
+                                    x:Name="Chrome"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Padding="{TemplateBinding Padding}">
+                                    <Border.BackgroundTransition>
+                                        <BrushTransition Duration="0:0:0.10" />
+                                    </Border.BackgroundTransition>
+                                    <ContentPresenter
+                                        x:Name="ContentPresenter"
+                                        Content="{TemplateBinding Content}"
+                                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                                        ContentTransitions="{TemplateBinding ContentTransitions}"
+                                        Foreground="{TemplateBinding Foreground}"
+                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        AutomationProperties.AccessibilityView="Raw" />
+                                </Border>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <!-- Primary Mist-Rose Exit Action Button (38px, rounded 12px, zero-flicker built-in Mist-Rose hover/pressed) -->
             <Style x:Key="ExitPrimaryButtonStyle" TargetType="Button">
                 <Setter Property="Background" Value="{StaticResource ExitButtonBgBrush}" />
@@ -1069,6 +1217,289 @@
                 <Setter Property="CornerRadius" Value="8" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
                 <Setter Property="Padding" Value="10,4,10,4" />
+            </Style>
+
+            <!-- 全局统一 ContentDialog 模板：修复 WinUI 3 AllVisible 状态覆盖 FirstSpacer 导致 3 按钮主按钮被压成极窄竖条的缺陷 -->
+            <Style TargetType="ContentDialog">
+                <Setter Property="Foreground" Value="{ThemeResource ContentDialogForeground}" />
+                <Setter Property="Background" Value="{ThemeResource ContentDialogBackground}" />
+                <Setter Property="BorderThickness" Value="{ThemeResource ContentDialogBorderWidth}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource ContentDialogBorderBrush}" />
+                <Setter Property="IsTabStop" Value="False" />
+                <Setter Property="PrimaryButtonStyle" Value="{ThemeResource DefaultButtonStyle}" />
+                <Setter Property="SecondaryButtonStyle" Value="{ThemeResource DefaultButtonStyle}" />
+                <Setter Property="CloseButtonStyle" Value="{ThemeResource DefaultButtonStyle}" />
+                <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ContentDialog">
+                            <Border x:Name="Container">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="DialogShowingStates">
+                                        <VisualStateGroup.Transitions>
+                                            <VisualTransition To="DialogHidden">
+                                                <Storyboard>
+                                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Visibility">
+                                                        <DiscreteObjectKeyFrame KeyTime="0:0:0" Value="Visible" />
+                                                    </ObjectAnimationUsingKeyFrames>
+                                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="IsHitTestVisible">
+                                                        <DiscreteObjectKeyFrame KeyTime="0:0:0" Value="False" />
+                                                    </ObjectAnimationUsingKeyFrames>
+                                                    <DoubleAnimationUsingKeyFrames Storyboard.TargetName="ScaleTransform" Storyboard.TargetProperty="ScaleX">
+                                                        <DiscreteDoubleKeyFrame KeyTime="0:0:0" Value="1.0" />
+                                                        <SplineDoubleKeyFrame KeyTime="{StaticResource ControlFastAnimationDuration}" KeySpline="{StaticResource ControlFastOutSlowInKeySpline}" Value="1.05" />
+                                                    </DoubleAnimationUsingKeyFrames>
+                                                    <DoubleAnimationUsingKeyFrames Storyboard.TargetName="ScaleTransform" Storyboard.TargetProperty="ScaleY">
+                                                        <DiscreteDoubleKeyFrame KeyTime="0:0:0" Value="1.0" />
+                                                        <SplineDoubleKeyFrame KeyTime="{StaticResource ControlFastAnimationDuration}" KeySpline="{StaticResource ControlFastOutSlowInKeySpline}" Value="1.05" />
+                                                    </DoubleAnimationUsingKeyFrames>
+                                                    <DoubleAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Opacity">
+                                                        <DiscreteDoubleKeyFrame KeyTime="0:0:0" Value="1.0" />
+                                                        <LinearDoubleKeyFrame KeyTime="{StaticResource ControlFasterAnimationDuration}" Value="0.0" />
+                                                    </DoubleAnimationUsingKeyFrames>
+                                                </Storyboard>
+                                            </VisualTransition>
+                                            <VisualTransition To="DialogShowing">
+                                                <Storyboard>
+                                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Visibility">
+                                                        <DiscreteObjectKeyFrame KeyTime="0:0:0" Value="Visible" />
+                                                    </ObjectAnimationUsingKeyFrames>
+                                                    <DoubleAnimationUsingKeyFrames Storyboard.TargetName="ScaleTransform" Storyboard.TargetProperty="ScaleX">
+                                                        <DiscreteDoubleKeyFrame KeyTime="0:0:0" Value="1.05" />
+                                                        <SplineDoubleKeyFrame KeyTime="{StaticResource ControlNormalAnimationDuration}" KeySpline="{StaticResource ControlFastOutSlowInKeySpline}" Value="1.0" />
+                                                    </DoubleAnimationUsingKeyFrames>
+                                                    <DoubleAnimationUsingKeyFrames Storyboard.TargetName="ScaleTransform" Storyboard.TargetProperty="ScaleY">
+                                                        <DiscreteDoubleKeyFrame KeyTime="0:0:0" Value="1.05" />
+                                                        <SplineDoubleKeyFrame KeyTime="{StaticResource ControlNormalAnimationDuration}" KeySpline="{StaticResource ControlFastOutSlowInKeySpline}" Value="1.0" />
+                                                    </DoubleAnimationUsingKeyFrames>
+                                                    <DoubleAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Opacity">
+                                                        <DiscreteDoubleKeyFrame KeyTime="0:0:0" Value="0.0" />
+                                                        <LinearDoubleKeyFrame KeyTime="{StaticResource ControlFasterAnimationDuration}" Value="1.0" />
+                                                    </DoubleAnimationUsingKeyFrames>
+                                                </Storyboard>
+                                            </VisualTransition>
+                                        </VisualStateGroup.Transitions>
+                                        <VisualState x:Name="DialogHidden" />
+                                        <VisualState x:Name="DialogShowing">
+                                            <VisualState.Setters>
+                                                <Setter Target="PrimaryButton.IsTabStop" Value="True" />
+                                                <Setter Target="SecondaryButton.IsTabStop" Value="True" />
+                                                <Setter Target="CloseButton.IsTabStop" Value="True" />
+                                                <Setter Target="LayoutRoot.Visibility" Value="Visible" />
+                                                <Setter Target="BackgroundElement.TabFocusNavigation" Value="Cycle" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="DialogShowingWithoutSmokeLayer">
+                                            <VisualState.Setters>
+                                                <Setter Target="PrimaryButton.IsTabStop" Value="True" />
+                                                <Setter Target="SecondaryButton.IsTabStop" Value="True" />
+                                                <Setter Target="CloseButton.IsTabStop" Value="True" />
+                                                <Setter Target="LayoutRoot.Visibility" Value="Visible" />
+                                                <Setter Target="LayoutRoot.Background" Value="{x:Null}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="DialogSizingStates">
+                                        <VisualState x:Name="DefaultDialogSizing" />
+                                        <VisualState x:Name="FullDialogSizing">
+                                            <VisualState.Setters>
+                                                <Setter Target="BackgroundElement.VerticalAlignment" Value="Stretch" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="ButtonsVisibilityStates">
+                                        <VisualState x:Name="AllVisible">
+                                            <VisualState.Setters>
+                                                <Setter Target="PrimaryCloseSpacer.Width" Value="{ThemeResource ContentDialogButtonSpacing}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="NoneVisible">
+                                            <VisualState.Setters>
+                                                <Setter Target="CommandSpace.Visibility" Value="Collapsed" />
+                                                <Setter Target="PrimaryCloseSpacer.Width" Value="0" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="PrimaryVisible">
+                                            <VisualState.Setters>
+                                                <Setter Target="SecondaryButton.Visibility" Value="Collapsed" />
+                                                <Setter Target="CloseButton.Visibility" Value="Collapsed" />
+                                                <Setter Target="PrimaryCloseSpacer.Width" Value="0" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="SecondaryVisible">
+                                            <VisualState.Setters>
+                                                <Setter Target="PrimaryButton.Visibility" Value="Collapsed" />
+                                                <Setter Target="CloseButton.Visibility" Value="Collapsed" />
+                                                <Setter Target="PrimaryCloseSpacer.Width" Value="0" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CloseVisible">
+                                            <VisualState.Setters>
+                                                <Setter Target="PrimaryButton.Visibility" Value="Collapsed" />
+                                                <Setter Target="SecondaryButton.Visibility" Value="Collapsed" />
+                                                <Setter Target="PrimaryCloseSpacer.Width" Value="0" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="PrimaryAndSecondaryVisible">
+                                            <VisualState.Setters>
+                                                <Setter Target="CloseButton.Visibility" Value="Collapsed" />
+                                                <Setter Target="PrimaryCloseSpacer.Width" Value="0" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="PrimaryAndCloseVisible">
+                                            <VisualState.Setters>
+                                                <Setter Target="SecondaryButton.Visibility" Value="Collapsed" />
+                                                <Setter Target="PrimaryCloseSpacer.Width" Value="{ThemeResource ContentDialogButtonSpacing}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="SecondaryAndCloseVisible">
+                                            <VisualState.Setters>
+                                                <Setter Target="PrimaryButton.Visibility" Value="Collapsed" />
+                                                <Setter Target="PrimaryCloseSpacer.Width" Value="0" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="DefaultButtonStates">
+                                        <VisualState x:Name="NoDefaultButton" />
+                                        <VisualState x:Name="PrimaryAsDefaultButton" />
+                                        <VisualState x:Name="SecondaryAsDefaultButton" />
+                                        <VisualState x:Name="CloseAsDefaultButton" />
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="DialogBorderStates">
+                                        <VisualState x:Name="NoBorder" />
+                                        <VisualState x:Name="AccentColorBorder">
+                                            <VisualState.Setters>
+                                                <Setter Target="BackgroundElement.BorderBrush" Value="{ThemeResource SystemControlForegroundAccentBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Grid x:Name="LayoutRoot" Visibility="Collapsed">
+                                    <Rectangle x:Name="SmokeLayerBackground" Fill="{ThemeResource ContentDialogSmokeFill}" />
+                                    <Border
+                                        x:Name="BackgroundElement"
+                                        Background="{TemplateBinding Background}"
+                                        FlowDirection="{TemplateBinding FlowDirection}"
+                                        BorderThickness="{TemplateBinding BorderThickness}"
+                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                        BackgroundSizing="InnerBorderEdge"
+                                        CornerRadius="{TemplateBinding CornerRadius}"
+                                        MinWidth="{ThemeResource ContentDialogMinWidth}"
+                                        MaxWidth="{ThemeResource ContentDialogMaxWidth}"
+                                        MinHeight="{ThemeResource ContentDialogMinHeight}"
+                                        MaxHeight="{ThemeResource ContentDialogMaxHeight}"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        RenderTransformOrigin="0.5,0.5">
+                                        <Border.RenderTransform>
+                                            <ScaleTransform x:Name="ScaleTransform" />
+                                        </Border.RenderTransform>
+                                        <Grid x:Name="DialogSpace" CornerRadius="{TemplateBinding CornerRadius}">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="*" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <ScrollViewer
+                                                x:Name="ContentScrollViewer"
+                                                HorizontalScrollBarVisibility="Disabled"
+                                                VerticalScrollBarVisibility="Disabled"
+                                                ZoomMode="Disabled"
+                                                IsTabStop="False">
+                                                <Grid
+                                                    Background="{ThemeResource ContentDialogTopOverlay}"
+                                                    Padding="{ThemeResource ContentDialogPadding}"
+                                                    BorderThickness="{ThemeResource ContentDialogSeparatorThickness}"
+                                                    BorderBrush="{ThemeResource ContentDialogSeparatorBorderBrush}">
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="*" />
+                                                    </Grid.RowDefinitions>
+                                                    <ContentControl
+                                                        x:Name="Title"
+                                                        Margin="{ThemeResource ContentDialogTitleMargin}"
+                                                        Content="{TemplateBinding Title}"
+                                                        ContentTemplate="{TemplateBinding TitleTemplate}"
+                                                        FontSize="20"
+                                                        FontFamily="{StaticResource ContentControlThemeFontFamily}"
+                                                        FontWeight="SemiBold"
+                                                        Foreground="{TemplateBinding Foreground}"
+                                                        HorizontalAlignment="Left"
+                                                        VerticalAlignment="Top"
+                                                        IsTabStop="False">
+                                                        <ContentControl.Template>
+                                                            <ControlTemplate TargetType="ContentControl">
+                                                                <ContentPresenter
+                                                                    Content="{TemplateBinding Content}"
+                                                                    MaxLines="2"
+                                                                    TextWrapping="Wrap"
+                                                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                                    Margin="{TemplateBinding Padding}"
+                                                                    ContentTransitions="{TemplateBinding ContentTransitions}"
+                                                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                                            </ControlTemplate>
+                                                        </ContentControl.Template>
+                                                    </ContentControl>
+                                                    <ContentPresenter
+                                                        x:Name="Content"
+                                                        Grid.Row="1"
+                                                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                        Content="{TemplateBinding Content}"
+                                                        FontSize="{StaticResource ControlContentThemeFontSize}"
+                                                        FontFamily="{StaticResource ContentControlThemeFontFamily}"
+                                                        Foreground="{TemplateBinding Foreground}"
+                                                        TextWrapping="Wrap" />
+                                                </Grid>
+                                            </ScrollViewer>
+                                            <Grid
+                                                x:Name="CommandSpace"
+                                                Grid.Row="1"
+                                                HorizontalAlignment="Stretch"
+                                                VerticalAlignment="Bottom"
+                                                XYFocusKeyboardNavigation="Enabled"
+                                                Padding="{ThemeResource ContentDialogPadding}"
+                                                Background="{TemplateBinding Background}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition x:Name="SecondaryColumn" Width="*" />
+                                                    <ColumnDefinition x:Name="PrimaryColumn" Width="Auto" />
+                                                    <ColumnDefinition x:Name="PrimaryCloseSpacer" Width="0" />
+                                                    <ColumnDefinition x:Name="CloseColumn" Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button
+                                                    x:Name="SecondaryButton"
+                                                    Grid.Column="0"
+                                                    IsTabStop="False"
+                                                    Content="{TemplateBinding SecondaryButtonText}"
+                                                    IsEnabled="{TemplateBinding IsSecondaryButtonEnabled}"
+                                                    Style="{TemplateBinding SecondaryButtonStyle}"
+                                                    ElementSoundMode="FocusOnly"
+                                                    HorizontalAlignment="Left"
+                                                    Margin="0,0,12,0" />
+                                                <Button
+                                                    x:Name="PrimaryButton"
+                                                    Grid.Column="1"
+                                                    IsTabStop="False"
+                                                    Content="{TemplateBinding PrimaryButtonText}"
+                                                    IsEnabled="{TemplateBinding IsPrimaryButtonEnabled}"
+                                                    Style="{TemplateBinding PrimaryButtonStyle}"
+                                                    ElementSoundMode="FocusOnly"
+                                                    HorizontalAlignment="Right" />
+                                                <Button
+                                                    x:Name="CloseButton"
+                                                    Grid.Column="3"
+                                                    IsTabStop="False"
+                                                    Content="{TemplateBinding CloseButtonText}"
+                                                    Style="{TemplateBinding CloseButtonStyle}"
+                                                    ElementSoundMode="FocusOnly"
+                                                    HorizontalAlignment="Right" />
+                                            </Grid>
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
         </ResourceDictionary>
     </Application.Resources>

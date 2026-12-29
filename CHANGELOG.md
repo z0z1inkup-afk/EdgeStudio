@@ -4,6 +4,23 @@
 
 ---
 
+## [v3.10.0] - 2026-12-29
+
+### ✨ 全新「深空液态玻璃」图标体系与开始菜单磁贴适配
+- **10 帧零锯齿超椭圆桌面图标**（`src/Assets/generate_app_icons.py`、`src/app.ico`）：基于数学连续曲率超椭圆（`p = 4.6`）+ 4×~8× 超采样抗锯齿重塑品牌图标（深曜石渐变底座、冰青→天蓝→靛紫磁吸轨道、叠层磨砂液态玻璃浮窗与右上置顶星点），彻底消除旧图标边框锯齿；完整内嵌 10 个尺寸帧（`16/20/24/32/40/48/64` 为 32-bit BGRA DIB，`96/128/256` 为无损 PNG）。
+- **按 DPI 精准加载任务栏图标 & 系统托盘视觉统一**（`src/MainWindow.xaml.cs`、`src/NativeMethods.cs`、`src/NativeTrayIcon.cs`）：`ApplyWindowTaskbarIcon` 通过 `GetSystemMetricsForDpi` 按当前窗口 DPI 动态加载对应图标帧（切换前释放旧句柄）；系统托盘 `CreateMinimalistHighContrastIcon` 同步升级为深空液态玻璃超椭圆贴边图标（保留 4×4 超采样、Straight BGRA 与右下角状态徽标）。
+- **Win10 / Win11 开始菜单磁贴适配与自动刷新**（`src/Assets/Tile150x150.png`、`src/Assets/Tile70x70.png`、`src/EdgeStudio.VisualElementsManifest.root.xml`、`src/EdgeStudio.VisualElementsManifest.app.xml`、`src/build.ps1`、`src/package.ps1`、`src/UpdateService.cs`）：新增透明底高清磁贴 PNG 与双层 `EdgeStudio.VisualElementsManifest.xml`，构建/打包清理 `.xml` 时自动排除并校验存在性；在线更新自动同步根目录清单并轻触开始菜单快捷方式时间戳以触发缓存刷新。
+
+### 🧭 原生 WinUI 3 书签右键菜单与实时快调小卡片
+- **高清原生书签右键菜单**（`src/BookmarkContextMenuFlyout.cs`、`src/EdgeBookmarkManager.cs`）：使用 DirectWrite + HarmonyOS Sans SC 原生 WinUI 3 浮窗替代旧 GDI+ 离屏菜单，分组排版清晰直观，内置「隐藏/显示任务栏图标」「隐藏/显示托盘图标」双向切换。
+- **书签顶帽实时快调小卡片**（`src/BookmarkQuickFlyout.cs`、`src/AppConfig.cs`）：紧贴书签组侧边弹出轻量置顶调节卡片，支持在「书签设置 → 触发与交互」自定义显示模块（`BookmarkQuickPanelSettings`），实时调节触发方式、透明度、形态、置顶与暂停自动贴边，拖动停手 300ms 自动防抖落盘。
+
+### 🎨 边缘书签形态升级与全站 UI/托盘/主题/双语重构
+- **书签双形态与配色质感升级**（`src/BookmarkRenderers.cs`、`src/AppIconColorExtractor.cs`、`src/PersonalizationDialogs.cs`）：升级「多窗底座 / 独立书签（常驻标签 · 贴边细条）」双形态与配色质感配置，优化应用图标主色提取与高 DPI 抗锯齿渲染。
+- **主工作台、托盘面板与弹窗系统全面重构**（`src/MainWindow.xaml(.cs)`、`src/TrayFlyoutWindow.xaml(.cs)`、`src/SecondaryTrayFlyout.xaml(.cs)`、`src/TrayPrivacyDialogs.cs`、`src/ThemeManager.cs`、`src/Win11TrayEnumerator.cs`、`src/SystemTrayManager.cs`、`src/LocalizationService.cs`）：重构主界面、托盘右键快捷面板、二级托盘收纳仓及隐私锁弹窗布局与交互细节，优化 Win11 托盘枚举稳定性，补全无障碍自动化名称与全界面简体中文 / English 双语词条。
+
+---
+
 ## [v3.9.1] - 2026-12-28
 
 ### ⚡ 切窗流畅性全链路性能优化

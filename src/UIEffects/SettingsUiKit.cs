@@ -27,6 +27,19 @@ public static class SettingsUiKit
     public const double SubtextFontSize = 12.0;
     public const double SliderValueWidth = 44.0;
 
+    /// <summary>
+    /// 全局统一 6 色预设色板单一数据源（供「软件个性化与外观中心」与「置顶窗口高亮描边」共同引用）。
+    /// </summary>
+    public static readonly (string NameZh, string NameEn, string Hex)[] AccentColorPresets =
+    [
+        ("曜石", "Obsidian", "#09090B"),
+        ("钴蓝", "Cobalt", "#2563EB"),
+        ("翡翠", "Emerald", "#10B981"),
+        ("琥珀", "Amber", "#F59E0B"),
+        ("紫罗兰", "Violet", "#8B5CF6"),
+        ("珊瑚", "Coral", "#EF4444")
+    ];
+
     public static FontFamily FontRegular => ThemeManager.GetFontFamily("AppFontRegular");
     public static FontFamily FontMedium => ThemeManager.GetFontFamily("AppFontMedium");
     public static FontFamily EditorialFont => FontRegular;
@@ -38,11 +51,15 @@ public static class SettingsUiKit
         XamlRoot? xamlRoot,
         double chromeOverhead = 188,
         double minHeight = 220,
-        double maxHeight = 480)
+        double maxHeight = 480,
+        double maxDialogHeight = 680)
     {
         double hostH = xamlRoot?.Size.Height > 0 ? xamlRoot.Size.Height : 760;
-        double dlgMaxH = Math.Clamp(hostH - 56, 400, 680);
-        return Math.Clamp(dlgMaxH - chromeOverhead, minHeight, maxHeight);
+        double dlgMaxH = Math.Clamp(hostH - 48, 380, maxDialogHeight);
+        double available = dlgMaxH - chromeOverhead;
+        double effectiveMin = Math.Min(minHeight, Math.Max(120, available));
+        double effectiveMax = Math.Max(effectiveMin, maxHeight);
+        return Math.Clamp(available, effectiveMin, effectiveMax);
     }
 
     /// <summary>
@@ -98,6 +115,12 @@ public static class SettingsUiKit
         }
         return desiredWidth;
     }
+
+    /// <summary>
+    /// 标记弹窗 SecondaryButton 为弱化危险操作（置于底部栏最左侧，低饱和暗红默认态、Hover 显红带弱红底描边）。
+    /// </summary>
+    public static void MarkSecondaryButtonDestructive(ContentDialog dlg) =>
+        ThemeManager.MarkSecondaryButtonDestructive(dlg);
 
     /// <summary>
     /// 应用 App.xaml 中冻结的命名按钮样式。
@@ -201,8 +224,8 @@ public static class SettingsUiKit
         return new Border
         {
             CornerRadius = new CornerRadius(CardCornerRadius),
-            Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
-            BorderBrush = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226)),
+            Background = ThemeManager.GetBrush("ElevatedCardSurfaceBrush", Color.FromArgb(255, 255, 255, 255)),
+            BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
             BorderThickness = new Thickness(1),
             Padding = padding ?? new Thickness(16, 14, 16, 14),
             Child = stack
@@ -460,8 +483,8 @@ public static class SettingsUiKit
         var card = new Border
         {
             CornerRadius = new CornerRadius(CardCornerRadius),
-            Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
-            BorderBrush = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226)),
+            Background = ThemeManager.GetBrush("ElevatedCardSurfaceBrush", Color.FromArgb(255, 255, 255, 255)),
+            BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(12),
             VerticalAlignment = VerticalAlignment.Stretch
@@ -472,7 +495,7 @@ public static class SettingsUiKit
         wallpaperBox = new Border
         {
             CornerRadius = new CornerRadius(ControlCornerRadius),
-            BorderBrush = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226)),
+            BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
             BorderThickness = new Thickness(1),
             Clip = null,
             Child = stageContent
@@ -554,8 +577,8 @@ public static class SettingsUiKit
 
         return new Border
         {
-            Background = ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252)),
-            BorderBrush = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226)),
+            Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
+            BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(ControlCornerRadius),
             Padding = new Thickness(9, 3, 9, 3),
@@ -754,7 +777,7 @@ public sealed class SegmentedControlHost
     {
         bool isDark = ThemeManager.ResolveIsDark(App.Current?.Config?.Personalization);
         var trackBg = ThemeManager.GetBrush("HeroCanvasBgBrush", Color.FromArgb(255, 232, 237, 243));
-        var trackBorder = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
+        var trackBorder = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42));
         var activeBg = isDark
             ? ThemeManager.GetBrush("SubtleHoverBgBrush", Color.FromArgb(255, 44, 52, 47))
             : ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
@@ -922,19 +945,19 @@ public sealed class OptionCardRadioGroup
     public void RefreshTheme()
     {
         var accent = ThemeManager.GetBrush("AccentBrush", Color.FromArgb(255, 9, 9, 11));
-        var cardSurface = ThemeManager.GetBrush("CardSurfaceBrush", Color.FromArgb(255, 249, 250, 252));
+        var tonalBg = ThemeManager.GetBrush("TonalBgBrush", Color.FromArgb(26, 37, 99, 235));
         var subtleSurface = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245));
         var hoverSurface = ThemeManager.GetBrush("TileHoverBgBrush", Color.FromArgb(255, 238, 243, 248));
-        var hoverBorder = ThemeManager.GetBrush("TileHoverBorderBrush", Color.FromArgb(255, 186, 200, 216));
-        var hairline = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226));
+        var subtleBorder = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42));
+        var transparentBorder = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
         var inkMuted = ThemeManager.GetBrush("InkMutedBrush", Color.FromArgb(255, 90, 99, 112));
 
         for (int i = 0; i < _cards.Count; i++)
         {
             bool sel = i == SelectedIndex;
             bool hov = i == _hoveredIndex;
-            _cards[i].Background = sel ? cardSurface : (hov ? hoverSurface : subtleSurface);
-            _cards[i].BorderBrush = sel ? accent : (hov ? hoverBorder : hairline);
+            _cards[i].Background = sel ? tonalBg : (hov ? hoverSurface : subtleSurface);
+            _cards[i].BorderBrush = sel ? accent : (hov ? subtleBorder : transparentBorder);
             _cards[i].BorderThickness = new Thickness(sel ? 1.5 : 1);
             _outerRings[i].BorderBrush = sel ? accent : inkMuted;
             _innerDots[i].Background = accent;
@@ -974,28 +997,34 @@ public static class BookmarkThumbnailFactory
 
         if (shape == BookmarkShapeStyle.LuminousThread)
         {
-            var glow = new Border
+            // 独立书签：上下分开的两个独立贴边小标签，左侧带彩色边缘条
+            double[] tops = [8, 27];
+            foreach (double top in tops)
             {
-                Width = 11,
-                Height = 28,
-                CornerRadius = new CornerRadius(5.5),
-                Background = accent,
-                Opacity = 0.24
-            };
-            Canvas.SetLeft(glow, 11);
-            Canvas.SetTop(glow, 10);
-            canvas.Children.Add(glow);
+                var tab = new Border
+                {
+                    Width = 18,
+                    Height = 13,
+                    CornerRadius = new CornerRadius(0, 5, 5, 0),
+                    Background = shapeFill,
+                    BorderBrush = stroke,
+                    BorderThickness = new Thickness(1)
+                };
+                Canvas.SetLeft(tab, 11);
+                Canvas.SetTop(tab, top);
+                canvas.Children.Add(tab);
 
-            var thread = new Border
-            {
-                Width = 3.5,
-                Height = 24,
-                CornerRadius = new CornerRadius(1.75),
-                Background = accent
-            };
-            Canvas.SetLeft(thread, 12);
-            Canvas.SetTop(thread, 12);
-            canvas.Children.Add(thread);
+                var strip = new Border
+                {
+                    Width = 2.5,
+                    Height = 9,
+                    CornerRadius = new CornerRadius(1.25),
+                    Background = isSelected ? accent : stroke
+                };
+                Canvas.SetLeft(strip, 12.5);
+                Canvas.SetTop(strip, top + 2);
+                canvas.Children.Add(strip);
+            }
         }
         else
         {

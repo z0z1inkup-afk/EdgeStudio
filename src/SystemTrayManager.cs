@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.UI.Dispatching;
@@ -727,10 +728,126 @@ public sealed class SystemTrayManager : IDisposable
         }
     }
 
-    // ───────────────────────── 枚举路由 ─────────────────────────
+    // ───────────────────────── 枚举路由与快照缓存 ─────────────────────────
 
-    public static List<TrayIconInfo> EnumerateIcons(bool withIcons) =>
-        s_enumerator.GetTrayIcons(withIcons).ToList();
+    private static readonly ConcurrentDictionary<string, (int W, int H, byte[]? Bgra)> s_exeIconPixelCache =
+        new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object s_enumCacheLock = new();
+    private static List<TrayIconInfo>? s_cachedIconsWithPixels;
+    private static long s_cachedIconsTick;
+    private static int s_warmupInFlight;
+
+    public static List<TrayIconInfo> EnumerateIcons(bool withIcons)
+    {
+        var list = s_enumerator.GetTrayIcons(withIcons).ToList();
+        if (withIcons)
+        {
+            lock (s_enumCacheLock)
+            {
+                s_cachedIconsWithPixels = list;
+                s_cachedIconsTick = Environment.TickCount64;
+            }
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// 零 I/O、零枚举直接探测托盘内存缓存中已提取的进程预乘 BGRA 图标像素与可执行文件路径。
+    /// </summary>
+    public static bool TryPeekCachedProcessIcon(
+        string processName,
+        out int width,
+        out int height,
+        out byte[]? premultipliedBgra,
+        out string? exePath)
+    {
+        width = 0;
+        height = 0;
+        premultipliedBgra = null;
+        exePath = null;
+        if (string.IsNullOrWhiteSpace(processName))
+            return false;
+
+        lock (s_gate)
+        {
+            foreach (var dict in new[] { s_hidden, s_tempReleasedAll, s_singleTempReleased })
+            {
+                foreach (var entry in dict.Values)
+                {
+                    if (!string.Equals(entry.Proc, processName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (string.IsNullOrWhiteSpace(exePath) && !string.IsNullOrWhiteSpace(entry.ExePath))
+                        exePath = entry.ExePath;
+                    if (entry.IconBgra != null && entry.IconWidth > 0 && entry.IconHeight > 0)
+                    {
+                        width = entry.IconWidth;
+                        height = entry.IconHeight;
+                        premultipliedBgra = entry.IconBgra;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        lock (s_enumCacheLock)
+        {
+            if (s_cachedIconsWithPixels != null)
+            {
+                foreach (var item in s_cachedIconsWithPixels)
+                {
+                    if (!string.Equals(item.ProcessName, processName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (string.IsNullOrWhiteSpace(exePath) && !string.IsNullOrWhiteSpace(item.ExePath))
+                        exePath = item.ExePath;
+                    if (item.IconBgra != null && item.IconWidth > 0 && item.IconHeight > 0)
+                    {
+                        width = item.IconWidth;
+                        height = item.IconHeight;
+                        premultipliedBgra = item.IconBgra;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    public static bool TryGetCachedIconsSnapshot(out List<TrayIconInfo> icons, out long ageMs)
+    {
+        lock (s_enumCacheLock)
+        {
+            if (s_cachedIconsWithPixels != null)
+            {
+                icons = [.. s_cachedIconsWithPixels];
+                ageMs = Math.Max(0, Environment.TickCount64 - s_cachedIconsTick);
+                return true;
+            }
+        }
+        icons = [];
+        ageMs = long.MaxValue;
+        return false;
+    }
+
+    public static void TriggerBackgroundIconCacheWarmup(int minIntervalMs = 6000)
+    {
+        if (s_activeInstance != null && Volatile.Read(ref s_activeInstance._pollInFlight) != 0)
+            return;
+        lock (s_enumCacheLock)
+        {
+            if (s_cachedIconsWithPixels != null && Environment.TickCount64 - s_cachedIconsTick < minIntervalMs)
+                return;
+        }
+        if (Interlocked.CompareExchange(ref s_warmupInFlight, 1, 0) != 0)
+            return;
+
+        _ = Task.Run(() =>
+        {
+            try { EnumerateIcons(withIcons: true); }
+            catch { }
+            finally { Interlocked.Exchange(ref s_warmupInFlight, 0); }
+        });
+    }
 
     internal static bool IsHiddenByUs(IntPtr ownerHwnd, uint uid, Guid guidItem = default)
     {
@@ -1772,12 +1889,26 @@ public sealed class SystemTrayManager : IDisposable
         bgra = null;
         if (string.IsNullOrWhiteSpace(exePath)) return false;
 
+        if (s_exeIconPixelCache.TryGetValue(exePath, out var cached))
+        {
+            w = cached.W;
+            h = cached.H;
+            bgra = cached.Bgra;
+            return bgra != null;
+        }
+
+        var large = new IntPtr[1];
         var small = new IntPtr[1];
+        bool ok = false;
         try
         {
-            if (Win32.ExtractIconExW(exePath, 0, null, small, 1) > 0 && small[0] != IntPtr.Zero)
+            uint extracted = Win32.ExtractIconExW(exePath, 0, large, small, 1);
+            if (extracted > 0)
             {
-                return TryIconToBgra(small[0], out w, out h, out bgra);
+                if (small[0] != IntPtr.Zero)
+                    ok = TryIconToBgra(small[0], out w, out h, out bgra);
+                if (!ok && large[0] != IntPtr.Zero)
+                    ok = TryIconToBgra(large[0], out w, out h, out bgra);
             }
         }
         catch
@@ -1787,8 +1918,13 @@ public sealed class SystemTrayManager : IDisposable
         finally
         {
             if (small[0] != IntPtr.Zero) Win32.DestroyIcon(small[0]);
+            if (large[0] != IntPtr.Zero) Win32.DestroyIcon(large[0]);
         }
-        return false;
+
+        if (s_exeIconPixelCache.Count > 256)
+            s_exeIconPixelCache.Clear();
+        s_exeIconPixelCache[exePath] = (w, h, bgra);
+        return ok;
     }
 
     private static bool TryIconToBgra(IntPtr hIcon, out int w, out int h, out byte[]? bgra)

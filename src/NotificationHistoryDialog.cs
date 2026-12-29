@@ -1,5 +1,6 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using SteamEdgeHide.UIEffects;
@@ -21,7 +22,7 @@ public static class NotificationHistoryDialog
         SettingsUiKit.ConfigureDialog(dlg, targetWidth: 620, minWidth: 520, maxWidth: 680, maxHeight: 640, xamlRoot: xamlRoot);
 
         double contentW = SettingsUiKit.ComputeResponsiveContentWidth(xamlRoot, 580, 420);
-        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 180, minHeight: 240, maxHeight: 460);
+        double scrollMaxH = SettingsUiKit.ComputeResponsiveScrollMaxHeight(xamlRoot, chromeOverhead: 204, minHeight: 180, maxHeight: 450, maxDialogHeight: 640);
 
         var btnClearAll = new Button
         {
@@ -32,6 +33,7 @@ public static class NotificationHistoryDialog
             FontSize = 12,
             Language = LocalizationService.IsEnglish ? "en-US" : "zh-CN"
         };
+        AutomationProperties.SetName(btnClearAll, LocalizationService.Tr("清空记录", "Clear All"));
         SettingsUiKit.ApplyButtonStyle(btnClearAll, "DangerGhostButtonStyle");
         InteractionMotionHelper.AttachTactilePressFeedback(btnClearAll, hoverScale: 1.0f, pressScale: 0.96f);
 
@@ -43,7 +45,7 @@ public static class NotificationHistoryDialog
                 "Stored in memory only for this session (never written to disk). Click Open Chat to jump directly to the conversation."),
             rightControl: btnClearAll));
 
-        var listStack = new StackPanel { Spacing = 8, Padding = new Thickness(0, 0, 4, 4) };
+        var listStack = new StackPanel { Spacing = 8, Padding = new Thickness(0, 2, 4, 8) };
         var scroll = new ScrollViewer
         {
             MaxHeight = scrollMaxH,
@@ -65,8 +67,8 @@ public static class NotificationHistoryDialog
                 listStack.Children.Add(new Border
                 {
                     CornerRadius = new CornerRadius(12),
-                    Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
-                    BorderBrush = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226)),
+                    Background = ThemeManager.GetBrush("ElevatedCardSurfaceBrush", Color.FromArgb(255, 255, 255, 255)),
+                    BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(20, 28, 20, 28),
                     Child = new TextBlock
@@ -99,8 +101,8 @@ public static class NotificationHistoryDialog
                 var rowBorder = new Border
                 {
                     CornerRadius = new CornerRadius(10),
-                    Background = ThemeManager.GetBrush("SubtleSurfaceBrush", Color.FromArgb(255, 235, 240, 245)),
-                    BorderBrush = ThemeManager.GetBrush("HairlineBorderBrush", Color.FromArgb(255, 208, 216, 226)),
+                    Background = ThemeManager.GetBrush("ElevatedCardSurfaceBrush", Color.FromArgb(255, 255, 255, 255)),
+                    BorderBrush = ThemeManager.GetBrush("ContainerSubtleBorderBrush", Color.FromArgb(24, 15, 23, 42)),
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(12, 10, 12, 10)
                 };
@@ -179,6 +181,11 @@ public static class NotificationHistoryDialog
                         FontSize = 11.5
                     };
                     SettingsUiKit.ApplyButtonStyle(btnMute, "SubtleGhostButtonStyle");
+                    AutomationProperties.SetName(
+                        btnMute,
+                        isMuted
+                            ? LocalizationService.Tr($"已屏蔽 {senderDisplay}", $"Muted {senderDisplay}")
+                            : LocalizationService.Tr($"屏蔽 {senderDisplay}", $"Mute {senderDisplay}"));
                     var captured = msg;
                     btnMute.Click += (_, _) =>
                     {
@@ -197,6 +204,9 @@ public static class NotificationHistoryDialog
                     FontSize = 11.5
                 };
                 SettingsUiKit.ApplyButtonStyle(btnOpen, "RowActionButtonStyle");
+                AutomationProperties.SetName(
+                    btnOpen,
+                    LocalizationService.Tr($"定位 {appLabel} 会话: {senderDisplay}", $"Open {appLabel} chat: {senderDisplay}"));
                 var capturedOpen = msg;
                 btnOpen.Click += (_, _) =>
                 {
