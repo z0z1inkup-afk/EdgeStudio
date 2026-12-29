@@ -4067,8 +4067,9 @@ public sealed class EdgeHideController : IDisposable
             NativeMethods.SetWindowLong(s.Hwnd, NativeMethods.GWL_EXSTYLE, targetEx);
         }
 
-        // 先设置 Alpha=0 全透明，再保持可见并原地沉底，避免 Qt 窗口边界钳位回弹或闪烁
+        // 先设置 Alpha=0 全透明并静音 DWM 边框/阴影，再保持可见并原地沉底，避免 Qt 窗口边界钳位回弹或幽灵空框残留
         NativeMethods.SetLayeredWindowAttributes(s.Hwnd, 0, 0, NativeMethods.LWA_ALPHA);
+        NativeMethods.SetDwmTransparentHideVisualMuted(s.Hwnd, muted: true);
         if (!NativeMethods.IsWindowVisible(s.Hwnd))
         {
             NativeMethods.ShowWindow(s.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
@@ -4112,6 +4113,8 @@ public sealed class EdgeHideController : IDisposable
                     NativeMethods.SetLayeredWindowAttributes(s.Hwnd, 0, 255, NativeMethods.LWA_ALPHA);
                     needHeal = true;
                 }
+
+                NativeMethods.SetDwmTransparentHideVisualMuted(s.Hwnd, muted: false);
 
                 int restoredEx = curEx;
                 if (s.HasSavedPreHideExStyle)

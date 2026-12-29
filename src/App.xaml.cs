@@ -1895,6 +1895,7 @@ public partial class App : Application
             _config.Bookmark.DesktopLyricsLocked);
         _controller.SetActiveMediaFlyoutTarget(hov.TargetHwnd);
         _mediaMiniPlayerOverlay.ShowForAnchor(hov);
+        _mediaControlService?.RequestRefreshForProcess(hov.ProcessName);
     }
 
     private void HideMediaMiniPlayer(bool animated = false)

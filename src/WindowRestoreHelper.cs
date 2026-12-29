@@ -36,7 +36,11 @@ namespace SteamEdgeHide
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint SWP_FRAMECHANGED = 0x0020;
         private const uint SWP_ASYNCWINDOWPOS = 0x4000;
+        private const int DWMWA_NCRENDERING_POLICY = 2;
+        private const int DWMNCRP_USEWINDOWSTYLE = 0;
         private const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
+        private const int DWMWA_BORDER_COLOR = 34;
+        private const int DWMWA_COLOR_DEFAULT = unchecked((int)0xFFFFFFFF);
         private const int GWL_EXSTYLE = -20;
         private const int WS_EX_TRANSPARENT = 0x00000020;
         private const int WS_EX_LAYERED = 0x00080000;
@@ -630,6 +634,23 @@ namespace SteamEdgeHide
                 if (hasLayered && (lowAlpha || hasTransparent))
                 {
                     SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                }
+
+                // 同步恢复可能被透明驻留静音的 DWM 非客户区渲染与 Win11 边框色
+                if (hasTransparent || lowAlpha)
+                {
+                    try
+                    {
+                        int ncPolicy = DWMNCRP_USEWINDOWSTYLE;
+                        DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, ref ncPolicy, sizeof(int));
+                    }
+                    catch { }
+                    try
+                    {
+                        int borderColor = DWMWA_COLOR_DEFAULT;
+                        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
+                    }
+                    catch { }
                 }
 
                 if (hasTransparent || lowAlpha)

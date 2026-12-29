@@ -1,4 +1,7 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+using Windows.Foundation;
 using Windows.Graphics.Imaging;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
@@ -26,6 +29,10 @@ public sealed record MediaTrackSnapshot(
 
 /// <summary>
 /// Windows 原生 SMTC 媒体会话监听与控制服务（Win10 1809+ / Win11 通用，零 DLL 注入）。
+/// - 稳定 TrackedSession 键（绝不使用 RuntimeHelpers.GetHashCode，避免 CsWinRT 包装实例变化导致新歌被丢弃）；
+/// - 单调递增 RefreshSeq 防异步并发乱序反写；
+/// - 禁止缓存 null 封面，防止切歌瞬间空流污染缓存；
+/// - 切歌延迟补拉 + 播放态轻量保鲜 + 网易云 OrpheusBrowserHost 窗口标题交叉纠偏。
 /// </summary>
 public sealed class MediaControlService : IDisposable
 {
@@ -38,15 +45,36 @@ public sealed class MediaControlService : IDisposable
         byte G,
         byte B);
 
+    private sealed class TrackedSession
+    {
+        public string Key { get; }
+        public string AppId { get; }
+        public GlobalSystemMediaTransportControlsSession Session { get; }
+        public long RefreshSeq;
+        public TypedEventHandler<GlobalSystemMediaTransportControlsSession, MediaPropertiesChangedEventArgs>? MediaPropsHandler;
+        public TypedEventHandler<GlobalSystemMediaTransportControlsSession, PlaybackInfoChangedEventArgs>? PlaybackInfoHandler;
+        public TypedEventHandler<GlobalSystemMediaTransportControlsSession, TimelinePropertiesChangedEventArgs>? TimelineHandler;
+
+        public TrackedSession(string key, string appId, GlobalSystemMediaTransportControlsSession session)
+        {
+            Key = key;
+            AppId = appId;
+            Session = session;
+        }
+    }
+
     private readonly object _gate = new();
-    private readonly Dictionary<string, GlobalSystemMediaTransportControlsSession> _sessions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, TrackedSession> _trackedSessions = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, MediaTrackSnapshot> _snapshots = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, CachedCoverInfo?> _thumbnailCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, CachedCoverInfo> _thumbnailCache = new(StringComparer.Ordinal);
     private readonly Queue<string> _thumbnailOrder = new();
 
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
+    private System.Threading.Timer? _keepFreshTimer;
     private bool _disposed;
     private int _initStarted;
+    private long _nextSessionId;
+    private int _keepFreshBusy;
 
     public event Action? MediaStateChanged;
 
@@ -68,6 +96,11 @@ public sealed class MediaControlService : IDisposable
             mgr.SessionsChanged += OnSessionsChanged;
             mgr.CurrentSessionChanged += OnCurrentSessionChanged;
             await SyncAllSessionsAsync();
+
+            if (!_disposed)
+            {
+                _keepFreshTimer = new System.Threading.Timer(OnKeepFreshTick, null, 3000, 3000);
+            }
         }
         catch
         {
@@ -84,7 +117,40 @@ public sealed class MediaControlService : IDisposable
     private void OnCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args)
     {
         if (_disposed) return;
-        MediaStateChanged?.Invoke();
+        _ = SyncAllSessionsAsync();
+    }
+
+    private void OnKeepFreshTick(object? state)
+    {
+        if (_disposed) return;
+        if (Interlocked.Exchange(ref _keepFreshBusy, 1) != 0) return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                List<TrackedSession> activeList;
+                lock (_gate)
+                {
+                    if (_trackedSessions.Count == 0) return;
+                    activeList = _trackedSessions.Values
+                        .Where(t => _snapshots.TryGetValue(t.Key, out var s) && s.IsPlaying)
+                        .ToList();
+                }
+
+                // 仅当存在处于播放状态的会话时才轻量保鲜检查；无播放会话时完全休眠 0 开销
+                foreach (var tracked in activeList)
+                {
+                    if (_disposed) break;
+                    await RefreshSessionSnapshotAsync(tracked, raiseChanged: true, onlyRaiseIfChanged: true);
+                }
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _keepFreshBusy, 0);
+            }
+        });
     }
 
     private async Task SyncAllSessionsAsync()
@@ -102,57 +168,91 @@ public sealed class MediaControlService : IDisposable
             return;
         }
 
-        var nextMap = new Dictionary<string, GlobalSystemMediaTransportControlsSession>(StringComparer.OrdinalIgnoreCase);
-        var added = new List<(string Key, GlobalSystemMediaTransportControlsSession Session)>();
-        var removed = new List<GlobalSystemMediaTransportControlsSession>();
+        var existingSnapshot = new List<TrackedSession>();
+        lock (_gate)
+        {
+            existingSnapshot.AddRange(_trackedSessions.Values);
+        }
 
+        var matchedOld = new HashSet<TrackedSession>();
+        var currentEntries = new List<(GlobalSystemMediaTransportControlsSession Session, string AppId)>(currentList.Count);
         foreach (var s in currentList)
         {
-            string key = BuildSessionKey(s);
-            if (!string.IsNullOrEmpty(key) && !nextMap.ContainsKey(key))
+            string appId = SafeGetAppId(s);
+            currentEntries.Add((s, appId));
+        }
+
+        var appCountsNew = currentEntries
+            .GroupBy(e => e.AppId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+        var appCountsOld = existingSnapshot
+            .GroupBy(t => t.AppId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
+        var nextTracked = new List<TrackedSession>(currentEntries.Count);
+        var added = new List<TrackedSession>();
+        var toRefresh = new List<TrackedSession>();
+
+        foreach (var (s, appId) in currentEntries)
+        {
+            // 优先通过 WinRT COM 身份等价匹配既有会话
+            TrackedSession? match = existingSnapshot.FirstOrDefault(t => !matchedOld.Contains(t) && SafeSessionsEqual(t.Session, s));
+
+            // 单会话应用兜底：避免 CsWinRT 投影包装重建导致误卸载与身份漂移
+            if (match == null &&
+                appCountsNew.TryGetValue(appId, out int nc) && nc == 1 &&
+                appCountsOld.TryGetValue(appId, out int oc) && oc == 1)
             {
-                nextMap[key] = s;
+                match = existingSnapshot.FirstOrDefault(t =>
+                    !matchedOld.Contains(t) &&
+                    string.Equals(t.AppId, appId, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (match != null)
+            {
+                matchedOld.Add(match);
+                nextTracked.Add(match);
+                toRefresh.Add(match);
+            }
+            else
+            {
+                long id = Interlocked.Increment(ref _nextSessionId);
+                string key = string.IsNullOrEmpty(appId) ? $"smtc#{id}" : $"{appId}#{id}";
+                var tracked = new TrackedSession(key, appId, s);
+                nextTracked.Add(tracked);
+                added.Add(tracked);
+                toRefresh.Add(tracked);
             }
         }
+
+        var removed = existingSnapshot.Where(t => !matchedOld.Contains(t)).ToList();
 
         lock (_gate)
         {
-            foreach (var kv in _sessions)
+            _trackedSessions.Clear();
+            foreach (var t in nextTracked)
             {
-                if (!nextMap.ContainsKey(kv.Key))
-                {
-                    removed.Add(kv.Value);
-                    _snapshots.Remove(kv.Key);
-                }
+                _trackedSessions[t.Key] = t;
             }
-
-            foreach (var kv in nextMap)
+            foreach (var old in removed)
             {
-                if (!_sessions.ContainsKey(kv.Key))
-                {
-                    _sessions[kv.Key] = kv.Value;
-                    added.Add((kv.Key, kv.Value));
-                }
-            }
-
-            foreach (var kv in _sessions.ToList())
-            {
-                if (!nextMap.ContainsKey(kv.Key))
-                {
-                    _sessions.Remove(kv.Key);
-                }
+                _snapshots.Remove(old.Key);
             }
         }
 
-        foreach (var oldSession in removed)
+        foreach (var old in removed)
         {
-            UnhookSession(oldSession);
+            UnhookSession(old);
         }
 
-        foreach (var (key, newSession) in added)
+        foreach (var newTracked in added)
         {
-            HookSession(newSession);
-            await RefreshSessionSnapshotAsync(key, newSession, raiseChanged: false);
+            HookSession(newTracked);
+        }
+
+        foreach (var t in toRefresh)
+        {
+            await RefreshSessionSnapshotAsync(t, raiseChanged: false);
         }
 
         if (!_disposed)
@@ -161,57 +261,69 @@ public sealed class MediaControlService : IDisposable
         }
     }
 
-    private void HookSession(GlobalSystemMediaTransportControlsSession session)
+    private void HookSession(TrackedSession tracked)
     {
         try
         {
-            session.MediaPropertiesChanged += OnSessionMediaPropertiesChanged;
-            session.PlaybackInfoChanged += OnSessionPlaybackInfoChanged;
-            session.TimelinePropertiesChanged += OnSessionTimelinePropertiesChanged;
+            // 直接闭包绑定稳定 tracked 对象，不再对 callback 的 sender 重新算 GetHashCode
+            tracked.MediaPropsHandler = (_, _) =>
+            {
+                if (_disposed) return;
+                _ = RefreshSessionSnapshotAsync(tracked, raiseChanged: true);
+            };
+            tracked.PlaybackInfoHandler = (_, _) =>
+            {
+                if (_disposed) return;
+                _ = RefreshSessionSnapshotAsync(tracked, raiseChanged: true);
+            };
+            tracked.TimelineHandler = (_, _) =>
+            {
+                if (_disposed) return;
+                _ = RefreshSessionSnapshotAsync(tracked, raiseChanged: true);
+            };
+
+            tracked.Session.MediaPropertiesChanged += tracked.MediaPropsHandler;
+            tracked.Session.PlaybackInfoChanged += tracked.PlaybackInfoHandler;
+            tracked.Session.TimelinePropertiesChanged += tracked.TimelineHandler;
         }
         catch { }
     }
 
-    private void UnhookSession(GlobalSystemMediaTransportControlsSession session)
+    private static void UnhookSession(TrackedSession tracked)
     {
         try
         {
-            session.MediaPropertiesChanged -= OnSessionMediaPropertiesChanged;
-            session.PlaybackInfoChanged -= OnSessionPlaybackInfoChanged;
-            session.TimelinePropertiesChanged -= OnSessionTimelinePropertiesChanged;
+            if (tracked.MediaPropsHandler != null)
+                tracked.Session.MediaPropertiesChanged -= tracked.MediaPropsHandler;
+            if (tracked.PlaybackInfoHandler != null)
+                tracked.Session.PlaybackInfoChanged -= tracked.PlaybackInfoHandler;
+            if (tracked.TimelineHandler != null)
+                tracked.Session.TimelinePropertiesChanged -= tracked.TimelineHandler;
         }
         catch { }
-    }
-
-    private void OnSessionMediaPropertiesChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
-    {
-        if (_disposed) return;
-        _ = RefreshSessionSnapshotAsync(BuildSessionKey(sender), sender, raiseChanged: true);
-    }
-
-    private void OnSessionPlaybackInfoChanged(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs args)
-    {
-        if (_disposed) return;
-        _ = RefreshSessionSnapshotAsync(BuildSessionKey(sender), sender, raiseChanged: true);
-    }
-
-    private void OnSessionTimelinePropertiesChanged(GlobalSystemMediaTransportControlsSession sender, TimelinePropertiesChangedEventArgs args)
-    {
-        if (_disposed) return;
-        _ = RefreshSessionSnapshotAsync(BuildSessionKey(sender), sender, raiseChanged: true);
+        finally
+        {
+            tracked.MediaPropsHandler = null;
+            tracked.PlaybackInfoHandler = null;
+            tracked.TimelineHandler = null;
+        }
     }
 
     private async Task RefreshSessionSnapshotAsync(
-        string sessionKey,
-        GlobalSystemMediaTransportControlsSession session,
-        bool raiseChanged)
+        TrackedSession tracked,
+        bool raiseChanged,
+        bool onlyRaiseIfChanged = false)
     {
-        if (_disposed || string.IsNullOrEmpty(sessionKey)) return;
+        if (_disposed) return;
+
+        long seq = Interlocked.Increment(ref tracked.RefreshSeq);
 
         try
         {
-            string appId = "";
-            try { appId = session.SourceAppUserModelId ?? ""; } catch { }
+            var session = tracked.Session;
+            string appId = tracked.AppId;
+            if (string.IsNullOrEmpty(appId))
+                appId = SafeGetAppId(session);
 
             var playback = session.GetPlaybackInfo();
             bool isPlaying = playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
@@ -230,15 +342,35 @@ public sealed class MediaControlService : IDisposable
             }
             catch { }
 
-            if (_disposed) return;
+            if (_disposed || Volatile.Read(ref tracked.RefreshSeq) != seq)
+                return;
 
             string title = (props?.Title ?? "").Trim();
             string artist = (props?.Artist ?? "").Trim();
             string album = (props?.AlbumTitle ?? "").Trim();
+
+            // 网易云音乐窗口标题交叉校验兜底：若 SMTC 滞后返回旧歌名，自动以实时 OrpheusBrowserHost 标题纠偏
+            bool overriddenByWindowTitle = false;
+            if (IsCloudMusicAppId(appId))
+            {
+                if (TryReadCloudMusicWindowTrack(out string winTitle, out string winArtist))
+                {
+                    if (string.IsNullOrWhiteSpace(title) ||
+                        !string.Equals(NormalizeForMatch(title), NormalizeForMatch(winTitle), StringComparison.OrdinalIgnoreCase))
+                    {
+                        title = winTitle;
+                        if (!string.IsNullOrWhiteSpace(winArtist))
+                            artist = winArtist;
+                        album = "";
+                        overriddenByWindowTitle = true;
+                    }
+                }
+            }
+
             string trackKey = $"{appId}|{title}|{artist}|{album}";
 
             CachedCoverInfo? coverInfo = null;
-            if (props?.Thumbnail != null)
+            if (!overriddenByWindowTitle && props?.Thumbnail != null)
             {
                 if (_thumbnailCache.TryGetValue(trackKey, out var cachedCover))
                 {
@@ -247,14 +379,26 @@ public sealed class MediaControlService : IDisposable
                 else
                 {
                     coverInfo = await DecodeThumbnailBgraAsync(props.Thumbnail);
-                    CacheThumbnail(trackKey, coverInfo);
+                    if (_disposed || Volatile.Read(ref tracked.RefreshSeq) != seq)
+                        return;
+
+                    // 严禁缓存 null，避免切歌瞬间封面流未就绪导致后续永久无封面
+                    if (coverInfo != null)
+                    {
+                        CacheThumbnail(trackKey, coverInfo);
+                    }
                 }
             }
+            else if (_thumbnailCache.TryGetValue(trackKey, out var existingCover))
+            {
+                coverInfo = existingCover;
+            }
 
-            if (_disposed) return;
+            if (_disposed || Volatile.Read(ref tracked.RefreshSeq) != seq)
+                return;
 
             var snap = new MediaTrackSnapshot(
-                sessionKey,
+                tracked.Key,
                 appId,
                 title,
                 artist,
@@ -272,15 +416,26 @@ public sealed class MediaControlService : IDisposable
                 coverInfo?.B ?? 0,
                 trackKey);
 
+            bool meaningfulChange = true;
             lock (_gate)
             {
-                if (_sessions.ContainsKey(sessionKey))
+                if (Volatile.Read(ref tracked.RefreshSeq) != seq)
+                    return;
+                if (!_trackedSessions.ContainsKey(tracked.Key))
+                    return;
+
+                if (onlyRaiseIfChanged && _snapshots.TryGetValue(tracked.Key, out var prev))
                 {
-                    _snapshots[sessionKey] = snap;
+                    meaningfulChange =
+                        !string.Equals(prev.TrackKey, snap.TrackKey, StringComparison.Ordinal) ||
+                        prev.IsPlaying != snap.IsPlaying ||
+                        (prev.CoverBgra == null && snap.CoverBgra != null);
                 }
+
+                _snapshots[tracked.Key] = snap;
             }
 
-            if (raiseChanged && !_disposed)
+            if (raiseChanged && meaningfulChange && !_disposed)
             {
                 MediaStateChanged?.Invoke();
             }
@@ -290,6 +445,117 @@ public sealed class MediaControlService : IDisposable
             // 会话在读取期间退出时忽略
         }
     }
+
+    public void RequestRefreshForProcess(string? processName)
+    {
+        if (_disposed) return;
+        string cleanProc = BindTargetRule.CleanProcessName(processName);
+        if (string.IsNullOrWhiteSpace(cleanProc)) return;
+
+        List<TrackedSession> targets;
+        lock (_gate)
+        {
+            targets = _trackedSessions.Values
+                .Where(t => IsAppMatchProcess(t.AppId, cleanProc))
+                .ToList();
+        }
+
+        foreach (var t in targets)
+        {
+            _ = RefreshSessionSnapshotAsync(t, raiseChanged: true, onlyRaiseIfChanged: true);
+        }
+    }
+
+    private void ScheduleDelayedRefresh(TrackedSession tracked)
+    {
+        _ = Task.Run(async () =>
+        {
+            foreach (int delayMs in new[] { 220, 650 })
+            {
+                try
+                {
+                    await Task.Delay(delayMs);
+                    if (_disposed) return;
+                    await RefreshSessionSnapshotAsync(tracked, raiseChanged: true, onlyRaiseIfChanged: true);
+                }
+                catch { }
+            }
+        });
+    }
+
+    private static bool TryReadCloudMusicWindowTrack(out string title, out string artist)
+    {
+        title = "";
+        artist = "";
+        try
+        {
+            var pids = new HashSet<uint>();
+            foreach (var p in Process.GetProcessesByName("cloudmusic"))
+            {
+                try { pids.Add((uint)p.Id); }
+                finally { p.Dispose(); }
+            }
+            if (pids.Count == 0) return false;
+
+            string rawTitle = "";
+            var clsSb = new StringBuilder(64);
+            var ttlSb = new StringBuilder(256);
+
+            NativeMethods.EnumWindows((h, _) =>
+            {
+                NativeMethods.GetWindowThreadProcessId(h, out uint pid);
+                if (!pids.Contains(pid)) return true;
+
+                clsSb.Clear();
+                int cl = NativeMethods.GetClassName(h, clsSb, clsSb.Capacity);
+                if (cl <= 0) return true;
+                string cls = clsSb.ToString();
+                if (!cls.Equals("OrpheusBrowserHost", StringComparison.Ordinal))
+                    return true;
+
+                ttlSb.Clear();
+                int tl = NativeMethods.GetWindowText(h, ttlSb, ttlSb.Capacity);
+                if (tl > 0)
+                {
+                    rawTitle = ttlSb.ToString().Trim();
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            if (string.IsNullOrWhiteSpace(rawTitle) ||
+                rawTitle.Equals("网易云音乐", StringComparison.OrdinalIgnoreCase) ||
+                rawTitle.Equals("NetEase Cloud Music", StringComparison.OrdinalIgnoreCase) ||
+                rawTitle.Equals("DesktopLyrics", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            int sep = rawTitle.LastIndexOf(" - ", StringComparison.Ordinal);
+            if (sep > 0)
+            {
+                title = rawTitle[..sep].Trim();
+                artist = rawTitle[(sep + 3)..].Trim();
+            }
+            else
+            {
+                title = rawTitle;
+            }
+            return !string.IsNullOrWhiteSpace(title);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string NormalizeForMatch(string s) =>
+        s.Replace(" ", "").Replace("\t", "").Trim();
+
+    private static bool IsCloudMusicAppId(string appId) =>
+        !string.IsNullOrWhiteSpace(appId) &&
+        (appId.Contains("cloudmusic", StringComparison.OrdinalIgnoreCase) ||
+         appId.Contains("NetEase", StringComparison.OrdinalIgnoreCase));
 
     private static async Task<CachedCoverInfo?> DecodeThumbnailBgraAsync(IRandomAccessStreamReference thumbRef)
     {
@@ -347,7 +613,7 @@ public sealed class MediaControlService : IDisposable
         }
     }
 
-    private void CacheThumbnail(string trackKey, CachedCoverInfo? coverInfo)
+    private void CacheThumbnail(string trackKey, CachedCoverInfo coverInfo)
     {
         lock (_gate)
         {
@@ -455,11 +721,13 @@ public sealed class MediaControlService : IDisposable
 
     public async Task<bool> TryTogglePlayPauseAsync(string? sessionKey)
     {
-        var session = GetSessionByKey(sessionKey);
-        if (session == null) return false;
+        var tracked = GetTrackedSessionByKey(sessionKey);
+        if (tracked == null) return false;
         try
         {
-            return await session.TryTogglePlayPauseAsync();
+            bool ok = await tracked.Session.TryTogglePlayPauseAsync();
+            if (ok) ScheduleDelayedRefresh(tracked);
+            return ok;
         }
         catch
         {
@@ -469,11 +737,13 @@ public sealed class MediaControlService : IDisposable
 
     public async Task<bool> TrySkipPreviousAsync(string? sessionKey)
     {
-        var session = GetSessionByKey(sessionKey);
-        if (session == null) return false;
+        var tracked = GetTrackedSessionByKey(sessionKey);
+        if (tracked == null) return false;
         try
         {
-            return await session.TrySkipPreviousAsync();
+            bool ok = await tracked.Session.TrySkipPreviousAsync();
+            if (ok) ScheduleDelayedRefresh(tracked);
+            return ok;
         }
         catch
         {
@@ -483,11 +753,13 @@ public sealed class MediaControlService : IDisposable
 
     public async Task<bool> TrySkipNextAsync(string? sessionKey)
     {
-        var session = GetSessionByKey(sessionKey);
-        if (session == null) return false;
+        var tracked = GetTrackedSessionByKey(sessionKey);
+        if (tracked == null) return false;
         try
         {
-            return await session.TrySkipNextAsync();
+            bool ok = await tracked.Session.TrySkipNextAsync();
+            if (ok) ScheduleDelayedRefresh(tracked);
+            return ok;
         }
         catch
         {
@@ -495,16 +767,16 @@ public sealed class MediaControlService : IDisposable
         }
     }
 
-    private GlobalSystemMediaTransportControlsSession? GetSessionByKey(string? sessionKey)
+    private TrackedSession? GetTrackedSessionByKey(string? sessionKey)
     {
         lock (_gate)
         {
-            if (!string.IsNullOrWhiteSpace(sessionKey) && _sessions.TryGetValue(sessionKey, out var exact))
+            if (!string.IsNullOrWhiteSpace(sessionKey) && _trackedSessions.TryGetValue(sessionKey, out var exact))
                 return exact;
             string currentKey = GetCurrentSessionKey();
-            if (!string.IsNullOrWhiteSpace(currentKey) && _sessions.TryGetValue(currentKey, out var cur))
+            if (!string.IsNullOrWhiteSpace(currentKey) && _trackedSessions.TryGetValue(currentKey, out var cur))
                 return cur;
-            return _sessions.Values.FirstOrDefault();
+            return _trackedSessions.Values.FirstOrDefault();
         }
     }
 
@@ -513,7 +785,19 @@ public sealed class MediaControlService : IDisposable
         try
         {
             var cur = _manager?.GetCurrentSession();
-            return cur != null ? BuildSessionKey(cur) : "";
+            if (cur == null) return "";
+            string curAppId = SafeGetAppId(cur);
+
+            lock (_gate)
+            {
+                var exact = _trackedSessions.Values.FirstOrDefault(t => SafeSessionsEqual(t.Session, cur));
+                if (exact != null) return exact.Key;
+
+                var byApp = _trackedSessions.Values
+                    .Where(t => string.Equals(t.AppId, curAppId, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                return byApp.Count == 1 ? byApp[0].Key : "";
+            }
         }
         catch
         {
@@ -521,18 +805,18 @@ public sealed class MediaControlService : IDisposable
         }
     }
 
-    private static string BuildSessionKey(GlobalSystemMediaTransportControlsSession session)
+    private static string SafeGetAppId(GlobalSystemMediaTransportControlsSession session)
     {
-        try
-        {
-            string appId = (session.SourceAppUserModelId ?? "").Trim();
-            int instHash = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(session);
-            return string.IsNullOrEmpty(appId) ? $"smtc#{instHash:X8}" : $"{appId}#{instHash:X8}";
-        }
-        catch
-        {
-            return "";
-        }
+        try { return (session.SourceAppUserModelId ?? "").Trim(); }
+        catch { return ""; }
+    }
+
+    private static bool SafeSessionsEqual(
+        GlobalSystemMediaTransportControlsSession a,
+        GlobalSystemMediaTransportControlsSession b)
+    {
+        try { return ReferenceEquals(a, b) || a.Equals(b); }
+        catch { return false; }
     }
 
     private static bool IsExactAppMatch(string sourceAppId, string cleanProc)
@@ -552,8 +836,7 @@ public sealed class MediaControlService : IDisposable
             return true;
 
         if (string.Equals(cleanProc, "cloudmusic", StringComparison.OrdinalIgnoreCase) &&
-            (sourceAppId.Contains("cloudmusic", StringComparison.OrdinalIgnoreCase) ||
-             sourceAppId.Contains("NetEase", StringComparison.OrdinalIgnoreCase)))
+            IsCloudMusicAppId(sourceAppId))
         {
             return true;
         }
@@ -566,6 +849,9 @@ public sealed class MediaControlService : IDisposable
         if (_disposed) return;
         _disposed = true;
 
+        try { _keepFreshTimer?.Dispose(); } catch { }
+        _keepFreshTimer = null;
+
         if (_manager != null)
         {
             try
@@ -577,11 +863,11 @@ public sealed class MediaControlService : IDisposable
             _manager = null;
         }
 
-        List<GlobalSystemMediaTransportControlsSession> sessions;
+        List<TrackedSession> sessions;
         lock (_gate)
         {
-            sessions = _sessions.Values.ToList();
-            _sessions.Clear();
+            sessions = _trackedSessions.Values.ToList();
+            _trackedSessions.Clear();
             _snapshots.Clear();
             _thumbnailCache.Clear();
             _thumbnailOrder.Clear();

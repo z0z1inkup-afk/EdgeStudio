@@ -345,7 +345,7 @@ public static class LocalizationService
         ["卡片外观与材质"] = "Card Appearance & Material",
         ["显示位置与行为"] = "Placement & Behavior",
         ["监听微信消息"] = "Monitor WeChat",
-        ["支持新版 Weixin 4.0 与旧版 WeChat"] = "Supports Weixin 4.0 & classic WeChat",
+        ["支持新版 Weixin 4.2 视觉离线监听、Weixin 4.0 与旧版 WeChat"] = "Supports Weixin 4.2 visual OCR, 4.0 & classic WeChat",
         ["监听 QQ 消息"] = "Monitor QQ",
         ["支持 QQNT 与经典 QQ"] = "Supports QQNT & classic QQ",
         ["微信透明驻留（防漏消息）"] = "WeChat Transparent Keep-Alive",

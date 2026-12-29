@@ -70,9 +70,15 @@ internal static class NativeMethods
     public const int SM_CYDOUBLECLK = 37;
     public const uint LVM_GETSELECTEDCOUNT = 0x1032;
     public const uint SMTO_ABORTIFHUNG = 0x0002;
+    public const int DWMWA_NCRENDERING_POLICY = 2;
+    public const int DWMNCRP_USEWINDOWSTYLE = 0;
+    public const int DWMNCRP_DISABLED = 1;
     public const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     public const int DWMWA_CLOAKED = 14;
+    public const int DWMWA_BORDER_COLOR = 34;
+    public const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
+    public const int DWMWA_COLOR_DEFAULT = unchecked((int)0xFFFFFFFF);
     public const uint ULW_ALPHA = 0x00000002;
     public const uint LWA_ALPHA = 0x00000002;
     public const byte AC_SRC_OVER = 0x00;
@@ -882,6 +888,31 @@ internal static class NativeMethods
         catch
         {
             // Ignore on unsupported/elevated windows
+        }
+    }
+
+    /// <summary>
+    /// 透明驻留隐藏期间静音/恢复 DWM 非客户区渲染与 Win11 边框色，彻底杜绝幽灵空框与阴影残留。
+    /// </summary>
+    public static void SetDwmTransparentHideVisualMuted(IntPtr hwnd, bool muted)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
+            return;
+        try
+        {
+            int ncPolicy = muted ? DWMNCRP_DISABLED : DWMNCRP_USEWINDOWSTYLE;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, ref ncPolicy, sizeof(int));
+        }
+        catch { }
+
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            try
+            {
+                int borderColor = muted ? DWMWA_COLOR_NONE : DWMWA_COLOR_DEFAULT;
+                _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
+            }
+            catch { }
         }
     }
 

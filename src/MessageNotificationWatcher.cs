@@ -81,11 +81,17 @@ internal sealed class MessageNotificationWatcher : IDisposable
     private readonly AppWatcherContext _qqContext;
     private readonly ConcurrentDictionary<string, (bool Healthy, string StatusText)> _diagnostics = new(StringComparer.OrdinalIgnoreCase);
 
-    // 扩展办公与国际 IM 轻量巡检通道（企业微信 / 钉钉 / 飞书 / TIM / Telegram / Discord）
+    // 扩展办公与国际 IM 轻量巡检通道（企业微信 / 钉钉 / 飞书 / TIM / Telegram / Discord）及全平台 Windows Toast 通知库通道
     private readonly ManualResetEventSlim _extWakeSignal = new(false);
     private readonly object _extThreadLock = new();
     private Thread? _extWorkerThread;
     private readonly Dictionary<string, (int LastCount, string LastTitle, long LastEmitTick)> _extTitleTrackers = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly WindowsToastNotificationSource _toastSource = new();
+    private readonly WeChatVisualNotificationFallback _wechatVisualFallback = new();
+    private readonly object _emitDedupLock = new();
+    private readonly Dictionary<string, long> _recentEmitDedup = new(StringComparer.Ordinal);
+    private const long CrossChannelDedupMs = 4000;
 
     private NotificationHubSettings _settings = new();
     private volatile bool _disposed;
@@ -342,10 +348,11 @@ internal sealed class MessageNotificationWatcher : IDisposable
         if (enableQq)
             EnsureWorkerStarted(_qqContext);
 
-        bool enableAnyExt = _settings.Enabled &&
-                            (_settings.EnableWeCom || _settings.EnableDingTalk || _settings.EnableFeishu ||
-                             _settings.EnableTIM || _settings.EnableTelegram || _settings.EnableDiscord);
-        if (enableAnyExt)
+        bool enableAnySource = _settings.Enabled &&
+                               (_settings.EnableWeChat || _settings.EnableQQ ||
+                                _settings.EnableWeCom || _settings.EnableDingTalk || _settings.EnableFeishu ||
+                                _settings.EnableTIM || _settings.EnableTelegram || _settings.EnableDiscord);
+        if (enableAnySource)
             EnsureExtendedWorkerStarted();
 
         if (!_disposed)
@@ -523,6 +530,10 @@ internal sealed class MessageNotificationWatcher : IDisposable
             _diagnostics[ctx.AppKey] = (true, LocalizationService.Tr("监听就绪（当前正在前台使用）", "Ready (Active in foreground)"));
             ctx.WasForeground = true;
             ctx.LastForegroundTick = Environment.TickCount64;
+            if (ctx.AppKey == "wechat")
+            {
+                _wechatVisualFallback.ResetBaseline();
+            }
             return true;
         }
 
@@ -547,6 +558,10 @@ internal sealed class MessageNotificationWatcher : IDisposable
         {
             ctx.ResetAllStateOnWorkerThread();
             ctx.CachedHwnd = target.Value.Hwnd;
+            if (ctx.AppKey == "wechat")
+            {
+                _wechatVisualFallback.ResetBaseline();
+            }
         }
 
         if (ctx.CachedSessionListElement == IntPtr.Zero)
@@ -556,8 +571,40 @@ internal sealed class MessageNotificationWatcher : IDisposable
 
         if (ctx.CachedSessionListElement == IntPtr.Zero)
         {
+            if (ctx.AppKey == "wechat")
+            {
+                _wechatVisualFallback.Poll(
+                    target.Value,
+                    cfg,
+                    returnedFromForeground,
+                    out bool visualHealthy,
+                    out string visualStatus,
+                    out var visualItems);
+                _diagnostics[ctx.AppKey] = (visualHealthy, visualStatus);
+
+                foreach (var vItem in visualItems)
+                {
+                    if (cfg.IsSenderMuted("wechat", vItem.SenderName))
+                        continue;
+
+                    EmitNotificationDeduplicated(new IncomingMessageNotification
+                    {
+                        AppKey = "wechat",
+                        ProcessName = target.Value.ProcessName,
+                        ExePath = target.Value.ExePath,
+                        ProcessId = target.Value.Pid,
+                        SourceHwnd = target.Value.Hwnd,
+                        SenderName = vItem.SenderName,
+                        MessagePreview = vItem.MessagePreview,
+                        UnreadCount = Math.Max(1, vItem.UnreadCount),
+                        ReceivedAt = DateTime.Now
+                    });
+                }
+                return visualHealthy;
+            }
+
             _diagnostics[ctx.AppKey] = (false, LocalizationService.Tr(
-                "未定位到会话列表（请确认客户端已登录并停留在聊天页，或开启微信透明驻留）",
+                "未定位到会话列表（请确认客户端已登录并停留在聊天页）",
                 "Chat session list not detected (ensure logged in on Chat tab)"));
             return false;
         }
@@ -714,7 +761,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
 
             ctx.LastNotifiedSnapshots[item.SenderName] = new NotifiedSnapshot(normPreview, effectiveUnread);
 
-            MessageReceived?.Invoke(new IncomingMessageNotification
+            EmitNotificationDeduplicated(new IncomingMessageNotification
             {
                 AppKey = target.Value.AppKey,
                 ProcessName = target.Value.ProcessName,
@@ -1636,7 +1683,33 @@ internal sealed class MessageNotificationWatcher : IDisposable
         if (extExited)
         {
             try { _extWakeSignal.Dispose(); } catch { }
+            _wechatVisualFallback.Dispose();
+            _toastSource.Dispose();
         }
+    }
+
+    private void EmitNotificationDeduplicated(IncomingMessageNotification msg)
+    {
+        if (_disposed) return;
+
+        long now = Environment.TickCount64;
+        string key = $"{msg.AppKey}|{msg.SenderName.Trim()}|{msg.MessagePreview.Trim()}";
+        lock (_emitDedupLock)
+        {
+            if (_recentEmitDedup.Count > 64)
+            {
+                var expired = _recentEmitDedup.Where(kv => now - kv.Value > CrossChannelDedupMs * 2).Select(kv => kv.Key).ToList();
+                foreach (string ek in expired) _recentEmitDedup.Remove(ek);
+            }
+
+            if (_recentEmitDedup.TryGetValue(key, out long lastTick) && (now - lastTick) < CrossChannelDedupMs)
+            {
+                return;
+            }
+            _recentEmitDedup[key] = now;
+        }
+
+        MessageReceived?.Invoke(msg);
     }
 
     // ───────────────────────── 扩展 IM 监听与点击通知自动定位会话 ─────────────────────────
@@ -1656,6 +1729,13 @@ internal sealed class MessageNotificationWatcher : IDisposable
         _ => false
     };
 
+    private bool IsAppKeyEnabled(NotificationHubSettings cfg, string appKey) => cfg.Enabled && appKey switch
+    {
+        "wechat" => cfg.EnableWeChat,
+        "qq" => cfg.EnableQQ,
+        _ => IsExtAppEnabled(cfg, appKey)
+    };
+
     private void ExtendedAppsWorkerLoop()
     {
         bool comInit = false;
@@ -1670,9 +1750,11 @@ internal sealed class MessageNotificationWatcher : IDisposable
             while (!_disposed)
             {
                 var cfg = GetSettingsSnapshot();
-                bool anyOn = cfg.Enabled && (cfg.EnableWeCom || cfg.EnableDingTalk || cfg.EnableFeishu ||
-                                             cfg.EnableTIM || cfg.EnableTelegram || cfg.EnableDiscord);
-                if (!anyOn)
+                bool anySourceOn = cfg.Enabled &&
+                                   (cfg.EnableWeChat || cfg.EnableQQ ||
+                                    cfg.EnableWeCom || cfg.EnableDingTalk || cfg.EnableFeishu ||
+                                    cfg.EnableTIM || cfg.EnableTelegram || cfg.EnableDiscord);
+                if (!anySourceOn)
                 {
                     _extTitleTrackers.Clear();
                     if (!WaitForSignalSafely(_extWakeSignal, Timeout.Infinite))
@@ -1682,11 +1764,12 @@ internal sealed class MessageNotificationWatcher : IDisposable
 
                 try
                 {
+                    PollWindowsToastSourceOnce(cfg);
                     PollExtendedAppsOnce(cfg, pUia, pTrueCond);
                 }
                 catch { }
 
-                if (!WaitForSignalSafely(_extWakeSignal, 2000))
+                if (!WaitForSignalSafely(_extWakeSignal, 1500))
                     break;
             }
         }
@@ -1695,6 +1778,75 @@ internal sealed class MessageNotificationWatcher : IDisposable
             if (pTrueCond != IntPtr.Zero) ReleaseCom(pTrueCond);
             if (pUia != IntPtr.Zero) ReleaseCom(pUia);
             if (comInit) Win32.CoUninitialize();
+        }
+    }
+
+    private void PollWindowsToastSourceOnce(NotificationHubSettings cfg)
+    {
+        var items = _toastSource.PollNewToasts();
+        if (items.Count == 0)
+            return;
+
+        IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
+        uint fgPid = 0;
+        if (fgHwnd != IntPtr.Zero)
+            NativeMethods.GetWindowThreadProcessId(fgHwnd, out fgPid);
+
+        var managed = _getManagedTargets();
+
+        foreach (var item in items)
+        {
+            if (!IsAppKeyEnabled(cfg, item.AppKey))
+                continue;
+
+            if (cfg.IsSenderMuted(item.AppKey, item.SenderName))
+                continue;
+
+            NotificationTargetWindow? target = null;
+            foreach (var m in managed)
+            {
+                if (m.AppKey == item.AppKey && m.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(m.Hwnd))
+                {
+                    target = m;
+                    break;
+                }
+            }
+
+            if (target == null)
+            {
+                string[] procs = item.AppKey switch
+                {
+                    "wechat" => ["Weixin", "WeChat"],
+                    "qq" => ["QQ"],
+                    _ => s_extendedApps.FirstOrDefault(e => e.AppKey == item.AppKey).ProcessNames ?? []
+                };
+                if (procs.Length > 0)
+                    target = FindExtendedAppMainWindow(item.AppKey, procs);
+            }
+
+            // 如果对应软件正在前台使用，跳过不打扰
+            if (target != null && (target.Value.Hwnd == fgHwnd || (fgPid != 0 && fgPid == target.Value.Pid)))
+                continue;
+
+            string fallbackProc = item.AppKey switch
+            {
+                "wechat" => "Weixin",
+                "qq" => "QQ",
+                _ => s_extendedApps.FirstOrDefault(e => e.AppKey == item.AppKey).ProcessNames?.FirstOrDefault() ?? item.AppKey
+            };
+
+            EmitNotificationDeduplicated(new IncomingMessageNotification
+            {
+                AppKey = item.AppKey,
+                ProcessName = target?.ProcessName ?? fallbackProc,
+                ExePath = target?.ExePath ?? "",
+                ProcessId = target?.Pid ?? 0,
+                SourceHwnd = target?.Hwnd ?? IntPtr.Zero,
+                SenderName = item.SenderName,
+                MessagePreview = item.MessagePreview,
+                UnreadCount = 1,
+                ReceivedAt = item.ReceivedAt
+            });
         }
     }
 
@@ -1768,7 +1920,9 @@ internal sealed class MessageNotificationWatcher : IDisposable
                 detectedPreview = CleanTitleForPreview(title, ext.Label);
             }
 
-            _diagnostics[ext.AppKey] = (true, LocalizationService.Tr("监听正常（窗口与未读跟踪已就绪）", "Healthy (Unread & title watcher active)"));
+            _diagnostics[ext.AppKey] = (true, _toastSource.IsAvailable
+                ? LocalizationService.Tr("监听正常（系统通知 + 窗口未读双通道）", "Healthy (System Toast + Window unread)")
+                : LocalizationService.Tr("监听正常（窗口与未读跟踪已就绪）", "Healthy (Unread & title watcher active)"));
 
             long now = Environment.TickCount64;
             if (!_extTitleTrackers.TryGetValue(ext.AppKey, out var prev))
@@ -1786,7 +1940,7 @@ internal sealed class MessageNotificationWatcher : IDisposable
 
             if ((increased || changedWhileUnread) && !cfg.IsSenderMuted(ext.AppKey, detectedSender))
             {
-                MessageReceived?.Invoke(new IncomingMessageNotification
+                EmitNotificationDeduplicated(new IncomingMessageNotification
                 {
                     AppKey = ext.AppKey,
                     ProcessName = target.Value.ProcessName,

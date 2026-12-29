@@ -4,6 +4,18 @@
 
 ---
 
+## [v3.10.1] - 2026-12-29
+
+### 🔔 双引擎零注入消息监听 2.0（修复微信 4.2 监听 + 接入 Windows Toast 通知库）
+- **微信 `4.1.12+ / 4.2.x` 后台视觉离线 OCR 通道**（`src/WeChatVisualNotificationFallback.cs`、`src/MessageNotificationWatcher.cs`、`src/PreferenceDialogs.cs`、`src/LocalizationService.cs`）：针对微信 4.2 `MMUIRenderSubWindow` 默认隐藏 UIA 树且不发系统 Toast 的问题，新增零注入视觉兜底监听；仅对无边框子窗 `MMUIRenderSubWindow` 抓帧，常态以左侧栏红点连通簇（区分普通带数字红标与免打扰小红点）+ 右侧文本区粗灰阶 FNV-1a 哈希门控（`<2ms`、0 次 OCR），仅在红点新出现或文字变化时执行 2× 放大 + 暗色自动反色 + 离线 `Windows.Media.Ocr`（支持 `[有人@我]` 免打扰放行）。
+- **Windows 系统通知数据库（`wpndatabase.db`）只读增量源**（`src/WindowsToastNotificationSource.cs`、`src/MessageNotificationWatcher.cs`）：直接复用系统自带 `winsqlite3.dll` 只读监听 `%LocalAppData%\Microsoft\Windows\Notifications\wpndatabase.db`（零第三方库、零提权、文件变化门控、首轮仅建水位基线），覆盖全 8 类 IM 平台并与 UIA / 视觉通道共享 4 秒跨通道防重（`EmitNotificationDeduplicated`）。
+
+### 🐛 透明驻留 DWM 幽灵空框与 SMTC 切歌同步修复
+- **彻底消除微信透明驻留态 Win11 DWM 幽灵空框与投影残影**（`src/NativeMethods.cs`、`src/EdgeHideController.cs`、`src/WindowRestoreHelper.cs`、`src/WeChatVisualNotificationFallback.cs`）：进入透明驻留隐藏（`ApplyTransparentUiaHide`）时同步静音 DWM 非客户区渲染（`DWMWA_NCRENDERING_POLICY = DWMNCRP_DISABLED`）与 Win11 边框色（`DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE`），展开还原与看门狗崩溃兜底恢复时完整复原；严禁对处于 `Alpha=0` 的顶层窗口调用 `PrintWindow`。
+- **修复迷你播放器与桌面歌词切歌后仍显示上一首歌**（`src/MediaControlService.cs`、`src/App.xaml.cs`）：移除 `RuntimeHelpers.GetHashCode(session)` 引发的 CsWinRT 会话键身份漂移，改用稳定 `TrackedSession` 闭包绑定与 WinRT COM 身份等价匹配；新增单调递增 `RefreshSeq` 杜绝异步并发乱序反写；禁止缓存 `null` 封面；补齐切歌延迟补拉（`220ms`/`650ms`）、悬停弹出主动刷新、播放态 3 秒轻量保鲜以及网易云 `OrpheusBrowserHost` 窗口标题交叉纠偏。
+
+---
+
 ## [v3.10.0] - 2026-12-29
 
 ### ✨ 全新「深空液态玻璃」图标体系与开始菜单磁贴适配

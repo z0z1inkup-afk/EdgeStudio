@@ -1067,7 +1067,7 @@ public static class PreferenceDialogs
         });
 
         // 卡片 1：监听来源与隐私（2x2 紧凑开关 + 扩展 IM 折叠区 + 可视化单条屏蔽管理）
-        var (wxRow, tglWx, _) = SettingsUiKit.CreateToggleRow("监听微信消息", "支持新版 Weixin 4.0 与旧版 WeChat", nh.EnableWeChat);
+        var (wxRow, tglWx, _) = SettingsUiKit.CreateToggleRow("监听微信消息", "支持新版 Weixin 4.2 视觉离线监听、Weixin 4.0 与旧版 WeChat", nh.EnableWeChat);
         var (qqRow, tglQq, _) = SettingsUiKit.CreateToggleRow("监听 QQ 消息", "支持 QQNT 与经典 QQ", nh.EnableQQ);
         var (wxTransRow, tglWxTrans, _) = SettingsUiKit.CreateToggleRow(
             "微信透明驻留（防漏消息）",
